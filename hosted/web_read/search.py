@@ -236,4 +236,6 @@ def search_task(service: Any, supplier: Any, secret: bytes) -> Any:
         ),
         guide=guide,
         unit_cost_usd=Decimal(cost) / Decimal(10**6),
+        result_noun="search",
+        credits_ref="web-search",
     )

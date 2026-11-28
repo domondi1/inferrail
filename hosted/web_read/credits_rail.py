@@ -93,6 +93,7 @@ def build(
     """The credits sub-app (mount it at "/credits"). `event` is Web Read's funnel counter."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     noun = getattr(task, "result_noun", "page")
+    per_result = getattr(task, "credits_per_result", None) or credits.units_per_result
     again = "read the page again" if noun == "page" else f"get a new {noun}"
     results = ResultStore(data_dir / "credit_results.sqlite3")
     recovery = max(recovery_s, 600.0)
@@ -100,7 +101,7 @@ def build(
     def need_key(detail: str) -> JSONResponse:
         return JSONResponse(
             {"error": "workspace_key_required", "charged": False, "detail": detail,
-             "price_usd": price_usd, "credits_per_result": credits.units_per_result,
+             "price_usd": price_usd, "credits_per_result": per_result,
              "get_started": credits.top_up},
             status_code=401,
         )  # fmt: skip
@@ -114,7 +115,7 @@ def build(
         if workspace is None:
             event("credits", "bad_key")
             return need_key("This workspace key is not valid.")
-        units = (task.units(body) if task.units else 1) * credits.units_per_result
+        units = (task.units(body) if task.units else 1) * per_result
         idem = task.idem(body)
         prefix = getattr(task, "credits_ref", "web-read")
         ref = f"{prefix}:" + hashlib.sha256(f"{workspace}\n{idem}".encode()).hexdigest()[:40]

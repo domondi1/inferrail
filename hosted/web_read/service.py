@@ -184,6 +184,15 @@ class Task:
     # namespace of its credit holds in the workspace ledger (Web Read's existing refs stay valid).
     result_noun: str = "page"
     credits_ref: str = "web-read"
+    # Credits one delivered result costs on the API-key rail. None means the host's default
+    # (Web Read's page price); a task priced differently (Web Search) sets its own.
+    credits_per_result: int | None = None
+
+
+def credits_for(task: Any, credits: Any) -> int:
+    """Credits one delivered result of `task` costs (one credit is $0.001). `credits` is the
+    host's Credits, or just a flag where only the wording is needed (Web Read's default: 2)."""
+    return getattr(task, "credits_per_result", None) or getattr(credits, "units_per_result", 2)
 
 
 def bazaar_safe(value: Any) -> Any:
@@ -240,7 +249,8 @@ def unpaid_guide(settings: Any, task: Any, units: int = 1, credits: bool = False
             **({"api_key": f"No wallet: POST {origin}/hosted/v1/workspaces for a key; fund it via "
                 f"the methods listed in GET {origin}/hosted/pricing, then POST "
                 f"{origin}{settings.mount_prefix}/credits{task.path} with 'Authorization: Bearer "
-                f"irw_...' (2 credits = $0.002 per delivered {task.result_noun})."}
+                f"irw_...' ({credits_for(task, credits)} credits = "
+                f"${credits_for(task, credits) / 1000:.3f} per delivered {task.result_noun})."}
                if credits else {}),
         },
         "docs": {"guide": f"{origin}{settings.mount_prefix}/llms.txt",
@@ -1321,8 +1331,12 @@ def create_app(
             ),
             unpaid_response_body=lambda _ctx: HTTPResponseBody(
                 content_type="application/json",
-                body=unpaid_guide(settings, task, units_var.get() if task.units else 1,
-                                  credits=credits is not None),
+                body=unpaid_guide(
+                    settings,
+                    task,
+                    units_var.get() if task.units else 1,
+                    credits=credits is not None,
+                ),
             ),
         )
 
@@ -1775,8 +1789,11 @@ def create_app(
                 "Web Read limits: public HTTP(S), ports 80/443, robots.txt respected; no "
                 "JavaScript execution, login, paywall or bot-check bypass. HTML/text: 2 MB; "
                 "fetch timeout 15 seconds per request; at most 3 redirects. "
-                + ("PDF: text layer only, 5 MB, first 50 pages, no OCR. " if settings.pdf else
-                   "PDF extraction is disabled on this deployment. ")
+                + (
+                    "PDF: text layer only, 5 MB, first 50 pages, no OCR. "
+                    if settings.pdf
+                    else "PDF extraction is disabled on this deployment. "
+                )
                 + "Metadata is source-declared and may be missing or wrong. Inspect content "
                 "for completeness; a JavaScript shell can yield thin text.\n"
             )
@@ -1785,7 +1802,7 @@ def create_app(
                 "\n## Prepaid API-key access\n"
                 f"POST {settings.resource_url.replace('/v1/', '/credits/v1/')} with "
                 "Authorization: Bearer <workspace-key> (or x-api-key) and the same JSON input. "
-                f"Costs {credits.units_per_result} credits per delivered {task.result_noun}; "
+                f"Costs {credits_for(task, credits)} credits per delivered {task.result_noun}; "
                 "one credit is $0.001. 401 workspace_key_required for a missing/invalid key; "
                 "402 insufficient_credits before delivery. Same workspace, complete request "
                 "and request_id are required for recovery. Credit result cleanup is lazy; "
