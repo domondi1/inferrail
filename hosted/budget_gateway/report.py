@@ -113,6 +113,11 @@ def build(
             "FROM pending_purchases",
         )
         proofs = _table(ledger, "SELECT source, ref, amount_usd_cents FROM refund_proofs")
+        spent = _table(
+            ledger,
+            "SELECT workspace_id, SUM(units) FROM credit_spends WHERE state='billed' "
+            "GROUP BY workspace_id",
+        )
         events = _table(ledger, "SELECT workspace_id, kind, count FROM usage_events")
         outstanding_all = ledger.outstanding_liability_cents()
 
@@ -163,7 +168,15 @@ def build(
         }
 
     # -- purchases and money ------------------------------------------------------------------
-    ext_grants = [g for g in grants if not excluded_grant(g[0], g[1], g[2])]
+    # Trial credits are free ($0) and are never a purchase: kept out of every money metric.
+    trial_grants = [g for g in grants if g[0] == "trial"]
+    trial_by: dict[str, int] = defaultdict(int)
+    for g in trial_grants:
+        if g[2] not in ex_ws:
+            trial_by[str(g[2])] += int(g[3])
+    spent_by = {str(w): int(n) for w, n in spent}
+    ext_grants = [g for g in grants
+                  if g[0] != "trial" and not excluded_grant(g[0], g[1], g[2])]  # fmt: skip
     grant_keys = {(g[0], g[1]) for g in ext_grants}
     ext_reversals = [r for r in reversals if (r[0], r[1]) in grant_keys]
     ext_proofs = [p for p in proofs if (p[0], p[1]) in grant_keys]
@@ -211,10 +224,23 @@ def build(
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
         "scope": "external traffic only, unless a field says otherwise",
         "accounting_rule": __doc__.split("**Accounting rule.**")[1].strip(),
+        "trials": {
+            "keys_granted": len(trial_grants),
+            "credits_granted": sum(int(g[3]) for g in trial_grants),
+            # A workspace's first credits spent are counted as its trial's (conservative: paid
+            # usage is only what it spent beyond its trial), so trial use never reads as paid.
+            "credits_spent_from_trial": sum(min(spent_by.get(w, 0), n)
+                                            for w, n in trial_by.items()),  # fmt: skip
+            "paid_credits_spent": sum(max(0, n - trial_by.get(w, 0))
+                                      for w, n in spent_by.items()
+                                      if w not in ex_ws),  # fmt: skip
+            "keys_that_later_bought": len({g[2] for g in trial_grants}
+                                          & {g[2] for g in ext_grants}),
+        },
         "excluded": {
             "workspaces_by_label": dict(excluded_labels),
             "wallets": len(ex_wallet),
-            "grants": len(grants) - len(ext_grants),
+            "grants": len(grants) - len(ext_grants) - len(trial_grants),
         },
         "workspaces": {
             "external": len(external),

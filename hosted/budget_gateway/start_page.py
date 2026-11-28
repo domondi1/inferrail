@@ -72,8 +72,18 @@ def start(base: str, pack_cents: int, pack_credits: int, card: bool) -> str:
     )
 
 
-def created(base: str, origin: str, api_key: str, checkout_url: str | None, pack_line_: str) -> str:
+def created(
+    base: str, origin: str, api_key: str, checkout_url: str | None, pack_line_: str,
+    trial: int = 0,
+) -> str:
     """The page that shows a new key once, with the card checkout link and how to use it."""
+    free = (
+        f"<p><strong>It includes {trial} free credits</strong> ({trial // 2} pages or "
+        "lookups), so the example below works right away. Add credits by card when you need "
+        "more.</p>"
+        if trial
+        else ""
+    )
     pay = (
         f'<p><a class="pay" href="{escape(checkout_url)}">Pay by card: '
         f"{escape(pack_line_)}</a></p><p>Credits appear within seconds of payment. Check the "
@@ -89,7 +99,7 @@ def created(base: str, origin: str, api_key: str, checkout_url: str | None, pack
         "<h1>Your API key</h1>"
         "<p><strong>Copy it now. It is shown only once;</strong> Inferrail keeps only its hash.</p>"
         f'<p class="key">{key}</p>'
-        f"{pay}"
+        f"{free}{pay}"
         "<h2>Use it</h2>"
         "<p>HTTP, from any server, cron job, n8n, Zapier or Make:</p>"
         f"<pre>curl -X POST {read} \\\n  -H 'Authorization: Bearer {key}' \\\n"
