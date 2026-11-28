@@ -60,6 +60,7 @@ PKG_PREFIX = "/pkg"
 DOMAIN_PREFIX = "/domain"
 JOBS_PREFIX = "/jobs"
 TECH_PREFIX = "/tech"
+CONTACTS_PREFIX = "/contacts"
 OPS_PREFIX = "/ops"
 SITE = "https://tryinferrail.com"
 REPO = "https://github.com/domondi1/inferrail"
@@ -125,6 +126,7 @@ def create_combined_app(
     godmode: Any = "env",
     jobs: Any = "env",
     tech: Any = "env",
+    contacts: Any = "env",
 ) -> Starlette:
     trial_mod, hosted_mod = modules or load_modules()
     hosted_app = hosted_mod.create_app(hosted_settings, facilitator=facilitator)
@@ -146,6 +148,8 @@ def create_combined_app(
         jobs = company_jobs_from_env(hosted_settings, credits=read_credits, market=market)
     if tech == "env":
         tech = tech_stack_from_env(hosted_settings, credits=read_credits, market=market)
+    if contacts == "env":
+        contacts = contact_finder_from_env(hosted_settings, credits=read_credits, market=market)
     if godmode == "env":
         godmode = godmode_from_env(web_read)
     trial_app = trial_mod.create_app(trial_data_dir)
@@ -237,6 +241,8 @@ def create_combined_app(
         routes.append(Mount(JOBS_PREFIX, app=jobs[0]))
     if tech is not None:
         routes.append(Mount(TECH_PREFIX, app=tech[0]))
+    if contacts is not None:
+        routes.append(Mount(CONTACTS_PREFIX, app=contacts[0]))
     if godmode is not None:
         routes.append(Mount(OPS_PREFIX, app=godmode))
     app = Starlette(routes=[*routes, Mount("/", app=trial_app)], lifespan=lifespan)
@@ -253,6 +259,7 @@ def create_combined_app(
     app.state.domain_settings = domains[1] if domains is not None else None
     app.state.jobs_settings = jobs[1] if jobs is not None else None
     app.state.tech_settings = tech[1] if tech is not None else None
+    app.state.contacts_settings = contacts[1] if contacts is not None else None
     # Another app sharing this origin adds its paid operations here: callables returning
     # OpenAPI `paths` entries keyed by full origin path.
     app.state.discovery_paths = []
@@ -272,6 +279,8 @@ def create_combined_app(
         app.state.discovery_paths.append(lambda: _jobs_paths(jobs[1]))
     if tech is not None:
         app.state.discovery_paths.append(lambda: _tech_paths(tech[1]))
+    if contacts is not None:
+        app.state.discovery_paths.append(lambda: _contacts_paths(contacts[1]))
     return app
 
 
@@ -733,6 +742,57 @@ def tech_stack_from_env(
         return None
 
 
+def contact_finder_from_env(
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None,
+    market: Any = None,
+) -> Any:
+    """(app, settings) for Inferrail Contact Finder when CONTACTS_PAY_TO is set, else None (off).
+
+    Reads the site with Web Read's reader and checks emails' MX over DNS-over-HTTPS (no supplier
+    cost, no SMTP). Priced per site where contacts are found (CONTACTS_PRICE_USD, default 0.005).
+    MPP only unless CONTACTS_X402=1, which pays CONTACTS_X402_PAY_TO, an address no other x402
+    service uses. Fail-isolated.
+    """
+    e = dict(os.environ if env is None else env)
+    if not e.get("CONTACTS_PAY_TO"):
+        return None
+    try:
+        mod = sys.modules.get("web_read_service") or _load(
+            "web_read_service", HOSTED_DIR.parent / "web_read" / "service.py"
+        )
+        contacts = _load("web_read_contacts", HOSTED_DIR.parent / "web_read" / "contacts.py")
+        origin = hosted_settings.public_base_url.removesuffix(PREFIX)
+        e.setdefault("CONTACTS_RESOURCE_URL", f"{origin}{CONTACTS_PREFIX}/v1/find")
+        e["CONTACTS_MOUNT_PREFIX"] = CONTACTS_PREFIX
+        e.setdefault("CONTACTS_NETWORK", hosted_settings.x402_network)
+        e.setdefault("CONTACTS_X402", "0")
+        e.setdefault("CONTACTS_PRICE_USD", "0.005")
+        e.setdefault("CONTACTS_DATA_DIR", str(Path(hosted_settings.data_dir).parent / "contacts"))
+        settings = mod.Settings.from_env(e, prefix="CONTACTS_")
+        if settings.x402:
+            taken = {
+                a.lower()
+                for a in (hosted_settings.x402_pay_to, e.get("READ_PAY_TO"),
+                          e.get("SEARCH_PAY_TO"), e.get("WEB_SEARCH_PAY_TO"),
+                          e.get("FINDER_X402_PAY_TO"), e.get("PKG_X402_PAY_TO"),
+                          e.get("DOMAIN_X402_PAY_TO"), e.get("JOBS_X402_PAY_TO"),
+                          e.get("TECH_X402_PAY_TO"))
+                if a
+            }  # fmt: skip
+            if settings.x402_recipient.lower() in taken:
+                raise RuntimeError("CONTACTS_X402=1 needs its own CONTACTS_X402_PAY_TO")
+        task = contacts.contacts_task(mod, _retry_secret(e, "CONTACTS", "contact-finder"))
+        if credits is not None:
+            per = Decimal(settings.price_usd) * 1000
+            if per != per.to_integral_value():
+                raise RuntimeError("CONTACTS_PRICE_USD must be whole $0.001 credits")
+            task = dataclasses.replace(task, credits_per_result=int(per))
+        return mod.create_app(settings, task=task, credits=credits, market=market), settings
+    except Exception:
+        log.exception("Contact Finder not mounted: configuration error")
+        return None
+
+
 def _retry_secret(e: dict[str, str], prefix: str, name: str) -> bytes:
     """Keys a product's retry identity (an HMAC of the request). Stable across restarts."""
     if e.get(f"{prefix}_RETRY_SECRET"):
@@ -1138,6 +1198,46 @@ def _jobs_paths(settings: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _contacts_paths(settings: Any) -> dict[str, Any]:
+    contacts = sys.modules["web_read_contacts"]
+    protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
+    return {
+        f"{CONTACTS_PREFIX}/v1/find": {
+            "post": {
+                "operationId": "findContacts",
+                "summary": "Find the emails, phones and social profiles a website publishes",
+                "description": contacts.DESCRIPTION.replace(
+                    "Pay only", f"${settings.price_usd} per site with contacts. Pay only"),
+                "tags": ["contact finder", "lead generation", "email finder"],
+                "security": [],
+                "x-payment-info": {
+                    "price": {"mode": "fixed", "currency": "USD", "amount": settings.price_usd},
+                    "protocols": protocols,
+                },
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": contacts.ContactsRequest.model_json_schema(),
+                            "example": {"url": "example.com"},
+                        }
+                    },
+                },
+                "responses": {
+                    "200": {
+                        "description": "Contacts found, delivered and paid",
+                        "content": {"application/json": {"schema": contacts.OUTPUT_SCHEMA}},
+                    },
+                    "402": {"description": "Payment Required"},
+                    "404": {"description": "No contacts published; nothing charged"},
+                    "422": {"description": "Invalid request or unreadable site; nothing charged"},
+                    "502": {"description": "Site unreachable; nothing charged"},
+                },
+            }
+        }
+    }  # fmt: skip
+
+
 def _tech_paths(settings: Any) -> dict[str, Any]:
     tech = sys.modules["web_read_techstack"]
     protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
@@ -1344,6 +1444,14 @@ def origin_llms(app: Starlette) -> str:
             f"HTTP 402; pay ${tech.price_usd} over {_search_rails(tech)} and repeat the request. "
             "The technologies a website runs, with the evidence for each.",
         ]
+    contacts = getattr(app.state, "contacts_settings", None)
+    if app.state.discovery_paths and contacts is not None:
+        lines += [
+            f"- [Inferrail Contact Finder]({origin}{CONTACTS_PREFIX}/llms.txt): "
+            f'`POST {origin}{CONTACTS_PREFIX}/v1/find` with `{{"url": "example.com"}}` returns '
+            f"HTTP 402; pay ${contacts.price_usd} over {_search_rails(contacts)} and repeat the "
+            "request. The emails, phones and social profiles a website publishes.",
+        ]
     lines += [
         f"- [Inferrail Hosted]({base}/llms.txt): per-run dollar budgets shared across agents; "
         f"{settings.free_runs_per_month} governed runs a month free.",
@@ -1542,6 +1650,7 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             (DOMAIN_PREFIX, "/v1/lookup", "domainCheckWithCredits", "domain lookup"),
             (JOBS_PREFIX, "/v1/company", "companyJobsWithCredits", "company lookup"),
             (TECH_PREFIX, "/v1/detect", "techStackWithCredits", "site analysis"),
+            (CONTACTS_PREFIX, "/v1/find", "contactFinderWithCredits", "site with contacts"),
             (SEARCH_PREFIX, "/v1/web", "searchWebWithCredits", "web search"),
         )
         for prefix, path, op_id, what in credit_ops:
@@ -1598,6 +1707,11 @@ MARKET_OPS = (
      "analytics, ad pixels, marketing, chat, payments, consent, security, auth; 130+), each "
      "with the HTML, header or cookie evidence that matched. A site that can't be read, or "
      "where nothing is recognised, returns an error and is not billed."),
+    (CONTACTS_PREFIX, "/v1/find", "findContacts", "Find the contacts a website publishes",
+     "Emails, phone numbers and social profiles one website publishes, from its contact, "
+     "about, team and imprint pages first, each with the page it was found on, and each email "
+     "checked for syntax, mail server (MX), disposable and role addresses. No mailbox is probed. "
+     "A site with no contacts, or one that can't be read, returns an error and is not billed."),
 )
 
 
