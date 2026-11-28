@@ -163,7 +163,10 @@ def build(
         }
 
     # -- purchases and money ------------------------------------------------------------------
-    ext_grants = [g for g in grants if not excluded_grant(g[0], g[1], g[2])]
+    # Trial credits are free ($0) and are never a purchase: kept out of every money metric.
+    trial_grants = [g for g in grants if g[0] == "trial"]
+    ext_grants = [g for g in grants
+                  if g[0] != "trial" and not excluded_grant(g[0], g[1], g[2])]  # fmt: skip
     grant_keys = {(g[0], g[1]) for g in ext_grants}
     ext_reversals = [r for r in reversals if (r[0], r[1]) in grant_keys]
     ext_proofs = [p for p in proofs if (p[0], p[1]) in grant_keys]
@@ -211,10 +214,16 @@ def build(
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
         "scope": "external traffic only, unless a field says otherwise",
         "accounting_rule": __doc__.split("**Accounting rule.**")[1].strip(),
+        "trials": {
+            "keys_granted": len(trial_grants),
+            "credits_granted": sum(int(g[3]) for g in trial_grants),
+            "keys_that_later_bought": len({g[2] for g in trial_grants}
+                                          & {g[2] for g in ext_grants}),
+        },
         "excluded": {
             "workspaces_by_label": dict(excluded_labels),
             "wallets": len(ex_wallet),
-            "grants": len(grants) - len(ext_grants),
+            "grants": len(grants) - len(ext_grants) - len(trial_grants),
         },
         "workspaces": {
             "external": len(external),

@@ -646,7 +646,8 @@ class WorkspaceLedger:
         with self._lock:
             gross = dict(
                 self._db.execute(
-                    "SELECT source, SUM(amount_usd_cents) FROM credit_grants GROUP BY source"
+                    "SELECT source, SUM(amount_usd_cents) FROM credit_grants "
+                    "WHERE source != 'trial' GROUP BY source"
                 ).fetchall()
             )
             refunds = dict(
