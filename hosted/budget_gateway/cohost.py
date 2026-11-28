@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import hmac
 import importlib.util
@@ -39,6 +40,7 @@ import os
 import sys
 import time
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -133,7 +135,7 @@ def create_combined_app(
         web_read = web_read_from_env(hosted_settings, credits=read_credits, market=market)
     read_batch = web_read_batch_from_env(hosted_settings) if web_read is not None else None
     if web_search == "env":
-        web_search = web_search_from_env(hosted_settings)
+        web_search = web_search_from_env(hosted_settings, credits=read_credits)
     if finder == "env":
         finder = finder_from_env(hosted_settings)
     if packages == "env":
@@ -245,6 +247,7 @@ def create_combined_app(
     app.state.market = market is not None
     app.state.web_read_batch_settings = read_batch[1] if read_batch is not None else None
     app.state.web_search_settings = web_search[1] if web_search is not None else None
+    app.state.web_search_credits = web_search is not None and read_credits is not None
     app.state.finder_settings = finder[1] if finder is not None else None
     app.state.package_settings = packages[1] if packages is not None else None
     app.state.domain_settings = domains[1] if domains is not None else None
@@ -424,7 +427,9 @@ def godmode_from_env(web_read: Any, env: dict[str, str] | None = None) -> Any:
         return None
 
 
-def web_search_from_env(hosted_settings: Any, env: dict[str, str] | None = None) -> Any:
+def web_search_from_env(
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None
+) -> Any:
     """(app, settings) for Inferrail Web Search when WEB_SEARCH_PAY_TO is set, else None.
 
     Sold only with written supplier permission (WEB_SEARCH_SUPPLIER_RIGHTS_CONFIRMED=1), the
@@ -468,7 +473,14 @@ def web_search_from_env(hosted_settings: Any, env: dict[str, str] | None = None)
                 raise RuntimeError("WEB_SEARCH_X402=1 needs its own WEB_SEARCH_PAY_TO")
         supplier = suppliers.SerpexSearch(e["WEB_SEARCH_SUPPLIER_KEY"], credit)
         task = search.search_task(mod, supplier, _search_retry_secret(e))
-        return mod.create_app(settings, task=task), settings
+        if credits is not None:
+            # The API-key rail charges the same price as x402/MPP, in whole $0.001 credits; the
+            # credits are held before the supplier is called, so no search goes unpaid.
+            per = Decimal(settings.price_usd) * 1000
+            if per != per.to_integral_value():
+                raise RuntimeError("WEB_SEARCH_PRICE_USD must be whole $0.001 credits")
+            task = dataclasses.replace(task, credits_per_result=int(per))
+        return mod.create_app(settings, task=task, credits=credits), settings
     except Exception:
         log.exception("Web Search not mounted: configuration error")
         return None
@@ -1371,6 +1383,13 @@ def origin_llms(app: Starlette) -> str:
                 f"(`POST {origin}{PKG_PREFIX}/credits/v1/check`) and Domain Check "
                 f"(`POST {origin}{DOMAIN_PREFIX}/credits/v1/lookup`), 2 credits each.",
             ]
+            search_settings = getattr(app.state, "web_search_settings", None)
+            if getattr(app.state, "web_search_credits", False) and search_settings:
+                n = int(Decimal(search_settings.price_usd) * 1000)
+                lines += [
+                    f"  It also pays Web Search (`POST {origin}{SEARCH_PREFIX}/credits/v1/web`), "
+                    f"{n} credits (${search_settings.price_usd}) per delivered search.",
+                ]
         lines += [""]
     lines += [
         "## Contract",
@@ -1523,18 +1542,24 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             (DOMAIN_PREFIX, "/v1/lookup", "domainCheckWithCredits", "domain lookup"),
             (JOBS_PREFIX, "/v1/company", "companyJobsWithCredits", "company lookup"),
             (TECH_PREFIX, "/v1/detect", "techStackWithCredits", "site analysis"),
+            (SEARCH_PREFIX, "/v1/web", "searchWebWithCredits", "web search"),
         )
         for prefix, path, op_id, what in credit_ops:
             paid_op = (doc["paths"].get(f"{prefix}{path}") or {}).get("post")
             if not paid_op:
                 continue
+            if prefix == SEARCH_PREFIX and not getattr(app.state, "web_search_credits", False):
+                continue
+            price = (paid_op.get("x-payment-info") or {}).get("price") or {}
+            usd = Decimal(str(price.get("amount", "0.002")))
+            n = int(usd * 1000)  # one credit is $0.001, and a credits price is whole credits
             op = {k: v for k, v in paid_op.items() if not k.startswith("x-payment")}
             op.update(
                 operationId=op_id,
                 summary=f"{paid_op.get('summary', what)} (prepaid credits, API key)",
                 description=(
                     f"The same {what} as POST {prefix}{path}, paid from a workspace's prepaid "
-                    f"credits: 2 credits ($0.002) per delivered {what}, nothing when it can't be "
+                    f"credits: {n} credits (${usd}) per delivered {what}, nothing when it can't be "
                     f"served. Fund the workspace once (POST {base}/v1/credits/checkout, card), "
                     "then call with 'Authorization: Bearer irw_...'. 402 insufficient_credits "
                     "when the balance is too low."
