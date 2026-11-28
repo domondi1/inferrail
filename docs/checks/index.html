@@ -267,7 +267,7 @@
      These three live wallet endpoints accept x402 on Base and MPP on Tempo. Payment settles after a result is produced; errors are uncharged. Recover a paid answer within 10 minutes using the same complete request, request ID and payer. Use a new request ID for fresh evidence.
     </p>
     <p>
-     Package Check and Domain Check also accept your prepaid workspace key at POST /pkg/credits/v1/check and POST /domain/credits/v1/lookup. Use the same JSON input and Authorization: Bearer &lt;key&gt;. Each delivery costs 2 credits ($0.002); an insufficient balance returns 402 without a check. Published SDK 0.3.0 credit mode remains Web Read-only; use direct HTTP for these two. Finder is wallet-only.
+     Package Check and Domain Check also accept your prepaid workspace key at POST /pkg/credits/v1/check and POST /domain/credits/v1/lookup. Use the same JSON input and Authorization: Bearer &lt;key&gt;. Each delivery costs 2 credits ($0.002); an insufficient balance returns 402 without a check. Published SDK 0.3.2 and paid MCP also support both checks with prepaid credits. Finder is wallet-only.
     </p>
     <div class="button-row">
      <a class="button button-primary" href="/developers/#wallet">

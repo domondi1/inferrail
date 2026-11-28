@@ -77,7 +77,8 @@ address other than that service's own. Offers from other sellers pass through un
 
 [Copy-paste onboarding](https://tryinferrail.com/developers/#api-key) ·
 [Verified product availability](https://tryinferrail.com/product-catalog.json).
-The published package is 0.3.0 at verification; this source is 0.3.2.
+Published npm 0.3.2 matches this source; it supports Web Read, Package Check and Domain Check
+from prepaid credits.
 
 
 Web Read can also be paid from prepaid Inferrail credits with a workspace key, with no wallet
@@ -119,7 +120,7 @@ A retry with the same URL and `request_id`, from the same workspace within 10 mi
 too few credits the answer is `402 {"error": "insufficient_credits", ...}`, and nothing is read
 or charged. Check the balance with `GET /hosted/v1/workspace`. In key mode `readPages` reads each
 page separately: delivered pages are charged, and failed ones are listed under `failed`.
-In source 0.3.2 (not the verified published 0.3.0), `inferrailCreditTools` also includes
+Published 0.3.2 `inferrailCreditTools` also includes
 `checkPackages` and `lookupDomain`, at 2 credits ($0.002)
 per check or lookup from the same key.
 

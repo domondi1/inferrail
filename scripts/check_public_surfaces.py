@@ -104,8 +104,10 @@ def check_local() -> list[str]:
             errors.append(f"{product['id']}: pricing page differs from inventory")
     if "read/credits/v1/page" not in readme or "inferrailCreditTools" not in readme:
         errors.append("README: missing no-wallet purchase path")
+    sdk_release = next(r["published"] for r in catalog["releases"]
+                       if r["name"] == "@inferrail/ai-sdk-tools")
     for text in (website, repo, readme):
-        for required in ("10 minutes", "5 MB", "50", "0.3.0", "get_spend", "get_health"):
+        for required in ("10 minutes", "5 MB", "50", sdk_release, "get_spend", "get_health"):
             if required not in text:
                 errors.append(f"Public guide missing contract detail: {required}")
     return errors
