@@ -77,6 +77,7 @@ def test_trial_is_never_a_purchase_or_revenue(mods, tmp_path):
     assert ledger.revenue() == {}
     report = sys.modules["report"].build(ledger)
     assert report["trials"] == {"keys_granted": 1, "credits_granted": 40,
+                                "credits_spent_from_trial": 0, "paid_credits_spent": 0,
                                 "keys_that_later_bought": 0}  # fmt: skip
     assert report["purchases"]["settled_purchases"] == 0
     assert ledger.outstanding_liability_cents() == 0  # free credits are never owed back
@@ -86,3 +87,18 @@ def test_start_page_shows_the_trial(mods, tmp_path):
     c = _client(mods, tmp_path, BG_TRIAL_CREDITS="40")
     page = c.post("/v1/start").text
     assert "40 free credits" in page and "20 pages or lookups" in page
+
+
+def test_trial_spend_never_reads_as_paid_usage(mods, tmp_path):
+    c = _client(mods, tmp_path, BG_TRIAL_CREDITS="40")
+    ledger = c.app.state.ledger
+    trial_ws = ledger.authenticate(c.post("/v1/workspaces").json()["api_key"])
+    for i in range(3):  # 6 credits, all from the trial
+        assert ledger.hold_spend(trial_ws, f"t{i}", 2)[0] == "held"
+        ledger.finish_spend(f"t{i}", True)
+    buyer, _ = ledger.create_workspace()  # a different address's key with no trial, that buys
+    ledger.grant("stripe", "cs_1", buyer, 10_000, 1000)
+    assert ledger.hold_spend(buyer, "b1", 2)[0] == "held"
+    ledger.finish_spend("b1", True)
+    t = sys.modules["report"].build(ledger)["trials"]
+    assert t["credits_spent_from_trial"] == 6 and t["paid_credits_spent"] == 2
