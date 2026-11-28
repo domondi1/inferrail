@@ -184,6 +184,31 @@ jobs:
             exit 1
           fi
 
+  n8n-nodes-inferrail:
+    # packages/n8n-nodes-inferrail: the n8n community node. Build with n8n's own CLI, then the
+    # offline tests that pin each operation to a route the origin serves.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/n8n-nodes-inferrail
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: packages/n8n-nodes-inferrail/package-lock.json
+      - name: Install (lockfile)
+        # n8n's CLI pulls in an optional peer (via @langchain/community) whose `ignore` major
+        # conflicts with eslint's; n8n-workflow is an explicit devDependency, so nothing needed
+        # is skipped.
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+
   ai-sdk-tools:
     # packages/ai-sdk-tools: the Vercel AI SDK tools for the paid services. Offline tests only
     # (a mocked fetch); the unpaid live-offer checks run with LIVE=1, not in CI.
