@@ -602,3 +602,101 @@ def test_malformed_credentials_are_refused_safely(header):
         rail_mod.MppSettings.from_env(env, "h", "WEB_SEARCH_"), PAY_TO, "0.002"
     )
     assert asyncio.run(rail.validate(header, "https://h/search/v1/web")) == "RouteMismatch"
+
+
+# -- API-key credits: the same search paid from a prepaid workspace balance -----------------------
+
+ws = _load("workspaces", ROOT / "hosted" / "budget_gateway" / "workspaces.py")
+
+
+class Credits:
+    units_per_result = 2  # the host's default (a Web Read page); Web Search sets its own
+    top_up = {"start": "http://testserver/hosted/v1/start"}
+
+    def __init__(self, ledger):
+        self.ledger = ledger
+
+    def authenticate(self, key):
+        return self.ledger.authenticate(key)
+
+    def hold(self, workspace_id, ref, units):
+        return self.ledger.hold_spend(workspace_id, ref, units)
+
+    def finish(self, ref, delivered):
+        self.ledger.finish_spend(ref, delivered)
+
+
+def _credit_search(tmp_path, supplier, price="0.003"):
+    _, _, settings = _hosted(tmp_path)
+    ledger = ws.WorkspaceLedger(tmp_path / "w.sqlite3", free_runs_per_month=1000)
+    workspace, key = ledger.create_workspace()
+    env = {**ENV, "WEB_SEARCH_PRICE_USD": price, "WEB_SEARCH_DATA_DIR": str(tmp_path / "ws")}
+    mounted = cohost.web_search_from_env(settings, env, credits=Credits(ledger))
+    return mounted, ledger, workspace, key
+
+
+def _at_search(app):
+    """The search app where production mounts it, so its paths are /search/..."""
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    return TestClient(Starlette(routes=[Mount("/search", app=app)]))
+
+
+def test_an_api_key_buys_a_search_at_its_own_price_once(tmp_path, monkeypatch):
+    supplier = FakeSupplier()
+    monkeypatch.setattr(suppliers, "SerpexSearch", lambda key, credit: supplier)
+    mounted, ledger, workspace, key = _credit_search(tmp_path, supplier)
+    assert mounted is not None
+    ledger.grant("x402", "pay-1", workspace, 10, 1)
+    c = _at_search(mounted[0])
+    auth = {"authorization": f"Bearer {key}"}
+    r = c.post("/search/credits/v1/web", json=BODY, headers=auth)
+    assert r.status_code == 200, r.text
+    receipt = r.json()["receipt"]
+    assert receipt["rail"] == "credits" and receipt["credits_charged"] == 3  # $0.003
+    assert receipt["product"] == "search" and r.json()["result_count"] == 2
+    again = c.post("/search/credits/v1/web", json=BODY, headers=auth)
+    assert again.status_code == 200 and again.headers.get("x-inferrail-recovered") == "1"
+    assert ledger.balance(workspace) == 7 and len(supplier.calls) == 1  # one search, one charge
+
+
+def test_a_failed_or_unfunded_search_costs_nothing_and_spends_nothing(tmp_path, monkeypatch):
+    supplier = FakeSupplier(fail=True)
+    monkeypatch.setattr(suppliers, "SerpexSearch", lambda key, credit: supplier)
+    mounted, ledger, workspace, key = _credit_search(tmp_path, supplier)
+    c = _at_search(mounted[0])
+    auth = {"authorization": f"Bearer {key}"}
+    broke = c.post("/search/credits/v1/web", json=BODY, headers=auth)
+    assert broke.status_code == 402 and broke.json()["error"] == "insufficient_credits"
+    assert supplier.calls == []  # no balance: the paid supplier is never called
+    ledger.grant("x402", "pay-1", workspace, 10, 1)
+    r = c.post("/search/credits/v1/web", json=BODY, headers=auth)
+    assert r.status_code == 502 and r.json()["charged"] is False
+    assert ledger.balance(workspace) == 10
+
+
+def test_a_price_that_is_not_whole_credits_leaves_search_unmounted(tmp_path, monkeypatch):
+    monkeypatch.setattr(suppliers, "SerpexSearch", lambda key, credit: FakeSupplier())
+    mounted, *_ = _credit_search(tmp_path, FakeSupplier(), price="0.0025")
+    assert mounted is None
+
+
+def test_the_credits_search_route_is_listed_with_its_price(tmp_path, monkeypatch):
+    monkeypatch.setattr(suppliers, "SerpexSearch", lambda key, credit: FakeSupplier())
+    for k, v in {**ENV, "WEB_SEARCH_PRICE_USD": "0.003", "READ_CREDITS": "1",
+                 "READ_PAY_TO": READ_PAY_TO, "READ_DATA_DIR": str(tmp_path / "wr"),
+                 "WEB_SEARCH_DATA_DIR": str(tmp_path / "ws")}.items():  # fmt: skip
+        monkeypatch.setenv(k, v)
+    trial_mod, hosted_mod, settings = _hosted(tmp_path)
+    app = cohost.create_combined_app(
+        tmp_path / "trial", settings, facilitator=FakeFacilitator(),
+        modules=(trial_mod, hosted_mod), finder=None, packages=None, domains=None, godmode=None,
+    )  # fmt: skip
+    with TestClient(app) as c:
+        op = c.get("/openapi.json").json()["paths"]["/search/credits/v1/web"]["post"]
+        assert op["security"] == [{"WorkspaceKey": []}] and "x-payment-info" not in op
+        assert "3 credits ($0.003) per delivered web search" in op["description"]
+        assert "/search/credits/v1/web" in c.get("/llms.txt").text
+        unpaid = c.post("/search/credits/v1/web", json=BODY)
+        assert unpaid.status_code == 401 and unpaid.json()["credits_per_result"] == 3
