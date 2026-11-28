@@ -57,6 +57,7 @@ FIND_PREFIX = "/find"
 PKG_PREFIX = "/pkg"
 DOMAIN_PREFIX = "/domain"
 JOBS_PREFIX = "/jobs"
+TECH_PREFIX = "/tech"
 OPS_PREFIX = "/ops"
 SITE = "https://tryinferrail.com"
 REPO = "https://github.com/domondi1/inferrail"
@@ -121,6 +122,7 @@ def create_combined_app(
     domains: Any = "env",
     godmode: Any = "env",
     jobs: Any = "env",
+    tech: Any = "env",
 ) -> Starlette:
     trial_mod, hosted_mod = modules or load_modules()
     hosted_app = hosted_mod.create_app(hosted_settings, facilitator=facilitator)
@@ -140,6 +142,8 @@ def create_combined_app(
         domains = domain_check_from_env(hosted_settings, credits=read_credits, market=market)
     if jobs == "env":
         jobs = company_jobs_from_env(hosted_settings, credits=read_credits, market=market)
+    if tech == "env":
+        tech = tech_stack_from_env(hosted_settings, credits=read_credits, market=market)
     if godmode == "env":
         godmode = godmode_from_env(web_read)
     trial_app = trial_mod.create_app(trial_data_dir)
@@ -229,6 +233,8 @@ def create_combined_app(
         routes.append(Mount(DOMAIN_PREFIX, app=domains[0]))
     if jobs is not None:
         routes.append(Mount(JOBS_PREFIX, app=jobs[0]))
+    if tech is not None:
+        routes.append(Mount(TECH_PREFIX, app=tech[0]))
     if godmode is not None:
         routes.append(Mount(OPS_PREFIX, app=godmode))
     app = Starlette(routes=[*routes, Mount("/", app=trial_app)], lifespan=lifespan)
@@ -243,6 +249,7 @@ def create_combined_app(
     app.state.package_settings = packages[1] if packages is not None else None
     app.state.domain_settings = domains[1] if domains is not None else None
     app.state.jobs_settings = jobs[1] if jobs is not None else None
+    app.state.tech_settings = tech[1] if tech is not None else None
     # Another app sharing this origin adds its paid operations here: callables returning
     # OpenAPI `paths` entries keyed by full origin path.
     app.state.discovery_paths = []
@@ -260,6 +267,8 @@ def create_combined_app(
         app.state.discovery_paths.append(lambda: _domain_paths(domains[1]))
     if jobs is not None:
         app.state.discovery_paths.append(lambda: _jobs_paths(jobs[1]))
+    if tech is not None:
+        app.state.discovery_paths.append(lambda: _tech_paths(tech[1]))
     return app
 
 
@@ -668,6 +677,60 @@ def company_jobs_from_env(
         return None
 
 
+def tech_stack_from_env(
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None,
+    market: Any = None,
+) -> Any:
+    """(app, settings) for Inferrail Tech Stack when TECH_PAY_TO is set, else None (off).
+
+    Reads the site with Web Read's reader (no supplier cost). Priced per site where
+    technologies are detected (TECH_PRICE_USD, default 0.003). MPP only unless TECH_X402=1,
+    which pays TECH_X402_PAY_TO, an address no other x402 service uses. Fail-isolated.
+    """
+    e = dict(os.environ if env is None else env)
+    if not e.get("TECH_PAY_TO"):
+        return None
+    try:
+        mod = sys.modules.get("web_read_service") or _load(
+            "web_read_service", HOSTED_DIR.parent / "web_read" / "service.py"
+        )
+        tech = _load("web_read_techstack", HOSTED_DIR.parent / "web_read" / "techstack.py")
+        origin = hosted_settings.public_base_url.removesuffix(PREFIX)
+        e.setdefault("TECH_RESOURCE_URL", f"{origin}{TECH_PREFIX}/v1/detect")
+        e["TECH_MOUNT_PREFIX"] = TECH_PREFIX
+        e.setdefault("TECH_NETWORK", hosted_settings.x402_network)
+        e.setdefault("TECH_X402", "0")
+        e.setdefault("TECH_PRICE_USD", "0.003")
+        e.setdefault("TECH_DATA_DIR", str(Path(hosted_settings.data_dir).parent / "tech"))
+        settings = mod.Settings.from_env(e, prefix="TECH_")
+        if settings.x402:
+            taken = {
+                a.lower()
+                for a in (hosted_settings.x402_pay_to, e.get("READ_PAY_TO"),
+                          e.get("SEARCH_PAY_TO"), e.get("WEB_SEARCH_PAY_TO"),
+                          e.get("FINDER_X402_PAY_TO"), e.get("PKG_X402_PAY_TO"),
+                          e.get("DOMAIN_X402_PAY_TO"), e.get("JOBS_X402_PAY_TO"))
+                if a
+            }  # fmt: skip
+            if settings.x402_recipient.lower() in taken:
+                raise RuntimeError("TECH_X402=1 needs its own TECH_X402_PAY_TO")
+        task = tech.tech_task(mod, _retry_secret(e, "TECH", "tech-stack"))
+        return mod.create_app(settings, task=task, credits=credits, market=market), settings
+    except Exception:
+        log.exception("Tech Stack not mounted: configuration error")
+        return None
+
+
+def _retry_secret(e: dict[str, str], prefix: str, name: str) -> bytes:
+    """Keys a product's retry identity (an HMAC of the request). Stable across restarts."""
+    if e.get(f"{prefix}_RETRY_SECRET"):
+        return e[f"{prefix}_RETRY_SECRET"].encode()
+    seed = e.get("CDP_API_KEY_SECRET") or e.get("BG_OPERATOR_TOKEN")
+    if not seed:
+        raise RuntimeError(f"{name} needs {prefix}_RETRY_SECRET or BG_OPERATOR_TOKEN")
+    return hashlib.sha256(f"inferrail-{name}-retry|{seed}".encode()).digest()
+
+
 def _jobs_retry_secret(e: dict[str, str]) -> bytes:
     if e.get("JOBS_RETRY_SECRET"):
         return e["JOBS_RETRY_SECRET"].encode()
@@ -1063,6 +1126,46 @@ def _jobs_paths(settings: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _tech_paths(settings: Any) -> dict[str, Any]:
+    tech = sys.modules["web_read_techstack"]
+    protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
+    return {
+        f"{TECH_PREFIX}/v1/detect": {
+            "post": {
+                "operationId": "detectTechStack",
+                "summary": "Detect the technologies a website runs, with evidence",
+                "description": tech.DESCRIPTION.replace("Pay only", f"${settings.price_usd} "
+                                                        "per site analyzed. Pay only"),
+                "tags": ["tech stack", "technology lookup", "website analysis"],
+                "security": [],
+                "x-payment-info": {
+                    "price": {"mode": "fixed", "currency": "USD", "amount": settings.price_usd},
+                    "protocols": protocols,
+                },
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": tech.TechRequest.model_json_schema(),
+                            "example": {"url": "example.com"},
+                        }
+                    },
+                },
+                "responses": {
+                    "200": {
+                        "description": "Technologies detected, delivered and paid",
+                        "content": {"application/json": {"schema": tech.OUTPUT_SCHEMA}},
+                    },
+                    "402": {"description": "Payment Required"},
+                    "404": {"description": "Nothing recognised; nothing charged"},
+                    "422": {"description": "Invalid request or unreadable site; nothing charged"},
+                    "502": {"description": "Site unreachable; nothing charged"},
+                },
+            }
+        }
+    }  # fmt: skip
+
+
 def _search_rails(settings: Any) -> str:
     return " or ".join(
         r for r, on in (("x402 on Base", settings.x402), ("MPP on Tempo", settings.mpp)) if on
@@ -1220,6 +1323,14 @@ def origin_llms(app: Starlette) -> str:
             f'`POST {origin}{JOBS_PREFIX}/v1/company` with `{{"company": "stripe.com"}}` returns '
             f"HTTP 402; pay ${jobs.price_usd} over {_search_rails(jobs)} and repeat the request. "
             "A company's open jobs, live from its own job board, filtered.",
+        ]
+    tech = getattr(app.state, "tech_settings", None)
+    if app.state.discovery_paths and tech is not None:
+        lines += [
+            f"- [Inferrail Tech Stack]({origin}{TECH_PREFIX}/llms.txt): "
+            f'`POST {origin}{TECH_PREFIX}/v1/detect` with `{{"url": "example.com"}}` returns '
+            f"HTTP 402; pay ${tech.price_usd} over {_search_rails(tech)} and repeat the request. "
+            "The technologies a website runs, with the evidence for each.",
         ]
     lines += [
         f"- [Inferrail Hosted]({base}/llms.txt): per-run dollar budgets shared across agents; "
@@ -1411,6 +1522,7 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             (PKG_PREFIX, "/v1/check", "packageCheckWithCredits", "package check"),
             (DOMAIN_PREFIX, "/v1/lookup", "domainCheckWithCredits", "domain lookup"),
             (JOBS_PREFIX, "/v1/company", "companyJobsWithCredits", "company lookup"),
+            (TECH_PREFIX, "/v1/detect", "techStackWithCredits", "site analysis"),
         )
         for prefix, path, op_id, what in credit_ops:
             paid_op = (doc["paths"].get(f"{prefix}{path}") or {}).get("post")
@@ -1456,6 +1568,11 @@ MARKET_OPS = (
      "employment type, salary when posted, posted date and apply URL, filtered by keyword, "
      "location, remote and date. Give a board URL, ats:slug, a domain or a company name. A "
      "company with no public board found returns 404 and is not billed."),
+    (TECH_PREFIX, "/v1/detect", "detectTechStack", "Detect the technologies a website runs",
+     "The technologies one website runs (CMS and site builders, frameworks, hosting and CDN, "
+     "analytics, ad pixels, marketing, chat, payments, consent, security, auth; 130+), each "
+     "with the HTML, header or cookie evidence that matched. A site that can't be read, or "
+     "where nothing is recognised, returns an error and is not billed."),
 )
 
 
