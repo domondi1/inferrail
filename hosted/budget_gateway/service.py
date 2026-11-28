@@ -211,6 +211,12 @@ class Settings:
     creation_enabled: bool = True
     max_workspaces: int = 10_000
     creations_per_ip_per_hour: int = 5
+    # Free trial credits for a new workspace key (BG_TRIAL_CREDITS; 0 = off), so a developer can
+    # try the credit-paid tools before buying. At most once per client address per 24 hours and
+    # BG_TRIAL_GRANTS_PER_DAY keys a day in total. Recorded as source "trial" at $0: never revenue,
+    # never a purchase, never refundable.
+    trial_credits: int = 0
+    trial_grants_per_day: int = 100
     max_body_bytes: int = 2_000_000
     x402_network: str = TESTNET
     x402_pay_to: str | None = None
@@ -264,6 +270,8 @@ class Settings:
             creation_enabled=e.get("BG_WORKSPACE_CREATION_ENABLED", "1") == "1",
             max_workspaces=int(e.get("BG_MAX_WORKSPACES", "10000")),
             creations_per_ip_per_hour=int(e.get("BG_CREATIONS_PER_IP_PER_HOUR", "5")),
+            trial_credits=max(0, int(e.get("BG_TRIAL_CREDITS", "0"))),
+            trial_grants_per_day=max(0, int(e.get("BG_TRIAL_GRANTS_PER_DAY", "100"))),
             max_body_bytes=int(e.get("BG_MAX_BODY_BYTES", "2000000")),
             x402_network=network,
             x402_pay_to=pay_to,
@@ -495,6 +503,8 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
     pricing_resolver = _pricing()  # stateless; shared by every workspace
     stores = _Stores(settings.data_dir, pricing_resolver, settings.per_work_max_usd)
     creations: dict[str, list[float]] = {}
+    trials: dict[str, float] = {}  # client address -> when it last received trial credits
+    trial_days: dict[str, int] = {}  # UTC day -> trial grants made that day
     checker = authorization_checker(settings) if settings.x402_pay_to else None
 
     def _within_daily_sales_cap(cents: int) -> None:
@@ -627,14 +637,44 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
         ledger.count_event(
             workspace_id, f"created_by:{client_class(request.headers.get('user-agent'))}"
         )
+        request.state.trial_credits = _grant_trial(ip, workspace_id, now)
         return workspace_id, api_key
+
+    def _grant_trial(ip: str, workspace_id: str, now: float) -> int:
+        """Trial credits for a new key, or 0: off, this address had a trial in the last 24
+        hours, or today's trial budget is spent."""
+        if settings.trial_credits <= 0:
+            return 0
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        if trial_days.get(day, 0) >= settings.trial_grants_per_day:
+            return 0
+        if now - trials.get(ip, 0.0) < 86_400:
+            return 0
+        if not ledger.grant("trial", f"trial:{workspace_id}", workspace_id,
+                            settings.trial_credits, 0):  # fmt: skip
+            return 0
+        trials[ip] = now
+        for old in [d for d in trial_days if d != day]:
+            del trial_days[old]
+        trial_days[day] = trial_days.get(day, 0) + 1
+        if len(trials) > 50_000:
+            for key in [k for k, t in trials.items() if now - t >= 86_400]:
+                del trials[key]
+        ledger.count_event(workspace_id, "trial_granted")
+        return settings.trial_credits
 
     @app.post("/v1/workspaces", status_code=201)
     async def create_workspace(request: Request) -> dict[str, Any]:
         workspace_id, api_key = _new_workspace(request)
+        trial = getattr(request.state, "trial_credits", 0)
         return {
             "workspace_id": workspace_id,
             "api_key": api_key,
+            **({"trial_credits": trial,
+                "trial_note": f"{trial} free credits to try the credit-paid tools (2 credits "
+                              "per delivered page or lookup); top up by card at "
+                              f"POST {settings.public_base_url}/v1/credits/checkout."}
+               if trial else {}),  # fmt: skip
             "api_key_notice": "Shown once. Inferrail stores only its hash.",
             "base_url": settings.public_base_url + "/v1",
             "next": f"POST {settings.public_base_url}/v1/chat/completions (OpenAI shape) or "
@@ -939,7 +979,8 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
         except HTTPException as ex:
             page = start_page.problem(str(ex.detail), settings.public_base_url)
             return _html(page, ex.status_code)
-        page = start_page.created(settings.public_base_url, _origin(), api_key, url, _pack_line())
+        page = start_page.created(settings.public_base_url, _origin(), api_key, url, _pack_line(),
+                                  getattr(request.state, "trial_credits", 0))
         return _html(page, 201)
 
     @app.post("/v1/start/top-up", response_class=HTMLResponse)

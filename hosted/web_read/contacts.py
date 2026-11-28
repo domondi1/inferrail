@@ -22,7 +22,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, WithJsonSchema, field_validator
@@ -227,7 +227,7 @@ async def find(
     emails: dict[str, str] = {}
     phones: dict[str, str] = {}
     socials: dict[str, list[str]] = {}
-    read, errors = 0, []
+    read, attempted, errors = 0, 0, []
     queue, seen = [site], {site}
     host = (urlsplit(site).hostname or "").lower().removeprefix("www.")
 
@@ -254,11 +254,12 @@ async def find(
         for k, urls in c.socials_in(hrefs, got.final_url).items():
             socials.setdefault(k, [])
             socials[k] += [u for u in urls if u not in socials[k]]
-        return c.internal_links(hrefs, got.final_url)
+        return cast(list[str], c.internal_links(hrefs, got.final_url))
 
-    while queue and read + len(errors) < max_pages:
-        room = max_pages - read - len(errors)
+    while queue and attempted < max_pages:
+        room = max_pages - attempted
         batch, queue = queue[:room], queue[room:]
+        attempted += len(batch)
         for links in await asyncio.gather(*(one(u) for u in batch)):
             for link in links:
                 if link not in seen:

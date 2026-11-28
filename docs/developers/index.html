@@ -240,7 +240,7 @@ export INFERRAIL_API_KEY</code></pre>
      </article>
     </div>
     <p class="contract-note">
-     The same API key and balance now pay Package Check at POST /pkg/credits/v1/check and Domain Check at POST /domain/credits/v1/lookup, 2 credits ($0.002) per delivered result. Send the same JSON inputs shown on the evidence-check page. Published SDK 0.3.0 credit tools remain Web Read-only; use direct HTTP for the other two. Credits are a balance, not a per-run spending limit. Never put a key in URLs, source control or client-side application code.
+     The same API key and balance now pay Package Check at POST /pkg/credits/v1/check and Domain Check at POST /domain/credits/v1/lookup, 2 credits ($0.002) per delivered result. Send the same JSON inputs shown on the evidence-check page. Published SDK 0.3.2 and paid MCP also support Package Check and Domain Check with this key. Credits are a balance, not a per-run spending limit. Never put a key in URLs, source control or client-side application code.
     </p>
    </section>
    <section class="section wrap" id="wallet">
@@ -313,7 +313,7 @@ export INFERRAIL_API_KEY</code></pre>
     <p>
      Published
      <code>
-      @inferrail/ai-sdk-tools@0.3.0
+      @inferrail/ai-sdk-tools@0.3.2
      </code>
      supports both payment paths. Use Node.js 22+ with current AI SDK releases (the tools package itself supports Node.js 18+). AI SDK 5+ and Zod 3.25+ are supported peers.
     </p>
@@ -326,7 +326,7 @@ export INFERRAIL_API_KEY</code></pre>
        Copy
       </button>
      </div>
-     <pre><code>npm install @inferrail/ai-sdk-tools@0.3.0 ai zod @x402/fetch @x402/evm viem</code></pre>
+     <pre><code>npm install @inferrail/ai-sdk-tools@0.3.2 ai zod @x402/fetch @x402/evm viem</code></pre>
     </div>
     <h3>
      Prepaid Web Read
@@ -346,7 +346,7 @@ const tools = inferrailCreditTools({
   apiKey: process.env.INFERRAIL_API_KEY!,
 });
 // Pass tools to your AI SDK generateText call.
-// readPage and readPages use prepaid Web Read credits.</code></pre>
+// readPage, readPages, checkPackages and lookupDomain use prepaid credits.</code></pre>
     </div>
     <h3>
      Wallet-based tools
@@ -376,7 +376,7 @@ const tools = inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) });
      <code>
       readPages
      </code>
-     uses individual reads: successful pages are charged even if others fail. Direct wallet batches are all-or-nothing. Published 0.3.0 can obscure whole-batch authentication errors; inspect each failure and do not rely on the improved 0.3.2 source until published.
+     uses individual reads: successful pages are charged even if others fail. Direct wallet batches are all-or-nothing. Published 0.3.2 distinguishes whole-batch authentication or credit refusals from partial delivery failures; inspect each failed item.
     </p>
     <p>
      <a href="https://github.com/domondi1/inferrail/tree/main/packages/ai-sdk-tools#use">
@@ -399,8 +399,8 @@ const tools = inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) });
        Claude Desktop
       </h3>
       <p>
-       <a href="https://github.com/domondi1/inferrail/releases/download/web-read-desktop-v0.3.0/inferrail-web-read-0.3.0.mcpb">
-        Download Web Read extension 0.3.0
+       <a href="https://github.com/domondi1/inferrail/releases/download/web-read-desktop-v0.3.2/inferrail-web-read-0.3.2.mcpb">
+        Download Web Read extension 0.3.2
        </a>
        . Configure your API key or funded wallet and daily spending limit. The extension uses secure client configuration for secrets.
       </p>
@@ -410,23 +410,9 @@ const tools = inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) });
        Claude Code, Cursor &amp; stdio clients
       </h3>
       <p>
-       Run the published package locally. API-key mode exposes
-       <code>
-        read_page
-       </code>
-       and
-       <code>
-        read_pages
-       </code>
-       . Wallet mode also offers
-       <code>
-        check_packages
-       </code>
-       and
-       <code>
-        lookup_domain
-       </code>
-       ; the AI SDK’s Finder tool is not a local MCP tool.
+       Run the published package locally. Both API-key and wallet modes expose
+       <code>read_page</code>, <code>read_pages</code>, <code>check_packages</code>
+       and <code>lookup_domain</code>; the AI SDK’s Finder tool is not a local MCP tool.
       </p>
      </div>
     </div>
@@ -443,7 +429,7 @@ const tools = inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) });
   "mcpServers": {
     "inferrail-paid-tools": {
       "command": "npx",
-      "args": ["-y", "@inferrail/ai-sdk-tools@0.3.0"],
+      "args": ["-y", "@inferrail/ai-sdk-tools@0.3.2"],
       "env": {
         "INFERRAIL_API_KEY": "YOUR_WORKSPACE_KEY",
         "INFERRAIL_MAX_USD_PER_DAY": "0.10"

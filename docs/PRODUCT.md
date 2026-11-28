@@ -36,6 +36,17 @@ purchased credits retain their terms.
 
 ## Distribution and maturity
 
+- Native Company Jobs and Tech Stack are implemented, with x402/MPP, workspace credits and
+  the optional RapidAPI rail. Company Jobs reads six supported ATS APIs; Tech Stack detects
+  static HTML/header/cookie fingerprints without JavaScript. Both are off by default;
+  Company Jobs pricing still requires founder approval before activation.
+- Native Contact Finder reads published emails, linked phone numbers and social profiles
+  through Web Read's public-address and robots.txt safeguards, up to 20 pages per site.
+  It checks email domains over DNS-over-HTTPS without SMTP or mailbox probing. Sites without
+  an email or phone number and unreadable sites are free. It is off by default; privacy review
+  is required before activation. The configured price applies to wallet and credit payments
+  alike; credit prices must be whole $0.001 units. Successful contact responses are temporarily
+  retained for paid-result recovery under the same lazy cleanup limits described above.
 - Published: npm tools 0.3.0, MCP Web Read metadata 1.2.0 (source 1.2.2), Desktop extension 0.3.0, PyPI 0.4.18.
   Source npm/Desktop 0.3.2 does not establish publication. API-key SDK/MCP offers Web Read;
   wallet SDK includes Finder; local paid MCP offers reading, package checks and domain checks.

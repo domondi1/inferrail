@@ -1,0 +1,55 @@
+{
+  "name": "@inferrail/n8n-nodes-inferrail",
+  "version": "0.1.0",
+  "description": "n8n node for Inferrail: read any web page as clean markdown, check package versions for known vulnerabilities, and look up a domain's DNS, SPF/DMARC and registration. Pay per delivered result from prepaid credits (one API key, funded by card).",
+  "license": "Apache-2.0",
+  "homepage": "https://tryinferrail.com/tools/",
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "web scraping",
+    "markdown",
+    "dns",
+    "vulnerability"
+  ],
+  "author": {
+    "name": "Inferrail"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/domondi1/inferrail.git",
+    "directory": "packages/n8n-nodes-inferrail"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "test": "node --test test/description.test.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/InferrailApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Inferrail/Inferrail.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "0.58.8",
+    "eslint": "9.32.0",
+    "prettier": "3.6.2",
+    "typescript": "5.9.2",
+    "n8n-workflow": "2.49.6"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
+}

@@ -131,3 +131,94 @@ def test_cohost_mounts_contact_finder_only_when_configured(tmp_path):
     assert settings.resource_url == "https://h.test/contacts/v1/find"
     op = cohost._contacts_paths(settings)["/contacts/v1/find"]["post"]
     assert op["x-payment-info"]["price"]["amount"] == "0.005"
+
+
+def _credit_app(monkeypatch, tmp_path, reader, price="0.005"):
+    cohost = _load("budget_gateway_cohost_contact_credits",
+                   ROOT / "hosted" / "budget_gateway" / "cohost.py")
+    ws = sys.modules.get("workspaces") or _load(
+        "workspaces", ROOT / "hosted" / "budget_gateway" / "workspaces.py"
+    )
+    ledger = ws.WorkspaceLedger(tmp_path / "workspace.sqlite3", free_runs_per_month=1000)
+    workspace, key = ledger.create_workspace()
+    credits = cohost.HostedCredits(ledger, "https://h.test", units_per_result=2, card=False)
+    hosted = SimpleNamespace(public_base_url="https://h.test/hosted",
+                             x402_network="eip155:84532", x402_pay_to="0x" + "1" * 40,
+                             data_dir=str(tmp_path / "hosted"))
+    load = cohost._load
+
+    def injected(name, path):
+        if name == "web_read_contacts":
+            return SimpleNamespace(contacts_task=lambda mod, secret: contacts.contacts_task(
+                mod, secret, reader=reader, client=dns()))
+        return load(name, path)
+
+    monkeypatch.setattr(cohost, "_load", injected)
+    configured = cohost.contact_finder_from_env(
+        hosted, env={"CONTACTS_PAY_TO": PAY_TO, "CONTACTS_X402": "1",
+                     "CONTACTS_RETRY_SECRET": "r" * 32, "CONTACTS_PRICE_USD": price},
+        credits=credits, market=market_rail.Market(secret=SECRET))
+    return configured, ledger, workspace, key
+
+
+@pytest.mark.parametrize(("price", "units"), [("0.005", 5), ("0.007", 7)])
+def test_credits_charge_configured_price_once_and_refuse_before_reading(
+    monkeypatch, tmp_path, price, units,
+):
+    reader = Reader()
+    configured, ledger, workspace, key = _credit_app(monkeypatch, tmp_path, reader, price)
+    c = TestClient(configured[0])
+    body = {"url": "acme.com", "request_id": "contact-1"}
+    headers = {"Authorization": f"Bearer {key}"}
+    assert c.post("/credits/v1/find", json=body).status_code == 401
+    assert c.post("/credits/v1/find", json=body, headers=headers).status_code == 402
+    assert reader.urls == []
+    ledger.grant("x402", "paid-1", workspace, 20, 2)
+    paid = c.post("/credits/v1/find", json=body, headers=headers)
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["receipt"]["credits_charged"] == units
+    assert paid.json()["receipt"]["price_usd"] == price
+    reads = len(reader.urls)
+    again = c.post("/credits/v1/find", json=body, headers=headers)
+    assert again.status_code == 200 and again.headers["x-inferrail-recovered"] == "1"
+    assert len(reader.urls) == reads and ledger.balance(workspace) == 20 - units
+    market = c.post("/market/v1/find", json={**body, "request_id": "market-1"},
+                    headers={"X-RapidAPI-Proxy-Secret": SECRET})
+    assert market.status_code == 200 and market.headers["x-rapidapi-billing"] == "results=1"
+    assert ledger.balance(workspace) == 20 - units  # marketplace never also spends credits
+
+
+@pytest.mark.parametrize("price", ["0.0055", "0.0001"])
+def test_fractional_credit_price_leaves_contact_finder_unmounted(monkeypatch, tmp_path, price):
+    configured, *_ = _credit_app(monkeypatch, tmp_path, Reader(), price)
+    assert configured is None
+
+
+@pytest.mark.parametrize("reader", [Reader(pages={"https://acme.com/": "Hi"}),
+                                    Reader(refuse="blocked_by_robots")])
+def test_credits_release_the_hold_when_contacts_cannot_be_delivered(monkeypatch, tmp_path, reader):
+    configured, ledger, workspace, key = _credit_app(monkeypatch, tmp_path, reader)
+    ledger.grant("x402", "paid-1", workspace, 20, 2)
+    c = TestClient(configured[0])
+    r = c.post("/credits/v1/find", json={"url": "acme.com"},
+               headers={"Authorization": f"Bearer {key}"})
+    assert r.status_code != 200 and r.json()["charged"] is False
+    assert ledger.balance(workspace) == 20
+
+
+def test_non_html_pages_count_toward_the_fetch_budget(tmp_path):
+    class MixedReader(Reader):
+        async def fetch(self, url):
+            result = await super().fetch(url)
+            if url.endswith("/binary"):
+                result.content_type = "text/plain"
+            return result
+
+    reader = MixedReader(pages={
+        "https://acme.com/": '<a href="/binary">File</a><a href="/next">Next</a>',
+        "https://acme.com/binary": "binary",
+        "https://acme.com/next": '<a href="/last">More</a>',
+        "https://acme.com/last": "sales@acme.com",
+    })
+    _, r = call(tmp_path, reader, {"url": "acme.com", "max_pages": 3})
+    assert len(reader.urls) == 3 and r.status_code == 404
