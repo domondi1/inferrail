@@ -1150,6 +1150,7 @@ def create_app(
     recorder: Any = None,
     aws_verifier: Any = None,  # tests: a payment-token verifier for the AWS rail (aws_rail.build)
     credits: Any = None,  # prepaid workspace credits with an API key (credits_rail.Credits)
+    market: Any = None,  # an API marketplace that bills its own subscribers (market_rail.Market)
 ) -> FastAPI:
     from x402.extensions.bazaar import OutputConfig, declare_discovery_extension
     from x402.http import HTTPFacilitatorClient
@@ -1626,6 +1627,8 @@ def create_app(
             return await call_next(request)  # the AWS rail's own sub-app prices and sells these
         if credits is not None and request.url.path.startswith(f"{settings.mount_prefix}/credits/"):
             return await call_next(request)  # paid from workspace credits by the credits sub-app
+        if market is not None and request.url.path.startswith(f"{settings.mount_prefix}/market/"):
+            return await call_next(request)  # billed by the marketplace, gated by its secret
         response = await sell_or_challenge(request, call_next)
         if is_page(request):  # paid pages and one-time challenges must never be served from a cache
             response.headers["cache-control"] = "no-store"
@@ -1743,6 +1746,14 @@ def create_app(
             ))  # fmt: skip
         except Exception:
             log.exception("Credits rail not mounted")
+
+    if market is not None:
+        try:  # fail-isolated, like the credits rail
+            app.mount("/market", _sibling("market_rail").build(
+                task=task, market=market, event=ledger.event,
+            ))  # fmt: skip
+        except Exception:
+            log.exception("Marketplace rail not mounted")
 
     @app.get("/health")
     async def health() -> dict[str, str]:
