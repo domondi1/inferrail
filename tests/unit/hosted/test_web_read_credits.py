@@ -267,3 +267,16 @@ def test_a_labelled_integration_is_counted_as_its_own_channel(setup):
     )
     stats = c.get("/v1/operator/stats", headers={"Authorization": "Bearer op"}).json()
     assert stats["funnel"]["by_channel"] == {"dify:credits_delivered": 1}  # unknown labels ignored
+
+
+def test_n8n_node_traffic_is_counted_as_its_own_channel(setup):
+    c, ledger, workspace, key = setup
+    ledger.grant("x402", "pay-n8n", workspace, 10, 1)
+    r = c.post(
+        "/credits/v1/page",
+        json={"url": "https://news.test/a"},
+        headers={"authorization": f"Bearer {key}", "x-inferrail-source": "n8n"},
+    )
+    assert r.status_code == 200
+    stats = c.get("/v1/operator/stats", headers={"Authorization": "Bearer op"}).json()
+    assert stats["funnel"]["by_channel"] == {"n8n:credits_delivered": 1}
