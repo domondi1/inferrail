@@ -56,6 +56,7 @@ SEARCH_PREFIX = "/search"
 FIND_PREFIX = "/find"
 PKG_PREFIX = "/pkg"
 DOMAIN_PREFIX = "/domain"
+JOBS_PREFIX = "/jobs"
 OPS_PREFIX = "/ops"
 SITE = "https://tryinferrail.com"
 REPO = "https://github.com/domondi1/inferrail"
@@ -119,6 +120,7 @@ def create_combined_app(
     packages: Any = "env",
     domains: Any = "env",
     godmode: Any = "env",
+    jobs: Any = "env",
 ) -> Starlette:
     trial_mod, hosted_mod = modules or load_modules()
     hosted_app = hosted_mod.create_app(hosted_settings, facilitator=facilitator)
@@ -136,6 +138,8 @@ def create_combined_app(
         packages = package_check_from_env(hosted_settings, credits=read_credits, market=market)
     if domains == "env":
         domains = domain_check_from_env(hosted_settings, credits=read_credits, market=market)
+    if jobs == "env":
+        jobs = company_jobs_from_env(hosted_settings, credits=read_credits, market=market)
     if godmode == "env":
         godmode = godmode_from_env(web_read)
     trial_app = trial_mod.create_app(trial_data_dir)
@@ -223,6 +227,8 @@ def create_combined_app(
         routes.append(Mount(PKG_PREFIX, app=packages[0]))
     if domains is not None:
         routes.append(Mount(DOMAIN_PREFIX, app=domains[0]))
+    if jobs is not None:
+        routes.append(Mount(JOBS_PREFIX, app=jobs[0]))
     if godmode is not None:
         routes.append(Mount(OPS_PREFIX, app=godmode))
     app = Starlette(routes=[*routes, Mount("/", app=trial_app)], lifespan=lifespan)
@@ -236,6 +242,7 @@ def create_combined_app(
     app.state.finder_settings = finder[1] if finder is not None else None
     app.state.package_settings = packages[1] if packages is not None else None
     app.state.domain_settings = domains[1] if domains is not None else None
+    app.state.jobs_settings = jobs[1] if jobs is not None else None
     # Another app sharing this origin adds its paid operations here: callables returning
     # OpenAPI `paths` entries keyed by full origin path.
     app.state.discovery_paths = []
@@ -251,6 +258,8 @@ def create_combined_app(
         app.state.discovery_paths.append(lambda: _package_paths(packages[1]))
     if domains is not None:
         app.state.discovery_paths.append(lambda: _domain_paths(domains[1]))
+    if jobs is not None:
+        app.state.discovery_paths.append(lambda: _jobs_paths(jobs[1]))
     return app
 
 
@@ -616,6 +625,58 @@ def domain_check_from_env(
         return None
 
 
+def company_jobs_from_env(
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None,
+    market: Any = None,
+) -> Any:
+    """(app, settings) for Inferrail Company Jobs when JOBS_PAY_TO is set, else None (off).
+
+    Data is each company's job board's own public API (no key, no supplier cost). Priced per
+    delivered company lookup (JOBS_PRICE_USD). MPP only unless JOBS_X402=1, which pays
+    JOBS_X402_PAY_TO, an address no other x402 service uses. Fail-isolated.
+    """
+    e = dict(os.environ if env is None else env)
+    if not e.get("JOBS_PAY_TO"):
+        return None
+    try:
+        mod = sys.modules.get("web_read_service") or _load(
+            "web_read_service", HOSTED_DIR.parent / "web_read" / "service.py"
+        )
+        jobs = _load("web_read_jobs", HOSTED_DIR.parent / "web_read" / "jobs.py")
+        origin = hosted_settings.public_base_url.removesuffix(PREFIX)
+        e.setdefault("JOBS_RESOURCE_URL", f"{origin}{JOBS_PREFIX}/v1/company")
+        e["JOBS_MOUNT_PREFIX"] = JOBS_PREFIX
+        e.setdefault("JOBS_NETWORK", hosted_settings.x402_network)
+        e.setdefault("JOBS_X402", "0")
+        e.setdefault("JOBS_DATA_DIR", str(Path(hosted_settings.data_dir).parent / "jobs"))
+        settings = mod.Settings.from_env(e, prefix="JOBS_")
+        if settings.x402:
+            taken = {
+                a.lower()
+                for a in (hosted_settings.x402_pay_to, e.get("READ_PAY_TO"),
+                          e.get("SEARCH_PAY_TO"), e.get("WEB_SEARCH_PAY_TO"),
+                          e.get("FINDER_X402_PAY_TO"), e.get("PKG_X402_PAY_TO"),
+                          e.get("DOMAIN_X402_PAY_TO"))
+                if a
+            }  # fmt: skip
+            if settings.x402_recipient.lower() in taken:
+                raise RuntimeError("JOBS_X402=1 needs its own JOBS_X402_PAY_TO")
+        task = jobs.jobs_task(mod, _jobs_retry_secret(e))
+        return mod.create_app(settings, task=task, credits=credits, market=market), settings
+    except Exception:
+        log.exception("Company Jobs not mounted: configuration error")
+        return None
+
+
+def _jobs_retry_secret(e: dict[str, str]) -> bytes:
+    if e.get("JOBS_RETRY_SECRET"):
+        return e["JOBS_RETRY_SECRET"].encode()
+    seed = e.get("CDP_API_KEY_SECRET") or e.get("BG_OPERATOR_TOKEN")
+    if not seed:
+        raise RuntimeError("Company Jobs needs JOBS_RETRY_SECRET or BG_OPERATOR_TOKEN")
+    return hashlib.sha256(f"inferrail-company-jobs-retry|{seed}".encode()).digest()
+
+
 def _domain_retry_secret(e: dict[str, str]) -> bytes:
     """Keys the retry identity (an HMAC of the request). Stable across restarts."""
     if e.get("DOMAIN_RETRY_SECRET"):
@@ -962,6 +1023,46 @@ def _domain_paths(settings: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _jobs_paths(settings: Any) -> dict[str, Any]:
+    jobs = sys.modules["web_read_jobs"]
+    protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
+    return {
+        f"{JOBS_PREFIX}/v1/company": {
+            "post": {
+                "operationId": "companyJobs",
+                "summary": "Get a company's open jobs, live from its own job board",
+                "description": jobs.DESCRIPTION.replace("Pay only", f"${settings.price_usd} "
+                                                        "per delivered company lookup. Pay only"),
+                "tags": ["jobs", "job postings", "hiring signals"],
+                "security": [],
+                "x-payment-info": {
+                    "price": {"mode": "fixed", "currency": "USD", "amount": settings.price_usd},
+                    "protocols": protocols,
+                },
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": jobs.JobsRequest.model_json_schema(),
+                            "example": {"company": "stripe.com", "keywords": ["engineer"]},
+                        }
+                    },
+                },
+                "responses": {
+                    "200": {
+                        "description": "The company's jobs, delivered and paid",
+                        "content": {"application/json": {"schema": jobs.OUTPUT_SCHEMA}},
+                    },
+                    "402": {"description": "Payment Required"},
+                    "404": {"description": "No public job board found; nothing charged"},
+                    "422": {"description": "Invalid request; nothing charged"},
+                    "502": {"description": "Job board API failed; nothing charged"},
+                },
+            }
+        }
+    }  # fmt: skip
+
+
 def _search_rails(settings: Any) -> str:
     return " or ".join(
         r for r, on in (("x402 on Base", settings.x402), ("MPP on Tempo", settings.mpp)) if on
@@ -1111,6 +1212,14 @@ def origin_llms(app: Starlette) -> str:
             f'`POST {origin}{DOMAIN_PREFIX}/v1/lookup` with `{{"domain": "example.com"}}` returns '
             f"HTTP 402; pay ${dom.price_usd} over {_search_rails(dom)} and repeat the request. "
             "DNS records, SPF/DMARC and RDAP registration for one domain.",
+        ]
+    jobs = getattr(app.state, "jobs_settings", None)
+    if app.state.discovery_paths and jobs is not None:
+        lines += [
+            f"- [Inferrail Company Jobs]({origin}{JOBS_PREFIX}/llms.txt): "
+            f'`POST {origin}{JOBS_PREFIX}/v1/company` with `{{"company": "stripe.com"}}` returns '
+            f"HTTP 402; pay ${jobs.price_usd} over {_search_rails(jobs)} and repeat the request. "
+            "A company's open jobs, live from its own job board, filtered.",
         ]
     lines += [
         f"- [Inferrail Hosted]({base}/llms.txt): per-run dollar budgets shared across agents; "
@@ -1301,6 +1410,7 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
         credit_ops = (
             (PKG_PREFIX, "/v1/check", "packageCheckWithCredits", "package check"),
             (DOMAIN_PREFIX, "/v1/lookup", "domainCheckWithCredits", "domain lookup"),
+            (JOBS_PREFIX, "/v1/company", "companyJobsWithCredits", "company lookup"),
         )
         for prefix, path, op_id, what in credit_ops:
             paid_op = (doc["paths"].get(f"{prefix}{path}") or {}).get("post")
@@ -1340,6 +1450,12 @@ MARKET_OPS = (
      "registration data from RDAP (registrar, status, created and expiry dates, age, "
      "nameservers, DNSSEC) for one domain. A resolver outage returns an error and is not "
      "billed."),
+    (JOBS_PREFIX, "/v1/company", "companyJobs", "Get a company's open jobs from its job board",
+     "One company's open jobs, read live from its own job board's public API (Greenhouse, Lever, "
+     "Ashby, Workable, SmartRecruiters, Recruitee): title, department, locations, remote, "
+     "employment type, salary when posted, posted date and apply URL, filtered by keyword, "
+     "location, remote and date. Give a board URL, ats:slug, a domain or a company name. A "
+     "company with no public board found returns 404 and is not billed."),
 )
 
 
