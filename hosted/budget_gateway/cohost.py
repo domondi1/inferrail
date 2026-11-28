@@ -123,18 +123,19 @@ def create_combined_app(
     trial_mod, hosted_mod = modules or load_modules()
     hosted_app = hosted_mod.create_app(hosted_settings, facilitator=facilitator)
     read_credits = None
+    market = market_from_env()
     if web_read == "env":
         read_credits = read_credits_from_env(hosted_app, hosted_settings)
-        web_read = web_read_from_env(hosted_settings, credits=read_credits)
+        web_read = web_read_from_env(hosted_settings, credits=read_credits, market=market)
     read_batch = web_read_batch_from_env(hosted_settings) if web_read is not None else None
     if web_search == "env":
         web_search = web_search_from_env(hosted_settings)
     if finder == "env":
         finder = finder_from_env(hosted_settings)
     if packages == "env":
-        packages = package_check_from_env(hosted_settings, credits=read_credits)
+        packages = package_check_from_env(hosted_settings, credits=read_credits, market=market)
     if domains == "env":
-        domains = domain_check_from_env(hosted_settings, credits=read_credits)
+        domains = domain_check_from_env(hosted_settings, credits=read_credits, market=market)
     if godmode == "env":
         godmode = godmode_from_env(web_read)
     trial_app = trial_mod.create_app(trial_data_dir)
@@ -183,6 +184,11 @@ def create_combined_app(
     async def openapi(_: Request) -> JSONResponse:
         return JSONResponse(origin_openapi(app))
 
+    async def openapi_market(_: Request) -> JSONResponse:
+        if not app.state.market:
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        return JSONResponse(market_openapi(app))
+
     async def home(_: Request) -> HTMLResponse:
         return HTMLResponse(origin_home(app))
 
@@ -197,6 +203,7 @@ def create_combined_app(
 
     routes = [
         Route("/openapi.json", openapi),
+        Route("/market/openapi.json", openapi_market),
         Route("/", home),
         Route("/llms.txt", llms),
         Route("/.well-known/api-catalog", api_catalog),
@@ -223,6 +230,7 @@ def create_combined_app(
     app.state.hosted_settings = hosted_settings
     app.state.web_read_settings = web_read[1] if web_read is not None else None
     app.state.read_credits = web_read is not None and read_credits is not None
+    app.state.market = market is not None
     app.state.web_read_batch_settings = read_batch[1] if read_batch is not None else None
     app.state.web_search_settings = web_search[1] if web_search is not None else None
     app.state.finder_settings = finder[1] if finder is not None else None
@@ -291,8 +299,27 @@ def read_credits_from_env(
     return HostedCredits(ledger, origin, units_per_result=per_page, card=card)
 
 
+def market_from_env(env: dict[str, str] | None = None) -> Any:
+    """The API-marketplace listing (RapidAPI) when RAPIDAPI_PROXY_SECRET is set, else None.
+
+    Web Read, Package Check and Domain Check are then also served at <prefix>/market/<path> to
+    requests that carry the marketplace gateway's proxy secret; the marketplace bills its own
+    subscribers. Off by default.
+    """
+    e = dict(os.environ if env is None else env)
+    secret = e.get("RAPIDAPI_PROXY_SECRET", "").strip()
+    if not secret:
+        return None
+    if len(secret) < 16:
+        log.error("RAPIDAPI_PROXY_SECRET is too short; marketplace rail off")
+        return None
+    mod = _load("web_read_market_rail", HOSTED_DIR.parent / "web_read" / "market_rail.py")
+    return mod.Market(secret=secret)
+
+
 def web_read_from_env(
-    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None,
+    market: Any = None,
 ) -> Any:
     """(app, settings) for Inferrail Web Read when READ_PAY_TO is set, else None.
 
@@ -314,7 +341,7 @@ def web_read_from_env(
         taken = {a.lower() for a in (hosted_settings.x402_pay_to, e.get("SEARCH_PAY_TO")) if a}
         if settings.pay_to.lower() in taken:
             raise RuntimeError("READ_PAY_TO must differ from Hosted's and Search's payTo")
-        return mod.create_app(settings, credits=credits), settings
+        return mod.create_app(settings, credits=credits, market=market), settings
     except Exception:
         log.exception("Web Read not mounted: configuration error")
         return None
@@ -494,7 +521,8 @@ def finder_from_env(hosted_settings: Any, env: dict[str, str] | None = None) -> 
 
 
 def package_check_from_env(
-    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None,
+    market: Any = None,
 ) -> Any:
     """(app, settings) for Inferrail Package Check when PKG_PAY_TO is set, else None.
 
@@ -529,7 +557,7 @@ def package_check_from_env(
             if settings.x402_recipient.lower() in taken:
                 raise RuntimeError("PKG_X402=1 needs its own PKG_X402_PAY_TO")
         task = packages.package_task(mod, _package_retry_secret(e))
-        return mod.create_app(settings, task=task, credits=credits), settings
+        return mod.create_app(settings, task=task, credits=credits, market=market), settings
     except Exception:
         log.exception("Package Check not mounted: configuration error")
         return None
@@ -546,7 +574,8 @@ def _package_retry_secret(e: dict[str, str]) -> bytes:
 
 
 def domain_check_from_env(
-    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None,
+    market: Any = None,
 ) -> Any:
     """(app, settings) for Inferrail Domain Check when DOMAIN_PAY_TO is set, else None.
 
@@ -581,7 +610,7 @@ def domain_check_from_env(
             if settings.x402_recipient.lower() in taken:
                 raise RuntimeError("DOMAIN_X402=1 needs its own DOMAIN_X402_PAY_TO")
         task = domains.domain_task(mod, _domain_retry_secret(e))
-        return mod.create_app(settings, task=task, credits=credits), settings
+        return mod.create_app(settings, task=task, credits=credits, market=market), settings
     except Exception:
         log.exception("Domain Check not mounted: configuration error")
         return None
@@ -1292,6 +1321,63 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             )
             doc["paths"][f"{prefix}/credits{path}"] = {"post": op}
     return doc
+
+
+MARKET_OPS = (
+    (READ_PREFIX, "/v1/page", "readPage", "Read a web page as clean markdown with its metadata",
+     "Fetch one public web page and return it as clean, LLM-ready markdown (headings, lists, "
+     "links, tables) with its metadata: title, description, canonical URL, authors, published "
+     "and modified dates, language. Works for articles, docs, changelogs, product pages and "
+     "PDFs (text layer). A blocked, missing or JavaScript-only page returns an error and is not "
+     "billed."),
+    (PKG_PREFIX, "/v1/check", "checkPackages", "Check package versions for known vulnerabilities",
+     "Check up to 20 package versions (npm, PyPI, Go, crates.io, Maven, NuGet, RubyGems, "
+     "Packagist) against OSV.dev: advisory ids, CVE aliases, severity, fixed versions and links. "
+     "An upstream outage returns an error and is not billed."),
+    (DOMAIN_PREFIX, "/v1/lookup", "lookupDomain",
+     "Look up a domain's DNS, email policy and registration",
+     "DNS records (A, AAAA, CNAME, MX, NS, TXT, SOA, CAA), SPF and DMARC policies, and "
+     "registration data from RDAP (registrar, status, created and expiry dates, age, "
+     "nameservers, DNSSEC) for one domain. A resolver outage returns an error and is not "
+     "billed."),
+)
+
+
+def market_openapi(app: Starlette) -> dict[str, Any]:
+    """`GET /market/openapi.json`: the API-marketplace listing's spec, for import into the
+    marketplace (RapidAPI imports OpenAPI 3). The same operations and schemas as the paid
+    routes, at their `/market` paths, with no payment or key fields: the marketplace's gateway
+    adds its own subscriber keys, and each delivered result adds one to the plan's `results`
+    quota (a request that can't be served adds nothing)."""
+    source = origin_openapi(app)
+    origin = app.state.hosted_settings.public_base_url.removesuffix(PREFIX)
+    paths: dict[str, Any] = {}
+    for prefix, path, op_id, summary, description in MARKET_OPS:
+        paid = (source["paths"].get(f"{prefix}{path}") or {}).get("post")
+        if not paid:
+            continue
+        op = {k: v for k, v in paid.items() if not k.startswith("x-") and k != "security"}
+        op.update(
+            operationId=op_id,
+            summary=summary,
+            description=description,
+        )
+        op.get("responses", {}).pop("402", None)
+        paths[f"{prefix}/market{path}"] = {"post": op}
+    return {
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Inferrail Web Data",
+            "version": "1.0.0",
+            "description": (
+                "Web pages as clean markdown, package vulnerability checks and domain lookups "
+                "(DNS, SPF/DMARC, registration). One result per call, billed only when delivered."
+            ),
+        },
+        "servers": [{"url": origin}],
+        "paths": paths,
+        **({"components": source["components"]} if "components" in source else {}),
+    }
 
 
 _GOVERNANCE_HEADERS = [
