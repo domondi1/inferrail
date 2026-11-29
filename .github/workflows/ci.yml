@@ -140,6 +140,7 @@ jobs:
           tests/unit/hosted/test_credits_domain_pkg.py
           tests/unit/hosted/test_market_rail.py
           tests/unit/hosted/test_company_jobs.py
+          tests/unit/hosted/test_jobs_search.py
           tests/unit/hosted/test_tech_stack.py
           tests/unit/hosted/test_contact_finder.py
           tests/unit/hosted/test_agent_skills_distribution.py
@@ -182,6 +183,7 @@ jobs:
             tests/unit/hosted/test_credits_domain_pkg.py \
             tests/unit/hosted/test_market_rail.py \
             tests/unit/hosted/test_company_jobs.py \
+            tests/unit/hosted/test_jobs_search.py \
             tests/unit/hosted/test_tech_stack.py \
             tests/unit/hosted/test_contact_finder.py \
             tests/unit/hosted/test_agent_skills_distribution.py \
