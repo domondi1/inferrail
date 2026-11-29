@@ -50,8 +50,10 @@ class ResultStore:
         )
         self._lock = threading.Lock()
 
-    def put(self, ref: str, row: dict[str, Any]) -> None:
+    def put(self, ref: str, row: dict[str, Any], max_age_s: float | None = None) -> None:
         with self._lock:
+            if max_age_s is not None:  # expire on every write too, not only when a retry reads
+                self._db.execute("DELETE FROM results WHERE at < ?", (time.time() - max_age_s,))
             self._db.execute(
                 "INSERT OR REPLACE INTO results VALUES (?,?,?)", (ref, json.dumps(row), time.time())
             )
@@ -160,7 +162,7 @@ def build(
                                   "credits_remaining": balance, "price_usd": price_usd,
                                   "request_id": getattr(body, "request_id", None)}}  # fmt: skip
         row.pop("bytes", None)
-        results.put(ref, row)
+        results.put(ref, row, recovery)
         event("credits", "delivered")
         if source:
             event("channel", f"{source}:credits_delivered")
