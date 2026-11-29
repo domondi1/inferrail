@@ -220,6 +220,15 @@ class WorkspaceLedger:
         with self._lock:
             return self._credits_remaining(workspace_id)
 
+    def has_paid_grant(self, workspace_id: str) -> bool:
+        """Whether this workspace ever bought credits (a grant worth more than $0). Free trial
+        credits are recorded at $0, so a trial-only workspace answers False."""
+        rows = self._read(
+            "SELECT 1 FROM credit_grants WHERE workspace_id=? AND amount_usd_cents>0 LIMIT 1",
+            (workspace_id,),
+        )
+        return bool(rows)
+
     def hold_spend(self, workspace_id: str, ref: str, units: int) -> tuple[str, int]:
         """Reserve `units` credits for one result identified by `ref` (unique per workspace
         and request). Returns (state, balance after):
