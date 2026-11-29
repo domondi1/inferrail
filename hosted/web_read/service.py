@@ -658,6 +658,33 @@ def _stats_token(e: dict[str, str]) -> str | None:
     return token
 
 
+# Why a verified payment got no delivery: the refusal labels the reader and the paid tasks sharing
+# this service return. Only these exact values are recorded; anything else is recorded as "other",
+# so no URL, credential, request field or upstream message can reach the event history.
+REFUSALS = frozenset({
+    # fetch.Refused (Web Read)
+    "disallowed_by_robots_txt", "dns_failed", "fetch_failed", "non_public_address", "timeout",
+    "too_large", "too_many_redirects", "unsupported_content_type", "unsupported_url",
+    "upstream_status",
+    # page reading
+    "bot_check", "no_readable_content", "unreadable_pdf", "invalid_request",
+    # batch and the other paid tasks
+    "pages_failed", "upstream_failed", "catalog_loading", "no_match", "search_failed",
+    "no_job_board_found", "nothing_detected", "nothing_found", "unreadable",
+})  # fmt: skip
+
+
+def _refusal_detail(row: Any) -> dict[str, Any]:
+    """`detail={"refusal": label}` for a delivery_failed event. The label is one of REFUSALS,
+    else "other". It never raises: a telemetry field must not change a payment or a delivery."""
+    try:
+        raw = row.get("error") if isinstance(row, dict) else None
+        label = raw if isinstance(raw, str) and raw in REFUSALS else "other"
+    except Exception:  # noqa: BLE001 - an odd row is recorded as "other", never raised
+        label = "other"
+    return {"detail": {"refusal": label}}
+
+
 def _reason(rail: str, text: Any) -> str:
     """`rail:reason` for a failed payment attempt. The reason is a protocol error code or an
     exception class name, folded to [a-z0-9_] and capped, so no payload can end up in it."""
@@ -1591,7 +1618,8 @@ def create_app(
                 ledger.set_claim(key, "delivering", idem=idem)
                 status, row = await task.deliver(body, ledger.event)
                 if status != 200:
-                    rec("delivery_failed", "mpp", code=_reason("mpp", f"http_{status}"), **mine)
+                    rec("delivery_failed", "mpp", code=_reason("mpp", f"http_{status}"), **mine,
+                        **_refusal_detail(row))  # fmt: skip
                     ledger.event("attempt_failed", _reason("mpp", f"http_{status}"))
                     if kind == "hash":  # the client already paid on chain; we owe it back
                         ledger.set_claim(key, "failed")
@@ -1726,8 +1754,9 @@ def create_app(
                     code=_x402_rejection(response), **x402_fields,
                     **({"detail": {"facilitator": note}} if note else {}))  # fmt: skip
             else:  # the payment was verified, but nothing was delivered: not charged
+                why = _refusal_detail({"error": request.scope.get("inferrail_refusal")})
                 rec("delivery_failed", "x402", code=_reason("x402", f"http_{response.status_code}"),
-                    **x402_fields)  # fmt: skip
+                    **x402_fields, **why)  # fmt: skip
         if response.status_code == 402:
             if not signed:
                 events.count_challenge(product, client)
@@ -1845,6 +1874,7 @@ def create_app(
         units = units_of(body)
         status, row = await task.deliver(body, ledger.event)
         if status != 200:
+            request.scope["inferrail_refusal"] = row.get("error")  # for the delivery_failed event
             return JSONResponse(row, status_code=status)
         request.scope["inferrail_delivered"] = True
         if source := _source(request):
