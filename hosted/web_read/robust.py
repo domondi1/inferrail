@@ -52,6 +52,8 @@ POLICY_REFUSALS = frozenset({"disallowed_by_robots_txt", "non_public_address", "
 # Refusals a browser renderer may fix. `too_large` is included: the renderer returns bounded text
 # with `complete: false`, which beats refusing a page whose HTML exceeds the reader's byte cap.
 RENDERABLE = frozenset({"no_readable_content", "bot_check", "upstream_status", "too_large"})
+# RenderBudget's answers when it skips the renderer (nothing was spent).
+RENDER_SKIPPED = frozenset({"render_budget_used", "render_paused_low_yield"})
 API_TIMEOUT_S = 10.0
 API_MAX_BYTES = 2_000_000
 EMBEDDED_MIN_WORDS = 80
@@ -279,6 +281,12 @@ async def robust_read(
                              None, len(got.body))  # fmt: skip
     if renderer is not None and code in RENDERABLE:
         r_status, r_row = await renderer(url)
+        if r_status == 503 and r_row.get("error") in RENDER_SKIPPED:
+            event("robust", r_row["error"])  # skipped: the reader's own refusal stands, free
+            return status, row
+        event("robust", "render_attempt")
+        if r_status != 200:
+            event("robust", "render_failed")
         if r_status == 200:
             final = str(r_row.get("final_url") or url)
             if final != url and not await _policy_allows(service, reader, final):
@@ -288,31 +296,56 @@ async def robust_read(
                 return 422, {"error": "disallowed_by_robots_txt", "charged": False,
                              "detail": "the page redirected to a URL robots.txt disallows or "
                                        "that isn't a public address"}  # fmt: skip
+            if hasattr(renderer, "record_delivery"):
+                renderer.record_delivery()
             return 200, {**r_row, "method": "render", "source": None,
                          "complete": bool(r_row.get("complete", True))}  # fmt: skip
     return status, row
 
 
 class RenderBudget:
-    """At most `daily_max` renderer calls per UTC day, whatever their outcome.
+    """At most `daily_max` renderer calls per UTC day, whatever their outcome, and none once the
+    day's renders stop paying for themselves.
 
     A refused render is free to the buyer but costs us the renderer's compute, so the number of
     renders, not revenue, bounds what Robust Read can spend in a day. Past the cap the hook is
-    skipped and the reader's own refusal stands (free); delivered reads keep working."""
+    skipped and the reader's own refusal stands (free); delivered reads keep working.
+
+    Margin guard: after `min_sample` renders in a day, rendering pauses for the rest of that day
+    if fewer than `min_yield` of them were delivered (sold). With min_yield = 2 x cost / price,
+    a day of mostly walled pages can't turn rendering into a loss, whatever the supplier's free
+    allowance."""
 
     def __init__(self, renderer: Callable[[str], Awaitable[tuple[int, dict[str, Any]]]],
-                 daily_max: int) -> None:  # fmt: skip
+                 daily_max: int, *, min_sample: int = 20,
+                 min_yield: float = 0.0) -> None:  # fmt: skip
         self._renderer, self.daily_max = renderer, max(0, daily_max)
-        self._day, self.used = "", 0
+        self.min_sample, self.min_yield = max(1, min_sample), max(0.0, min(1.0, min_yield))
+        self._day, self.used, self.delivered = "", 0, 0
         self._lock = asyncio.Lock()
+
+    def _roll(self) -> None:
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        if day != self._day:
+            self._day, self.used, self.delivered = day, 0, 0
+
+    @property
+    def paused(self) -> bool:
+        """True when today's delivered share is under the floor after enough renders."""
+        return self.used >= self.min_sample and self.delivered < self.min_yield * self.used
+
+    def record_delivery(self) -> None:
+        """A render that was delivered (sold), after every policy check."""
+        self._roll()
+        self.delivered += 1
 
     async def __call__(self, url: str) -> tuple[int, dict[str, Any]]:
         async with self._lock:
-            day = time.strftime("%Y-%m-%d", time.gmtime())
-            if day != self._day:
-                self._day, self.used = day, 0
+            self._roll()
             if self.used >= self.daily_max:
                 return 503, {"error": "render_budget_used", "charged": False}
+            if self.paused:
+                return 503, {"error": "render_paused_low_yield", "charged": False}
             self.used += 1
         return await self._renderer(url)
 
