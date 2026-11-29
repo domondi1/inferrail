@@ -315,3 +315,53 @@ async def test_a_page_too_large_for_the_reader_goes_to_the_renderer_bounded():
 def test_only_fixable_refusals_are_renderable():
     assert "too_large" in robust.RENDERABLE
     assert not robust.RENDERABLE & robust.POLICY_REFUSALS
+
+
+class PolicyReader(Reader):
+    """A reader whose robots.txt disallows one path; public-address checks use the real code."""
+
+    def __init__(self, disallowed: str, **kw):
+        super().__init__(**kw)
+        self.disallowed, self.checked = disallowed, []
+
+    async def _allowed(self, url):
+        self.checked.append(url)
+        return self.disallowed not in url
+
+
+@pytest.mark.parametrize("final,ok", [
+    ("https://shop.example/allowed/page", True),
+    ("https://shop.example/private/listing", False),  # robots.txt disallows the redirect target
+    ("http://127.0.0.1/admin", False),  # a private address
+])  # fmt: skip
+async def test_a_rendered_redirect_is_held_to_the_readers_policy(final, ok, monkeypatch):
+    async def public(url, resolve=None):
+        if "127.0.0.1" in url:
+            raise svc.fetch.Refused("non_public_address", "127.0.0.1")
+
+    monkeypatch.setattr(svc.fetch, "_check_host", public)
+
+    async def renderer(url):
+        return 200, robust._row(url, final, "R", "rendered " * 60, "render", True, None, 10)
+
+    reader = PolicyReader("/private/", refuse="upstream_status")
+    status, row, _ = await _read("https://shop.example/start", reader, adapters([]), renderer)
+    if ok:
+        assert status == 200 and row["method"] == "render"
+    else:
+        assert status == 422 and row["error"] == "disallowed_by_robots_txt" and not row["charged"]
+
+
+async def test_the_redirect_policy_check_fails_closed(monkeypatch):
+    async def broken(url, resolve=None):
+        raise RuntimeError("dns down")
+
+    monkeypatch.setattr(svc.fetch, "_check_host", broken)
+
+    async def renderer(url):
+        return 200, robust._row(url, "https://other.example/", "R", "x " * 60, "render", True,
+                                None, 10)  # fmt: skip
+
+    status, row, _ = await _read("https://shop.example/start", Reader(refuse="upstream_status"),
+                                 adapters([]), renderer)  # fmt: skip
+    assert status == 422 and row["error"] == "disallowed_by_robots_txt"
