@@ -145,7 +145,14 @@ def test_a_paid_read_delivers_markdown_with_a_receipt_and_settles_once(tmp_path)
 def test_a_refused_read_is_never_charged(tmp_path, url, site, status, code):
     fac = FakeFacilitator()
     c = _client(tmp_path, site, fac)
-    r = _paid(c, url)
+    static = {"http://localhost/", "http://127.0.0.1/", "https://news.test:8443/",
+              "file:///etc/passwd"}  # fmt: skip
+    if url in static:
+        # Certain from the URL alone: refused free, before any offer, so no payment is signed.
+        r = c.post("/v1/page", json={"url": url})
+        assert r.status_code == status and r.json()["preflight"] is True
+    else:
+        r = _paid(c, url)
     assert r.status_code == status, r.text
     assert r.json()["error"] == code and r.json()["charged"] is False
     assert fac.calls_to("settle") == []
@@ -544,7 +551,7 @@ def test_a_paid_get_delivers_settles_once_and_a_retry_never_pays_twice(tmp_path)
 def test_a_refused_or_malformed_get_is_never_charged(tmp_path):
     fac = FakeFacilitator()
     c, _ = _get_client(tmp_path, fac)
-    refused, _ = _buy_get(c, {"url": "http://localhost/"})
+    refused = c.get("/v1/page", params={"url": "http://localhost/"})  # refused before any offer
     assert refused.status_code == 422 and refused.json()["charged"] is False
     unpaid = c.get("/v1/page")
     signed = sign_payment(decode_payment_required(unpaid))
@@ -1028,3 +1035,56 @@ def test_the_reporting_token_is_never_a_key_seed():
     assert [p.name for p in uses] == ["service.py"]
     src = (root / "web_read" / "service.py").read_text()
     assert len(re.findall(r"INFERRAIL_STATS_TOKEN", src)) == 2  # the docstring and the one read
+
+
+
+# -- free preflight: a certain refusal before any offer, without contacting anyone ---------------
+
+
+def test_a_host_known_to_refuse_by_robots_is_refused_free_before_the_offer(tmp_path):
+    fac = FakeFacilitator()
+    site = {"news.test/robots.txt": httpx.Response(200, text="User-agent: *\nDisallow: /private\n"),
+            "news.test/a": httpx.Response(200, text=ARTICLE, headers=HTML)}  # fmt: skip
+    c = _client(tmp_path, site, fac)
+    # Unknown host: the ordinary offer (nothing is fetched for unpaid traffic).
+    assert c.post("/v1/page", json={"url": "https://news.test/private"}).status_code == 402
+    assert _paid(c, "https://news.test/a").status_code == 200  # a paid read caches robots.txt
+    # Now known: the same refusal the paid read would give, free and before any 402.
+    r = c.post("/v1/page", json={"url": "https://news.test/private/x"})
+    assert r.status_code == 422 and r.json() == {
+        "error": "disallowed_by_robots_txt", "detail": "https://news.test/private/x",
+        "charged": False, "preflight": True}  # fmt: skip
+    assert r.headers["cache-control"] == "no-store"
+    assert c.post("/v1/page", json={"url": "https://news.test/b"}).status_code == 402  # allowed
+    stats = c.get("/v1/operator/stats", headers={"Authorization": "Bearer op-token"}).json()
+    assert stats["settled_reads"] == 1
+
+
+def test_unpaid_preflight_never_contacts_anyone(tmp_path):
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, text="User-agent: *\nDisallow: /\n")
+
+    async def no_dns(host: str, port: int) -> list[str]:
+        raise AssertionError("unpaid traffic must not resolve names")
+
+    settings = svc.Settings(pay_to=PAY_TO, resource_url="http://testserver/v1/page",
+                            data_dir=tmp_path, operator_token="op-token")  # fmt: skip
+    reader = fetch.Fetcher(settings.user_agent, transport=httpx.MockTransport(handler),
+                           resolve=no_dns)  # fmt: skip
+    c = TestClient(svc.create_app(settings, facilitator=FakeFacilitator(), fetcher=reader))
+    for url in ("https://news.test/a", "https://other.test/", "http://10.0.0.1/", "ftp://x/"):
+        c.post("/v1/page", json={"url": url})
+    assert seen == []
+
+
+def test_a_signed_payment_skips_preflight_so_the_attempt_is_accounted(tmp_path):
+    fac = FakeFacilitator()
+    c = _client(tmp_path, {}, fac)
+    signed = sign_payment(decode_payment_required(c.post("/v1/page")))  # the bare offer
+    r = c.post("/v1/page", json={"url": "http://localhost/"},
+               headers={"PAYMENT-SIGNATURE": signed.header})  # fmt: skip
+    assert r.status_code == 422 and "preflight" not in r.json()
+    assert fac.calls_to("settle") == []
