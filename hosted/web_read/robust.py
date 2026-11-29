@@ -54,6 +54,14 @@ POLICY_REFUSALS = frozenset({"disallowed_by_robots_txt", "non_public_address", "
 # Refusals a browser renderer may fix. `too_large` is included: the renderer returns bounded text
 # with `complete: false`, which beats refusing a page whose HTML exceeds the reader's byte cap.
 RENDERABLE = frozenset({"no_readable_content", "bot_check", "upstream_status", "too_large"})
+MCP_TOOL = "robust_read"
+MCP_DESCRIPTION = (
+    "Read a web page a plain read can't get (a bot check, a page with no text without JavaScript, "
+    "an npm or Stack Overflow URL) as markdown, by the cheapest legitimate method that works: an "
+    "official API, the page's embedded article data, a plain fetch or a browser render, reported "
+    "in `method`, with `complete` and the licence to keep. Paid per delivered result over x402; "
+    "robots.txt refusals and sources no method can read cost nothing."
+)
 # RenderBudget's answers when it skips the renderer (nothing was spent).
 RENDER_SKIPPED = frozenset({"render_budget_used", "render_paused_low_yield"})
 API_TIMEOUT_S = 10.0
@@ -454,6 +462,14 @@ def robust_task(service: Any, secret: bytes, reader: Any = None, adapters: Adapt
             "Overflow URLs.\n"
             f"Lost the response? Repeat the same request and request_id within "
             f"{settings.recovery_s // 60} minutes from the same wallet: no second charge.\n"
+            + (
+                f"Also an MCP tool: {settings.resource_url.rsplit('/v1/', 1)[0]}/mcp/ (MCP "
+                f"streamable HTTP) has the tool {MCP_TOOL}(url, request_id?). Call it unpaid to "
+                "get the x402 PaymentRequired; pay by repeating the call with "
+                '_meta["x402/payment"]. Settled only after content is delivered.\n'
+                if getattr(settings, "mcp", False)
+                else ""
+            )
         )
 
     return service.Task(
@@ -463,6 +479,10 @@ def robust_task(service: Any, secret: bytes, reader: Any = None, adapters: Adapt
         request_model=RobustRequest,
         service_name="Inferrail Robust Read",
         listing_name="Robust web page to Markdown",
+        mcp_tool=MCP_TOOL,
+        mcp_title="Inferrail Robust Read",
+        mcp_server_name="inferrail-robust-read",
+        mcp_description=MCP_DESCRIPTION,
         description=DESCRIPTION,
         mpp_description=MPP_DESCRIPTION,
         tags=["web scraping", "web page to markdown", "markdown", "npm", "stack overflow"],
