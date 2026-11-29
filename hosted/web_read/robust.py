@@ -237,6 +237,17 @@ def embedded_article(html: str, meta: Any) -> tuple[str, str] | None:
     return None
 
 
+async def _policy_allows(service: Any, reader: Any, url: str) -> bool:
+    """The reader's own policy for a URL a renderer ended up on: robots.txt for our user agent and
+    a public address. Fails closed: any error means not allowed."""
+    try:
+        await service.fetch._check_host(url)
+        allowed = getattr(reader, "_allowed", None)
+        return bool(await allowed(url)) if allowed is not None else True
+    except Exception:  # noqa: BLE001 - unknown means no
+        return False
+
+
 async def robust_read(
     service: Any, reader: Any, adapters: Adapters, url: str, event: Callable[[str, str], None],
     renderer: Callable[[str], Awaitable[tuple[int, dict[str, Any]]]] | None = None,
@@ -269,6 +280,14 @@ async def robust_read(
     if renderer is not None and code in RENDERABLE:
         r_status, r_row = await renderer(url)
         if r_status == 200:
+            final = str(r_row.get("final_url") or url)
+            if final != url and not await _policy_allows(service, reader, final):
+                # A browser follows redirects on its own: re-apply the reader's policy to where
+                # it ended up, so a redirect can never deliver a disallowed or private page.
+                event("refused", "disallowed_by_robots_txt")
+                return 422, {"error": "disallowed_by_robots_txt", "charged": False,
+                             "detail": "the page redirected to a URL robots.txt disallows or "
+                                       "that isn't a public address"}  # fmt: skip
             return 200, {**r_row, "method": "render", "source": None,
                          "complete": bool(r_row.get("complete", True))}  # fmt: skip
     return status, row
