@@ -270,6 +270,30 @@ async def robust_read(
     return status, row
 
 
+class RenderBudget:
+    """At most `daily_max` renderer calls per UTC day, whatever their outcome.
+
+    A refused render is free to the buyer but costs us the renderer's compute, so the number of
+    renders, not revenue, bounds what Robust Read can spend in a day. Past the cap the hook is
+    skipped and the reader's own refusal stands (free); delivered reads keep working."""
+
+    def __init__(self, renderer: Callable[[str], Awaitable[tuple[int, dict[str, Any]]]],
+                 daily_max: int) -> None:  # fmt: skip
+        self._renderer, self.daily_max = renderer, max(0, daily_max)
+        self._day, self.used = "", 0
+        self._lock = asyncio.Lock()
+
+    async def __call__(self, url: str) -> tuple[int, dict[str, Any]]:
+        async with self._lock:
+            day = time.strftime("%Y-%m-%d", time.gmtime())
+            if day != self._day:
+                self._day, self.used = day, 0
+            if self.used >= self.daily_max:
+                return 503, {"error": "render_budget_used", "charged": False}
+            self.used += 1
+        return await self._renderer(url)
+
+
 def robust_task(service: Any, secret: bytes, reader: Any = None, adapters: Adapters | None = None,
                 renderer: Any = None, stackexchange_key: str | None = None) -> Any:  # fmt: skip
     """The Robust Read task for `service.create_app` (`service` is the loaded Web Read module)."""

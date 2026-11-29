@@ -769,8 +769,10 @@ def robust_read_from_env(
     reader and the page's embedded article data, and reports the method used. No supplier cost
     (ROBUST_PRICE_USD, default 0.009, per delivered result). MPP only unless ROBUST_X402=1, which
     pays ROBUST_X402_PAY_TO, an address no other x402 service uses. ROBUST_STACKEXCHANGE_KEY is
-    optional (a free Stack Exchange app key raises its daily quota). Fail-isolated: Web Read and
-    every other service keep serving if this can't start.
+    optional (a free Stack Exchange app key raises its daily quota). With the browser renderer
+    module present and READ_RENDERER_APIFY_TOKEN set, pages the reader can't read are rendered,
+    at most ROBUST_RENDER_DAILY_MAX (default 200; 0 turns rendering off) calls a day.
+    Fail-isolated: Web Read and every other service keep serving if this can't start.
     """
     e = dict(os.environ if env is None else env)
     if not e.get("ROBUST_PAY_TO"):
@@ -801,7 +803,17 @@ def robust_read_from_env(
             }  # fmt: skip
             if settings.x402_recipient.lower() in taken:
                 raise RuntimeError("ROBUST_X402=1 needs its own ROBUST_X402_PAY_TO")
+        renderer = None
+        renderer_file = HOSTED_DIR.parent / "web_read" / "apify_renderer.py"
+        if renderer_file.exists() and e.get("READ_RENDERER_APIFY_TOKEN"):
+            # Optional browser rendering for pages the reader can't read; every call is
+            # counted against ROBUST_RENDER_DAILY_MAX (default 200 a day) whatever its outcome.
+            raw = _load("web_read_apify_renderer", renderer_file).from_env(mod, e)
+            if raw is not None:
+                daily = int(e.get("ROBUST_RENDER_DAILY_MAX", "200"))
+                renderer = robust.RenderBudget(raw, daily) if daily > 0 else None
         task = robust.robust_task(mod, _retry_secret(e, "ROBUST", "robust-read"),
+                                  renderer=renderer,
                                   stackexchange_key=e.get("ROBUST_STACKEXCHANGE_KEY") or None)
         if credits is not None:
             per = Decimal(settings.price_usd) * 1000

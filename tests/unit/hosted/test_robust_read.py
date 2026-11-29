@@ -267,3 +267,36 @@ def test_cohost_mounts_robust_read_only_when_configured(tmp_path):
     assert op["x-payment-info"]["price"]["amount"] == "0.009"
     clash = {**env, "ROBUST_X402_PAY_TO": "0x" + "2" * 40, "READ_PAY_TO": "0x" + "2" * 40}
     assert cohost.robust_read_from_env(Hosted, env=clash) is None  # an address another x402 uses
+
+
+async def test_the_render_budget_bounds_daily_renderer_spend_whatever_the_outcome():
+    calls = []
+
+    async def renderer(url):
+        calls.append(url)
+        return 422, {"error": "bot_check", "charged": False}  # refused: free to the buyer
+
+    budget = robust.RenderBudget(renderer, daily_max=2)
+    for _ in range(4):
+        status, row, _ = await _read("https://walled.example/", Reader(refuse="upstream_status"),
+                                     adapters([]), budget)  # fmt: skip
+        assert status in (422, 502) and row["error"] == "upstream_status"  # the reader's own
+    assert len(calls) == 2 and budget.used == 2
+    budget._day = "1970-01-01"  # a new UTC day resets the count
+    await budget("https://walled.example/")
+    assert budget.used == 1 and len(calls) == 3
+
+
+def test_robust_read_mounts_without_rendering_when_no_renderer_or_a_zero_budget(tmp_path):
+    cohost = _load("budget_gateway_cohost_robust0",
+                   ROOT / "hosted" / "budget_gateway" / "cohost.py")  # fmt: skip
+
+    class Hosted:
+        public_base_url = "https://h.test/hosted"
+        x402_network = "eip155:84532"
+        x402_pay_to = "0x" + "1" * 40
+        data_dir = str(tmp_path / "hosted")
+
+    env = {"ROBUST_PAY_TO": PAY_TO, "ROBUST_X402": "1", "ROBUST_RETRY_SECRET": "r" * 32,
+           "READ_RENDERER_APIFY_TOKEN": "t", "ROBUST_RENDER_DAILY_MAX": "0"}  # fmt: skip
+    assert cohost.robust_read_from_env(Hosted, env=env) is not None  # mounts, renders nothing
