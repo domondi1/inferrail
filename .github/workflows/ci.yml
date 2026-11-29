@@ -219,6 +219,25 @@ jobs:
       - name: Test
         run: npm test
 
+  langchain-inferrail:
+    # packages/langchain-inferrail: the LangChain tools. Built as a wheel and installed into a
+    # clean environment, then the offline tests (a mocked transport) run against the install.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build the wheel and install it with the test extra
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --wheel --outdir dist packages/langchain-inferrail
+          python -m pip install "$(ls dist/langchain_inferrail-*.whl)[test]"
+      - name: Test the installed package
+        working-directory: packages/langchain-inferrail/tests
+        run: python -m pytest -q -p no:cacheprovider .
+
   ai-sdk-tools:
     # packages/ai-sdk-tools: the Vercel AI SDK tools for the paid services. Offline tests only
     # (a mocked fetch); the unpaid live-offer checks run with LIVE=1, not in CI.

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "langchain-inferrail"
+version = "0.1.0"
+description = "LangChain tools for Inferrail: read web pages as clean markdown, check package versions for known vulnerabilities, and look up domains, paid per delivered result from one prepaid API key."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Inferrail" }]
+keywords = ["langchain", "langgraph", "crewai", "agents", "tools", "web scraping", "markdown", "vulnerability", "dns"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Intended Audience :: Developers",
+  "Topic :: Software Development :: Libraries",
+]
+dependencies = ["langchain-core>=0.3,<2", "httpx>=0.27,<1"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://tryinferrail.com/tools/"
+Source = "https://github.com/domondi1/inferrail/tree/main/packages/langchain-inferrail"
+
+[tool.hatch.build.targets.wheel]
+packages = ["langchain_inferrail"]
