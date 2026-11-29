@@ -144,6 +144,7 @@ jobs:
           tests/unit/hosted/test_jobs_search.py
           tests/unit/hosted/test_tech_stack.py
           tests/unit/hosted/test_contact_finder.py
+          tests/unit/hosted/test_robust_read.py
           tests/unit/hosted/test_agent_skills_distribution.py
           tests/unit/hosted/test_package_check_ci_action.py actions/package-check
           tests/unit/hosted/test_x402_verify_request.py
@@ -188,6 +189,7 @@ jobs:
             tests/unit/hosted/test_jobs_search.py \
             tests/unit/hosted/test_tech_stack.py \
             tests/unit/hosted/test_contact_finder.py \
+            tests/unit/hosted/test_robust_read.py \
             tests/unit/hosted/test_agent_skills_distribution.py \
             tests/unit/hosted/test_package_check_ci_action.py \
             tests/unit/hosted/test_x402_verify_request.py \
