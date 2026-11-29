@@ -48,6 +48,27 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/read/v1/p
 identity). To list every Inferrail service in your agent's paid tools once, run
 `npx agentcash@0.17.1 add https://inferrail-cost-gateway.onrender.com`.
 
+## Paying with an API key (no wallet)
+
+If your user would rather pay by card than hold USDC, use an Inferrail API key. Prepaid credits
+cost $0.001 each; this costs 2 credits ($0.002) per delivered page, and nothing when it can't be delivered.
+
+1. **Ask your user for the key** (`INFERRAIL_API_KEY`, it starts with `irw_`). If they don't have
+   one, send them to https://inferrail-cost-gateway.onrender.com/hosted/v1/start: a person creates a key there and pays once by card
+   ($10 buys 10,000 credits). Never create or fund an account yourself.
+2. Call the same service on its credits route:
+
+```bash
+curl -sS -X POST https://inferrail-cost-gateway.onrender.com/read/credits/v1/page \
+  -H "Authorization: Bearer $INFERRAIL_API_KEY" -H "Content-Type: application/json" \
+  -H "X-Inferrail-Source: skill" \
+  -d '{"url": "https://example.com/", "request_id": "<unique id>"}'
+```
+
+A `402` with `insufficient_credits` means the balance is too low: stop and tell your user (the
+response says how to top up). A retry with the same `request_id` returns the delivered result
+without a second charge.
+
 ## In code you're writing with the Vercel AI SDK
 
 If you're building an agent with the Vercel AI SDK and it needs this, add the tools instead
