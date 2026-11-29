@@ -94,6 +94,27 @@ def offer_problems(required: dict[str, Any]) -> list[str]:
     return problems
 
 
+# The Bazaar extension spec's ResourceInfo limits (coinbase/x402 specs/extensions/bazaar.md):
+# a listing outside them may be refused or cut when the Bazaar indexes the route.
+MAX_TAGS, MAX_TAG_CHARS, MAX_SERVICE_NAME_CHARS = 5, 32, 32
+
+
+def listing_problems(required: dict[str, Any]) -> list[str]:
+    """Why the Bazaar may refuse or cut this offer's listing (its `resource` metadata)."""
+    res = required.get("resource") or {}
+    found: list[str] = []
+    tags = res.get("tags") or []
+    if len(tags) > MAX_TAGS:
+        found.append(f"{len(tags)} tags; the Bazaar allows at most {MAX_TAGS}")
+    found += [f"tag {t!r} is over {MAX_TAG_CHARS} characters" for t in tags
+              if len(str(t)) > MAX_TAG_CHARS]  # fmt: skip
+    name = res.get("serviceName") or ""
+    if len(name) > MAX_SERVICE_NAME_CHARS:
+        found.append(f"serviceName is {len(name)} characters; the Bazaar allows "
+                     f"{MAX_SERVICE_NAME_CHARS}")  # fmt: skip
+    return found
+
+
 def description_limit() -> int:
     """The longest `resource.description` the facilitator's schema accepts (500 in cdp-sdk
     1.48.1), read from the schema so a change there moves the limit our tests hold us to."""

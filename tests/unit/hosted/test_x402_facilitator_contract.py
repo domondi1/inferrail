@@ -300,3 +300,25 @@ def test_an_unpaid_402_tells_a_non_x402_caller_how_to_pay_without_confusing_x402
             header["accepts"][0]["amount"], name
         assert str(int(header["accepts"][0]["amount"]) / 1_000_000) == \
             str(float(guide["price_usd"])), name
+
+
+def test_every_paid_tasks_listing_fits_the_bazaar_limits():
+    # The Bazaar spec allows at most 5 tags of 32 characters and a 32-character serviceName.
+    # Robust Read went live 2026-11-29 with 6 tags; CDP's validator doesn't check this.
+    import ast
+
+    for path in sorted((Path(__file__).resolve().parents[3] / "hosted" / "web_read").glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (isinstance(node, ast.keyword) and node.arg == "tags"
+                    and isinstance(node.value, ast.List)):  # fmt: skip
+                tags = [ast.literal_eval(e) for e in node.value.elts]
+                assert len(tags) <= contract.MAX_TAGS, (path.name, tags)
+                assert all(len(t) <= contract.MAX_TAG_CHARS for t in tags), (path.name, tags)
+
+
+def test_the_listing_check_reports_bazaar_limit_breaches():
+    required = {"resource": {"tags": list("abcdef") + ["x" * 33], "serviceName": "y" * 33}}
+    found = contract.listing_problems(required)
+    assert any("7 tags" in p for p in found) and any("over 32" in p for p in found)
+    assert any("serviceName is 33" in p for p in found)
+    assert contract.listing_problems({"resource": {"tags": ["a"], "serviceName": "ok"}}) == []
