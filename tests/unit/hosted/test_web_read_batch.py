@@ -110,7 +110,7 @@ def test_the_offer_is_n_times_the_page_price(tmp_path, urls, amount):
 @pytest.mark.parametrize(
     "body",
     [{"urls": []}, {"urls": [A] * 2}, {"urls": [f"https://news.test/{i}" for i in range(11)]},
-     {"urls": "https://news.test/a"}, {"urls": [""]}, {"url": A}, {}],
+     {"urls": "https://news.test/a"}, {"urls": [""]}, {"url": A}, {"urls": None}],
 )  # fmt: skip
 def test_an_invalid_request_gets_no_offer_and_is_never_charged(tmp_path, body):
     fac = FakeFacilitator()
@@ -120,22 +120,29 @@ def test_an_invalid_request_gets_no_offer_and_is_never_charged(tmp_path, body):
     assert seen == [] and fac.calls == []
 
 
-def test_a_bare_price_check_with_no_body_gets_the_one_page_offer(tmp_path):
-    # CDP Bazaar's validator and health probe POST with no body; they must see an offer.
+@pytest.mark.parametrize("content", [None, b"{}", b" {} "])
+def test_a_bare_price_check_gets_the_one_page_offer(tmp_path, content):
+    # Health probes POST with no body; CDP's endpoint validator (the gate to Bazaar indexing)
+    # POSTs `{}` as application/json. Both must see an offer, or the route is never indexed.
     fac = FakeFacilitator()
     c, seen = _origin(tmp_path, fac)
-    r = c.post("/read/v1/pages")
+    r = c.post("/read/v1/pages", content=content, headers={"content-type": "application/json"})
     assert r.status_code == 402, r.text
     (accept,) = decode_payment_required(r).accepts
     assert accept.amount == "2000" and accept.pay_to == PAY_TO
     assert seen == [] and fac.calls_to("settle") == []
 
 
-def test_a_paid_request_with_no_body_is_still_refused_and_never_settled(tmp_path):
+@pytest.mark.parametrize("content", [None, b"{}"])
+def test_a_paid_request_with_no_body_is_still_refused_and_never_settled(tmp_path, content):
     fac = FakeFacilitator()
     c, seen = _origin(tmp_path, fac)
     signed = sign_payment(_quote(c, {"urls": [A]}))
-    r = c.post("/read/v1/pages", headers={"PAYMENT-SIGNATURE": signed.header})
+    r = c.post(
+        "/read/v1/pages",
+        content=content,
+        headers={"PAYMENT-SIGNATURE": signed.header, "content-type": "application/json"},
+    )
     assert r.status_code == 422 and r.json()["charged"] is False
     assert seen == [] and fac.calls_to("settle") == []
 
