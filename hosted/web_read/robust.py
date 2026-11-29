@@ -28,9 +28,11 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import re
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 
@@ -52,6 +54,8 @@ POLICY_REFUSALS = frozenset({"disallowed_by_robots_txt", "non_public_address", "
 # Refusals a browser renderer may fix. `too_large` is included: the renderer returns bounded text
 # with `complete: false`, which beats refusing a page whose HTML exceeds the reader's byte cap.
 RENDERABLE = frozenset({"no_readable_content", "bot_check", "upstream_status", "too_large"})
+# RenderBudget's answers when it skips the renderer (nothing was spent).
+RENDER_SKIPPED = frozenset({"render_budget_used", "render_paused_low_yield"})
 API_TIMEOUT_S = 10.0
 API_MAX_BYTES = 2_000_000
 EMBEDDED_MIN_WORDS = 80
@@ -279,6 +283,12 @@ async def robust_read(
                              None, len(got.body))  # fmt: skip
     if renderer is not None and code in RENDERABLE:
         r_status, r_row = await renderer(url)
+        if r_status == 503 and r_row.get("error") in RENDER_SKIPPED:
+            event("robust", r_row["error"])  # skipped: the reader's own refusal stands, free
+            return status, row
+        event("robust", "render_attempt")
+        if r_status != 200:
+            event("robust", "render_failed")
         if r_status == 200:
             final = str(r_row.get("final_url") or url)
             if final != url and not await _policy_allows(service, reader, final):
@@ -288,32 +298,93 @@ async def robust_read(
                 return 422, {"error": "disallowed_by_robots_txt", "charged": False,
                              "detail": "the page redirected to a URL robots.txt disallows or "
                                        "that isn't a public address"}  # fmt: skip
+            if hasattr(renderer, "record_delivery"):
+                renderer.record_delivery()
             return 200, {**r_row, "method": "render", "source": None,
                          "complete": bool(r_row.get("complete", True))}  # fmt: skip
     return status, row
 
 
 class RenderBudget:
-    """At most `daily_max` renderer calls per UTC day, whatever their outcome.
+    """At most `daily_max` renderer calls per UTC day, whatever their outcome, and none once the
+    day's renders stop paying for themselves.
 
     A refused render is free to the buyer but costs us the renderer's compute, so the number of
     renders, not revenue, bounds what Robust Read can spend in a day. Past the cap the hook is
-    skipped and the reader's own refusal stands (free); delivered reads keep working."""
+    skipped and the reader's own refusal stands (free); delivered reads keep working.
+
+    Margin guard: after `min_sample` renders in a day, rendering pauses for the rest of that day
+    if fewer than `min_yield` of them were delivered (sold). With min_yield = 2 x cost / price,
+    a day of mostly walled pages can't turn rendering into a loss, whatever the supplier's free
+    allowance.
+
+    With `state_path`, the day's counts survive a restart or redeploy (written before each render
+    runs, atomically), so restarting can't reset the cap or the yield measurement. A state file
+    that exists but can't be read fails closed: no renders until the next UTC day."""
 
     def __init__(self, renderer: Callable[[str], Awaitable[tuple[int, dict[str, Any]]]],
-                 daily_max: int) -> None:  # fmt: skip
+                 daily_max: int, *, min_sample: int = 20, min_yield: float = 0.0,
+                 state_path: str | Path | None = None) -> None:  # fmt: skip
         self._renderer, self.daily_max = renderer, max(0, daily_max)
-        self._day, self.used = "", 0
+        self.min_sample, self.min_yield = max(1, min_sample), max(0.0, min(1.0, min_yield))
+        self._day, self.used, self.delivered = "", 0, 0
+        self._state = Path(state_path) if state_path else None
         self._lock = asyncio.Lock()
+        self._load()
+
+    def _load(self) -> None:
+        if self._state is None or not self._state.exists():
+            return
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        try:
+            d = json.loads(self._state.read_text())
+            day, used, delivered = str(d["day"]), int(d["used"]), int(d["delivered"])
+            self._day, self.used, self.delivered = day, used, delivered
+        except (OSError, ValueError, KeyError, TypeError):
+            # Unknown spend today: stop rendering until tomorrow rather than risk the cap.
+            self._day, self.used, self.delivered = today, self.daily_max, 0
+
+    def _save(self) -> None:
+        if self._state is None:
+            return
+        tmp = self._state.with_suffix(self._state.suffix + ".tmp")
+        self._state.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"day": self._day, "used": self.used,
+                                   "delivered": self.delivered}))  # fmt: skip
+        os.replace(tmp, self._state)
+
+    def _roll(self) -> None:
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        if day != self._day:
+            self._day, self.used, self.delivered = day, 0, 0
+
+    @property
+    def paused(self) -> bool:
+        """True when today's delivered share is under the floor after enough renders."""
+        return self.used >= self.min_sample and self.delivered < self.min_yield * self.used
+
+    def record_delivery(self) -> None:
+        """A render that was delivered (sold), after every policy check."""
+        self._roll()
+        self.delivered += 1
+        try:
+            self._save()
+        except OSError:
+            pass  # an unrecorded sale only makes the guard more cautious
 
     async def __call__(self, url: str) -> tuple[int, dict[str, Any]]:
         async with self._lock:
-            day = time.strftime("%Y-%m-%d", time.gmtime())
-            if day != self._day:
-                self._day, self.used = day, 0
+            self._roll()
             if self.used >= self.daily_max:
                 return 503, {"error": "render_budget_used", "charged": False}
+            if self.paused:
+                return 503, {"error": "render_paused_low_yield", "charged": False}
             self.used += 1
+            try:
+                self._save()  # counted before the render runs, so a crash mid-render counts
+            except OSError:
+                self.used -= 1  # can't record the spend: don't spend (the free refusal stands)
+                return 503, {"error": "render_budget_used", "charged": False}
         return await self._renderer(url)
 
 

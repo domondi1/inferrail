@@ -855,7 +855,8 @@ def robust_read_from_env(
     pays ROBUST_X402_PAY_TO, an address no other x402 service uses. ROBUST_STACKEXCHANGE_KEY is
     optional (a free Stack Exchange app key raises its daily quota). With the browser renderer
     module present and READ_RENDERER_APIFY_TOKEN set, pages the reader can't read are rendered,
-    at most ROBUST_RENDER_DAILY_MAX (default 200; 0 turns rendering off) calls a day.
+    at most ROBUST_RENDER_DAILY_MAX (default 200; 0 turns rendering off) calls a day, paused for
+    the day once fewer than 2 x ROBUST_RENDER_COST_USD (default 0.0011) / price of them sold.
     Fail-isolated: Web Read and every other service keep serving if this can't start.
     """
     e = dict(os.environ if env is None else env)
@@ -895,7 +896,15 @@ def robust_read_from_env(
             raw = _load("web_read_apify_renderer", renderer_file).from_env(mod, e)
             if raw is not None:
                 daily = int(e.get("ROBUST_RENDER_DAILY_MAX", "200"))
-                renderer = robust.RenderBudget(raw, daily) if daily > 0 else None
+                # Margin guard: pause for the day when fewer than 2 x cost / price of the
+                # day's renders (after 20) were sold. ROBUST_RENDER_COST_USD is the measured
+                # all-in renderer cost per call (Apify compute incl. cold start).
+                cost = Decimal(e.get("ROBUST_RENDER_COST_USD", "0.0011"))
+                floor = float(min(Decimal(1), 2 * cost / Decimal(settings.price_usd)))
+                state = Path(settings.data_dir) / "render_budget.json"  # survives restarts
+                renderer = (robust.RenderBudget(raw, daily, min_sample=20, min_yield=floor,
+                                                state_path=state)
+                            if daily > 0 else None)  # fmt: skip
         task = robust.robust_task(mod, _retry_secret(e, "ROBUST", "robust-read"),
                                   renderer=renderer,
                                   stackexchange_key=e.get("ROBUST_STACKEXCHANGE_KEY") or None)
