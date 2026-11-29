@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -700,3 +701,67 @@ def test_the_credits_search_route_is_listed_with_its_price(tmp_path, monkeypatch
         assert "/search/credits/v1/web" in c.get("/llms.txt").text
         unpaid = c.post("/search/credits/v1/web", json=BODY)
         assert unpaid.status_code == 401 and unpaid.json()["credits_per_result"] == 3
+
+
+# -- Mojeek as the supplier: the real adapter against a stand-in for its API ----------------------
+
+
+def _mojeek_api(monkeypatch, seen):
+    real = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert request.url.host == "api.mojeek.com" and request.url.path == "/search"
+        results = [
+            {"title": "Acme", "url": "https://acme.example/", "desc": "Acme corp"},
+            {"title": "News", "url": "https://news.example/a", "desc": "a story"},
+        ]
+        return httpx.Response(200, json={"response": {"status": "OK", "results": results}})
+
+    monkeypatch.setattr(
+        suppliers.httpx, "AsyncClient",
+        lambda **kw: real(**{"transport": httpx.MockTransport(handler), **kw}),
+    )  # fmt: skip
+
+
+def test_mojeek_is_a_supported_supplier_and_its_key_never_reaches_the_buyer(tmp_path, monkeypatch):
+    seen: list[httpx.Request] = []
+    _mojeek_api(monkeypatch, seen)
+    _, _, settings = _hosted(tmp_path)
+    ledger = ws.WorkspaceLedger(tmp_path / "w.sqlite3", free_runs_per_month=1000)
+    workspace, key = ledger.create_workspace()
+    ledger.grant("x402", "pay-1", workspace, 10, 1)
+    env = {**ENV, "WEB_SEARCH_SUPPLIER": "mojeek", "WEB_SEARCH_SUPPLIER_KEY": "mojeek-secret",
+           "WEB_SEARCH_SUPPLIER_CREDIT_USD": "0.0026", "WEB_SEARCH_PRICE_USD": "0.005",
+           "WEB_SEARCH_DATA_DIR": str(tmp_path / "ws")}  # fmt: skip
+    mounted = cohost.web_search_from_env(settings, env, credits=Credits(ledger))
+    assert mounted is not None
+    c = _at_search(mounted[0])
+    r = c.post("/search/credits/v1/web", json=BODY, headers={"authorization": f"Bearer {key}"})
+    assert r.status_code == 200, r.text
+    assert [h["title"] for h in r.json()["results"]] == ["Acme", "News"]
+    assert r.json()["results"][0]["snippet"] == "Acme corp"
+    assert r.json()["receipt"]["credits_charged"] == 5  # $0.005
+    assert "mojeek-secret" not in r.text and len(seen) == 1
+    assert seen[0].url.params["q"] == QUERY and seen[0].url.params["fmt"] == "json"
+
+
+def test_mojeek_needs_a_price_above_its_cost(tmp_path, monkeypatch):
+    _mojeek_api(monkeypatch, [])
+    _, _, settings = _hosted(tmp_path)
+    env = {**ENV, "WEB_SEARCH_SUPPLIER": "mojeek", "WEB_SEARCH_SUPPLIER_CREDIT_USD": "0.005",
+           "WEB_SEARCH_PRICE_USD": "0.005",
+           "WEB_SEARCH_DATA_DIR": str(tmp_path / "ws")}  # fmt: skip
+    assert cohost.web_search_from_env(settings, env) is None
+
+
+def test_credit_recovery_copies_expire_on_write_not_only_on_read(tmp_path):
+    rail = sys.modules.get("web_read_credits_rail") or _load(
+        "web_read_credits_rail", ROOT / "hosted" / "web_read" / "credits_rail.py"
+    )
+    store = rail.ResultStore(tmp_path / "r.sqlite3")
+    store.put("old", {"results": []})
+    store._db.execute("UPDATE results SET at = at - 7200 WHERE ref = 'old'")
+    store.put("new", {"results": []}, max_age_s=3600)
+    left = [r[0] for r in store._db.execute("SELECT ref FROM results").fetchall()]
+    assert left == ["new"]  # a copy older than the window is gone as soon as anything is written
