@@ -12,7 +12,8 @@ fetch can't read. Robust Read is a separate product on its own route that escala
    size and time limits) and extraction.
 3. **Embedded article text**: when the HTML has no readable text without JavaScript, the page's
    own schema.org JSON-LD `articleBody` (or `text`), when it is substantial.
-4. **A renderer** for pages that need a browser, when one is configured (`renderer`, off by
+4. **A renderer** for pages that need a browser or are too large for the reader, when one is
+   configured (`renderer`, off by
    default; it must enforce the same policy checks itself).
 
 Robots.txt refusals, private addresses and unsupported URLs are never escalated: policy refusals
@@ -48,6 +49,9 @@ MPP_DESCRIPTION = "Robust page read: cheapest working method, method and complet
 # Policy refusals are never escalated to another method.
 POLICY_REFUSALS = frozenset({"disallowed_by_robots_txt", "non_public_address", "unsupported_url",
                              "dns_failed", "invalid_request"})  # fmt: skip
+# Refusals a browser renderer may fix. `too_large` is included: the renderer returns bounded text
+# with `complete: false`, which beats refusing a page whose HTML exceeds the reader's byte cap.
+RENDERABLE = frozenset({"no_readable_content", "bot_check", "upstream_status", "too_large"})
 API_TIMEOUT_S = 10.0
 API_MAX_BYTES = 2_000_000
 EMBEDDED_MIN_WORDS = 80
@@ -262,7 +266,7 @@ async def robust_read(
             title, text = found
             return 200, _row(url, got.final_url, title, text, "embedded_jsonld", False,
                              None, len(got.body))  # fmt: skip
-    if renderer is not None and code in ("no_readable_content", "bot_check", "upstream_status"):
+    if renderer is not None and code in RENDERABLE:
         r_status, r_row = await renderer(url)
         if r_status == 200:
             return 200, {**r_row, "method": "render", "source": None,
