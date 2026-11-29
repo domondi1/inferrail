@@ -187,6 +187,11 @@ class Task:
     # Credits one delivered result costs on the API-key rail. None means the host's default
     # (Web Read's page price); a task priced differently (Web Search) sets its own.
     credits_per_result: int | None = None
+    # A free check before any offer: (status, error row) when a paid request would certainly be
+    # refused without doing the work (Web Read: an unsupported or non-public URL, or robots.txt
+    # disallows it), else None. The buyer gets the refusal instead of a 402, so no payment is
+    # authorized for a page that can't be read. Must never do the paid work itself.
+    preflight: Callable[[Any], Awaitable[tuple[int, dict[str, Any]] | None]] | None = None
 
 
 def credits_for(task: Any, credits: Any) -> int:
@@ -780,6 +785,11 @@ def _client_class(user_agent: str | None) -> str:
 _TRANSIENT_4XX = {"408", "429"}
 
 
+# Refusals the free preflight may return before any offer: they don't depend on the page itself,
+# so the paid read would refuse the same way. Transient failures (timeouts) are left to the read.
+PREFLIGHT_CODES = frozenset({"unsupported_url", "non_public_address", "disallowed_by_robots_txt"})
+
+
 def refusal_status(exc: Any) -> int:
     """HTTP status for a refused read; every refusal is uncharged."""
     if exc.code == "timeout":
@@ -1124,6 +1134,21 @@ def page_task(reader: Any) -> Task:
         """Fetch and convert the page: (200, row) or (422/502/504, error). Payment-agnostic."""
         return await read_page(reader, body.url, event)
 
+    async def preflight(body: Any) -> tuple[int, dict[str, Any]] | None:
+        check = getattr(reader, "preflight", None)
+        if check is None:
+            return None
+        try:
+            check(str(body.url).strip())
+        except fetch.Refused as exc:
+            if exc.code in PREFLIGHT_CODES:
+                return refusal_status(exc), {"error": exc.code, "detail": exc.detail,
+                                             "charged": False, "preflight": True}  # fmt: skip
+            return None
+        except Exception:
+            return None  # a failing check never blocks a sale: the paid read decides
+        return None
+
     def example(price_usd: str) -> dict[str, Any]:
         return {
             "url": "https://example.com/",
@@ -1166,6 +1191,7 @@ def page_task(reader: Any) -> Task:
         output_schema=OUTPUT_SCHEMA,
         idem=lambda body: _idem(body.url, body.request_id),
         deliver=deliver,
+        preflight=preflight,
         ledger_fields=lambda row: (
             row["url"],
             row["final_url"],
@@ -1676,6 +1702,25 @@ def create_app(
             response.headers["cache-control"] = "no-store"
         return response
 
+    async def _preflight(request: Request) -> JSONResponse | None:
+        """The task's free check before any offer (see Task.preflight); None to sell as usual."""
+        if request.method == "GET" and not request.query_params:
+            return None  # a bare price check gets the offer
+        if request.method == "POST" and not (await request.body()).strip():
+            return None
+        try:
+            body = await page_request(request)
+        except Exception:
+            return None  # an invalid request is refused as before
+        assert task.preflight is not None
+        got = await task.preflight(body)
+        if got is None:
+            return None
+        status, row = got
+        code = row.get("error", "")
+        ledger.event("preflight_refused", code if code in REFUSALS else "other")
+        return JSONResponse(row, status_code=status, headers={"cache-control": "no-store"})
+
     async def sell_or_challenge(request: Request, call_next: Any) -> Any:
         client = _client_class(request.headers.get("user-agent"))
         signed = bool(request.headers.get("payment-signature"))
@@ -1695,6 +1740,15 @@ def create_app(
                 ledger.event("refused", "invalid_request")
                 return JSONResponse({"error": "invalid_request", "charged": False},
                                     status_code=422)  # fmt: skip
+        unpaid = not signed and not mpp_rail.is_mpp_authorization(
+            request.headers.get("authorization")
+        )
+        if page and unpaid and task.preflight is not None:
+            # Only before an offer: a request already carrying a payment is read (and refused,
+            # uncharged) as before, so payment attempts stay fully accounted.
+            refused = await _preflight(request)
+            if refused is not None:
+                return refused
         source = _source(request) if page else None
         if source:
             mpp_paid = mpp_rail.is_mpp_authorization(request.headers.get("authorization"))

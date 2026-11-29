@@ -160,6 +160,42 @@ class Fetcher:
         parser = cached[1]
         return parser is None or parser.can_fetch(self.user_agent, url)
 
+    def robots_known(self, url: str) -> bool:
+        """Whether `url`'s origin has a fresh robots.txt decision cached (no fetch needed)."""
+        parts = urlsplit(url)
+        cached = self._robots.get(f"{parts.scheme}://{parts.netloc}")
+        return cached is not None and time.monotonic() - cached[0] <= ROBOTS_TTL_S
+
+    def preflight(self, url: str) -> None:
+        """Raise Refused for what a paid read of `url` would certainly refuse, decided without
+        any network access: an unsupported URL, a non-public IP literal or `localhost`, or an
+        origin whose robots.txt (already cached by an earlier read) disallows it. Nothing is
+        fetched or resolved, so unpaid traffic still can't make us contact anyone; host names
+        are resolved and checked by the paid read, and so are redirect targets."""
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise Refused("unsupported_url", "only http(s) URLs with a host name")
+        if parts.username or parts.password:
+            raise Refused("unsupported_url", "credentials in URLs are not accepted")
+        try:
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError as exc:
+            raise Refused("unsupported_url", "invalid port") from exc
+        if port not in (80, 443):
+            raise Refused("unsupported_url", "only ports 80 and 443")
+        host = parts.hostname.rstrip(".").lower()
+        if host == "localhost" or host.endswith(".localhost"):
+            raise Refused("non_public_address", host)
+        try:
+            if not _public(str(ipaddress.ip_address(host))):
+                raise Refused("non_public_address", host)
+        except ValueError:
+            pass  # a name: resolved and checked by the paid read
+        if self.robots_known(url):
+            parser = self._robots[f"{parts.scheme}://{parts.netloc}"][1]
+            if parser is not None and not parser.can_fetch(self.user_agent, url):
+                raise Refused("disallowed_by_robots_txt", url)
+
     async def fetch(self, url: str) -> Page:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
