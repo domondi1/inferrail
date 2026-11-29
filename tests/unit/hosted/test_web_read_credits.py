@@ -280,3 +280,36 @@ def test_n8n_node_traffic_is_counted_as_its_own_channel(setup):
     assert r.status_code == 200
     stats = c.get("/v1/operator/stats", headers={"Authorization": "Bearer op"}).json()
     assert stats["funnel"]["by_channel"] == {"n8n:credits_delivered": 1}
+
+
+def test_trial_only_deliveries_are_counted_apart_from_paid_ones(setup):
+    c, ledger, workspace, key = setup
+    ledger.grant("trial", f"trial:{workspace}", workspace, 10, 0)  # free trial credits, $0
+
+    def read(url, source):
+        return c.post("/credits/v1/page", json={"url": url},
+                      headers={"authorization": f"Bearer {key}",
+                               "x-inferrail-source": source})  # fmt: skip
+
+    Credits.paid = lambda self, ws: self.ledger.has_paid_grant(ws)
+    try:
+        assert read("https://news.test/a", "langchain").status_code == 200
+        stats = c.get("/v1/operator/stats", headers={"Authorization": "Bearer op"}).json()
+        assert stats["funnel"]["by_channel"] == {"langchain:trial_delivered": 1}
+        ledger.grant("x402", "pay-1", workspace, 10, 1)  # the workspace now buys credits
+        assert read("https://news.test/b", "langchain").status_code == 200
+        stats = c.get("/v1/operator/stats", headers={"Authorization": "Bearer op"}).json()
+        assert stats["funnel"]["by_channel"] == {
+            "langchain:trial_delivered": 1, "langchain:credits_delivered": 1}  # fmt: skip
+    finally:
+        del Credits.paid
+
+
+def test_a_workspace_with_only_trial_credits_has_no_paid_grant(tmp_path):
+    ledger = ws.WorkspaceLedger(tmp_path / "w.sqlite3", free_runs_per_month=0)
+    workspace, _ = ledger.create_workspace()
+    assert ledger.has_paid_grant(workspace) is False
+    ledger.grant("trial", f"trial:{workspace}", workspace, 40, 0)
+    assert ledger.has_paid_grant(workspace) is False
+    ledger.grant("stripe", "cs_1", workspace, 10_000, 1000)
+    assert ledger.has_paid_grant(workspace) is True

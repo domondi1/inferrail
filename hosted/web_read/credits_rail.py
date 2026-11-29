@@ -67,7 +67,7 @@ class ResultStore:
 
 # Integrations that label their requests (`x-inferrail-source`), counted per channel in the
 # funnel. A fixed set, so no caller-chosen text ever reaches the stats.
-SOURCES = frozenset({"dify", "mcp-local", "ai-sdk", "n8n"})
+SOURCES = frozenset({"dify", "mcp-local", "ai-sdk", "n8n", "langchain"})
 
 
 def _source(request: Request) -> str | None:
@@ -163,9 +163,13 @@ def build(
                                   "request_id": getattr(body, "request_id", None)}}  # fmt: skip
         row.pop("bytes", None)
         results.put(ref, row, recovery)
-        event("credits", "delivered")
+        # A workspace that has only ever had free trial credits is not a paying customer yet:
+        # its deliveries are counted apart, so trial use never reads as paid conversion.
+        paid = getattr(credits, "paid", None)
+        bought = paid(workspace) if paid is not None else True
+        event("credits", "delivered" if bought else "trial_delivered")
         if source:
-            event("channel", f"{source}:credits_delivered")
+            event("channel", f"{source}:{'credits' if bought else 'trial'}_delivered")
         return JSONResponse(row)
 
     async def page_post(body: Any, request: Request) -> JSONResponse:

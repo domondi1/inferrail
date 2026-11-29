@@ -326,6 +326,9 @@ class HostedCredits:
     def finish(self, ref: str, delivered: bool) -> None:
         self._ledger.finish_spend(ref, delivered)
 
+    def paid(self, workspace_id: str) -> bool:
+        return self._ledger.has_paid_grant(workspace_id)
+
 
 def read_credits_from_env(
     hosted_app: Any, hosted_settings: Any, env: dict[str, str] | None = None
