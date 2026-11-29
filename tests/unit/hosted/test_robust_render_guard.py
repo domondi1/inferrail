@@ -91,3 +91,47 @@ def test_the_margin_floor_is_twice_cost_over_price(tmp_path, monkeypatch):
     built.clear()
     assert cohost.robust_read_from_env(Hosted, env={**env, "ROBUST_RENDER_COST_USD": "0.0017"})
     assert abs(built[0].min_yield - 2 * 0.0017 / 0.009) < 1e-9  # a paid-plan compute rate
+
+
+async def test_the_days_counts_survive_a_restart(tmp_path):
+    # A redeploy must not reset the cap or the yield measurement.
+    state = tmp_path / "render_budget.json"
+
+    async def walled(url):
+        return 422, {"error": "bot_check", "charged": False}
+
+    first = robust.RenderBudget(walled, daily_max=3, state_path=state)
+    for _ in range(3):
+        await first("https://walled.example/")
+    restarted = robust.RenderBudget(walled, daily_max=3, state_path=state)
+    assert restarted.used == 3
+    status, row = await restarted("https://walled.example/")
+    assert (status, row["error"]) == (503, "render_budget_used")  # still capped after restart
+    restarted.record_delivery()
+    assert robust.RenderBudget(walled, daily_max=3, state_path=state).delivered == 1
+
+
+async def test_yesterdays_counts_do_not_carry_over(tmp_path):
+    state = tmp_path / "render_budget.json"
+    state.write_text('{"day": "1970-01-01", "used": 99, "delivered": 0}')
+
+    async def ok(url):
+        return 200, {"content_markdown": "x"}
+
+    budget = robust.RenderBudget(ok, daily_max=5, state_path=state)
+    status, _ = await budget("https://a.example/")
+    assert status == 200 and budget.used == 1
+
+
+async def test_an_unreadable_state_file_fails_closed_until_tomorrow(tmp_path):
+    state = tmp_path / "render_budget.json"
+    state.write_text("{not json")
+    calls = []
+
+    async def ok(url):
+        calls.append(url)
+        return 200, {"content_markdown": "x"}
+
+    budget = robust.RenderBudget(ok, daily_max=5, state_path=state)
+    status, row = await budget("https://a.example/")
+    assert (status, row["error"]) == (503, "render_budget_used") and calls == []

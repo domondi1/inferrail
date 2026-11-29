@@ -28,9 +28,11 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import re
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 
@@ -314,15 +316,42 @@ class RenderBudget:
     Margin guard: after `min_sample` renders in a day, rendering pauses for the rest of that day
     if fewer than `min_yield` of them were delivered (sold). With min_yield = 2 x cost / price,
     a day of mostly walled pages can't turn rendering into a loss, whatever the supplier's free
-    allowance."""
+    allowance.
+
+    With `state_path`, the day's counts survive a restart or redeploy (written before each render
+    runs, atomically), so restarting can't reset the cap or the yield measurement. A state file
+    that exists but can't be read fails closed: no renders until the next UTC day."""
 
     def __init__(self, renderer: Callable[[str], Awaitable[tuple[int, dict[str, Any]]]],
-                 daily_max: int, *, min_sample: int = 20,
-                 min_yield: float = 0.0) -> None:  # fmt: skip
+                 daily_max: int, *, min_sample: int = 20, min_yield: float = 0.0,
+                 state_path: str | Path | None = None) -> None:  # fmt: skip
         self._renderer, self.daily_max = renderer, max(0, daily_max)
         self.min_sample, self.min_yield = max(1, min_sample), max(0.0, min(1.0, min_yield))
         self._day, self.used, self.delivered = "", 0, 0
+        self._state = Path(state_path) if state_path else None
         self._lock = asyncio.Lock()
+        self._load()
+
+    def _load(self) -> None:
+        if self._state is None or not self._state.exists():
+            return
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        try:
+            d = json.loads(self._state.read_text())
+            day, used, delivered = str(d["day"]), int(d["used"]), int(d["delivered"])
+            self._day, self.used, self.delivered = day, used, delivered
+        except (OSError, ValueError, KeyError, TypeError):
+            # Unknown spend today: stop rendering until tomorrow rather than risk the cap.
+            self._day, self.used, self.delivered = today, self.daily_max, 0
+
+    def _save(self) -> None:
+        if self._state is None:
+            return
+        tmp = self._state.with_suffix(self._state.suffix + ".tmp")
+        self._state.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"day": self._day, "used": self.used,
+                                   "delivered": self.delivered}))  # fmt: skip
+        os.replace(tmp, self._state)
 
     def _roll(self) -> None:
         day = time.strftime("%Y-%m-%d", time.gmtime())
@@ -338,6 +367,7 @@ class RenderBudget:
         """A render that was delivered (sold), after every policy check."""
         self._roll()
         self.delivered += 1
+        self._save()
 
     async def __call__(self, url: str) -> tuple[int, dict[str, Any]]:
         async with self._lock:
@@ -347,6 +377,7 @@ class RenderBudget:
             if self.paused:
                 return 503, {"error": "render_paused_low_yield", "charged": False}
             self.used += 1
+            self._save()  # counted before the render runs, so a crash mid-render still counts
         return await self._renderer(url)
 
 

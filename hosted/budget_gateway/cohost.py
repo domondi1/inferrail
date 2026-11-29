@@ -901,7 +901,9 @@ def robust_read_from_env(
                 # all-in renderer cost per call (Apify compute incl. cold start).
                 cost = Decimal(e.get("ROBUST_RENDER_COST_USD", "0.0011"))
                 floor = float(min(Decimal(1), 2 * cost / Decimal(settings.price_usd)))
-                renderer = (robust.RenderBudget(raw, daily, min_sample=20, min_yield=floor)
+                state = Path(settings.data_dir) / "render_budget.json"  # survives restarts
+                renderer = (robust.RenderBudget(raw, daily, min_sample=20, min_yield=floor,
+                                                state_path=state)
                             if daily > 0 else None)  # fmt: skip
         task = robust.robust_task(mod, _retry_secret(e, "ROBUST", "robust-read"),
                                   renderer=renderer,
