@@ -531,6 +531,8 @@ def test_an_mpp_only_product_must_answer_with_a_tempo_challenge(preflight, tmp_p
     # but a deploy where its unpaid request gets no Tempo challenge would sell nothing.
     import types
 
+    pytest.importorskip("x402")  # the hosted job runs this; the base job has no hosted extras
+
     spec = importlib.util.spec_from_file_location("bg_cohost_mpp", HOSTED / "cohost.py")
     assert spec is not None and spec.loader is not None
     cohost = importlib.util.module_from_spec(spec)
