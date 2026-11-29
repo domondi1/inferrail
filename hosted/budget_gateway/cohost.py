@@ -59,6 +59,7 @@ FIND_PREFIX = "/find"
 PKG_PREFIX = "/pkg"
 DOMAIN_PREFIX = "/domain"
 JOBS_PREFIX = "/jobs"
+JOBSEARCH_PREFIX = "/job-search"
 TECH_PREFIX = "/tech"
 CONTACTS_PREFIX = "/contacts"
 OPS_PREFIX = "/ops"
@@ -125,6 +126,7 @@ def create_combined_app(
     domains: Any = "env",
     godmode: Any = "env",
     jobs: Any = "env",
+    job_search: Any = "env",
     tech: Any = "env",
     contacts: Any = "env",
 ) -> Starlette:
@@ -146,6 +148,8 @@ def create_combined_app(
         domains = domain_check_from_env(hosted_settings, credits=read_credits, market=market)
     if jobs == "env":
         jobs = company_jobs_from_env(hosted_settings, credits=read_credits, market=market)
+    if job_search == "env":
+        job_search = jobs_search_from_env(hosted_settings, credits=read_credits, market=market)
     if tech == "env":
         tech = tech_stack_from_env(hosted_settings, credits=read_credits, market=market)
     if contacts == "env":
@@ -239,6 +243,8 @@ def create_combined_app(
         routes.append(Mount(DOMAIN_PREFIX, app=domains[0]))
     if jobs is not None:
         routes.append(Mount(JOBS_PREFIX, app=jobs[0]))
+    if job_search is not None:
+        routes.append(Mount(JOBSEARCH_PREFIX, app=job_search[0]))
     if tech is not None:
         routes.append(Mount(TECH_PREFIX, app=tech[0]))
     if contacts is not None:
@@ -258,6 +264,7 @@ def create_combined_app(
     app.state.package_settings = packages[1] if packages is not None else None
     app.state.domain_settings = domains[1] if domains is not None else None
     app.state.jobs_settings = jobs[1] if jobs is not None else None
+    app.state.job_search_settings = job_search[1] if job_search is not None else None
     app.state.tech_settings = tech[1] if tech is not None else None
     app.state.contacts_settings = contacts[1] if contacts is not None else None
     # Another app sharing this origin adds its paid operations here: callables returning
@@ -277,6 +284,8 @@ def create_combined_app(
         app.state.discovery_paths.append(lambda: _domain_paths(domains[1]))
     if jobs is not None:
         app.state.discovery_paths.append(lambda: _jobs_paths(jobs[1]))
+    if job_search is not None:
+        app.state.discovery_paths.append(lambda: _job_search_paths(job_search[1]))
     if tech is not None:
         app.state.discovery_paths.append(lambda: _tech_paths(tech[1]))
     if contacts is not None:
@@ -803,6 +812,58 @@ def _retry_secret(e: dict[str, str], prefix: str, name: str) -> bytes:
     return hashlib.sha256(f"inferrail-{name}-retry|{seed}".encode()).digest()
 
 
+def jobs_search_from_env(
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None,
+    market: Any = None,
+) -> Any:
+    """(app, settings) for Inferrail Jobs Search when JOBSEARCH_PAY_TO is set, else None (off).
+
+    Searches a daily snapshot of every directory job board (built in the background into
+    JOBSEARCH_DATA_DIR, streamed from disk). Priced per search that returns jobs
+    (JOBSEARCH_PRICE_USD, default 0.005). MPP only unless JOBSEARCH_X402=1, which pays
+    JOBSEARCH_X402_PAY_TO, an address no other x402 service uses. Fail-isolated.
+    """
+    e = dict(os.environ if env is None else env)
+    if not e.get("JOBSEARCH_PAY_TO"):
+        return None
+    try:
+        mod = sys.modules.get("web_read_service") or _load(
+            "web_read_service", HOSTED_DIR.parent / "web_read" / "service.py"
+        )
+        js = _load("web_read_jobs_search", HOSTED_DIR.parent / "web_read" / "jobs_search.py")
+        origin = hosted_settings.public_base_url.removesuffix(PREFIX)
+        e.setdefault("JOBSEARCH_RESOURCE_URL", f"{origin}{JOBSEARCH_PREFIX}/v1/search")
+        e["JOBSEARCH_MOUNT_PREFIX"] = JOBSEARCH_PREFIX
+        e.setdefault("JOBSEARCH_NETWORK", hosted_settings.x402_network)
+        e.setdefault("JOBSEARCH_X402", "0")
+        e.setdefault("JOBSEARCH_PRICE_USD", "0.005")
+        e.setdefault("JOBSEARCH_DATA_DIR",
+                     str(Path(hosted_settings.data_dir).parent / "job-search"))  # fmt: skip
+        settings = mod.Settings.from_env(e, prefix="JOBSEARCH_")
+        if settings.x402:
+            taken = {
+                a.lower()
+                for a in (hosted_settings.x402_pay_to, e.get("READ_PAY_TO"),
+                          e.get("SEARCH_PAY_TO"), e.get("WEB_SEARCH_PAY_TO"),
+                          e.get("FINDER_X402_PAY_TO"), e.get("PKG_X402_PAY_TO"),
+                          e.get("DOMAIN_X402_PAY_TO"), e.get("JOBS_X402_PAY_TO"),
+                          e.get("TECH_X402_PAY_TO"), e.get("CONTACTS_X402_PAY_TO"))
+                if a
+            }  # fmt: skip
+            if settings.x402_recipient.lower() in taken:
+                raise RuntimeError("JOBSEARCH_X402=1 needs its own JOBSEARCH_X402_PAY_TO")
+        seed = (e.get("JOBSEARCH_RETRY_SECRET") or e.get("CDP_API_KEY_SECRET")
+                or e.get("BG_OPERATOR_TOKEN"))  # fmt: skip
+        if not seed:
+            raise RuntimeError("Jobs Search needs JOBSEARCH_RETRY_SECRET or BG_OPERATOR_TOKEN")
+        secret = hashlib.sha256(f"inferrail-jobs-search-retry|{seed}".encode()).digest()
+        task = js.search_task(mod, secret, Path(settings.data_dir))
+        return mod.create_app(settings, task=task, credits=credits, market=market), settings
+    except Exception:
+        log.exception("Jobs Search not mounted: configuration error")
+        return None
+
+
 def _jobs_retry_secret(e: dict[str, str]) -> bytes:
     if e.get("JOBS_RETRY_SECRET"):
         return e["JOBS_RETRY_SECRET"].encode()
@@ -1278,6 +1339,46 @@ def _tech_paths(settings: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _job_search_paths(settings: Any) -> dict[str, Any]:
+    js = sys.modules["web_read_jobs_search"]
+    protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
+    return {
+        f"{JOBSEARCH_PREFIX}/v1/search": {
+            "post": {
+                "operationId": "searchJobs",
+                "summary": "Search open jobs across 2,000+ companies' own job boards",
+                "description": js.DESCRIPTION.replace("Pay only", f"${settings.price_usd} "
+                                                      "per search that returns jobs. Pay only"),
+                "tags": ["jobs search", "job postings", "hiring signals"],
+                "security": [],
+                "x-payment-info": {
+                    "price": {"mode": "fixed", "currency": "USD", "amount": settings.price_usd},
+                    "protocols": protocols,
+                },
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": js.SearchRequest.model_json_schema(),
+                            "example": {"keywords": ["data engineer"], "remote_only": True},
+                        }
+                    },
+                },
+                "responses": {
+                    "200": {
+                        "description": "Matching jobs, delivered and paid",
+                        "content": {"application/json": {"schema": js.OUTPUT_SCHEMA}},
+                    },
+                    "402": {"description": "Payment Required"},
+                    "404": {"description": "No match; nothing charged"},
+                    "422": {"description": "No filter or invalid request; nothing charged"},
+                    "503": {"description": "Index being built; nothing charged"},
+                },
+            }
+        }
+    }  # fmt: skip
+
+
 def _search_rails(settings: Any) -> str:
     return " or ".join(
         r for r, on in (("x402 on Base", settings.x402), ("MPP on Tempo", settings.mpp)) if on
@@ -1435,6 +1536,14 @@ def origin_llms(app: Starlette) -> str:
             f'`POST {origin}{JOBS_PREFIX}/v1/company` with `{{"company": "stripe.com"}}` returns '
             f"HTTP 402; pay ${jobs.price_usd} over {_search_rails(jobs)} and repeat the request. "
             "A company's open jobs, live from its own job board, filtered.",
+        ]
+    jsearch = getattr(app.state, "job_search_settings", None)
+    if app.state.discovery_paths and jsearch is not None:
+        lines += [
+            f"- [Inferrail Jobs Search]({origin}{JOBSEARCH_PREFIX}/llms.txt): "
+            f'`POST {origin}{JOBSEARCH_PREFIX}/v1/search` with `{{"keywords": ["data engineer"]}}` '
+            f"returns HTTP 402; pay ${jsearch.price_usd} over {_search_rails(jsearch)} and repeat "
+            "the request. Open jobs across 2,000+ companies' own job boards, newest first.",
         ]
     tech = getattr(app.state, "tech_settings", None)
     if app.state.discovery_paths and tech is not None:
@@ -1649,6 +1758,7 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             (PKG_PREFIX, "/v1/check", "packageCheckWithCredits", "package check"),
             (DOMAIN_PREFIX, "/v1/lookup", "domainCheckWithCredits", "domain lookup"),
             (JOBS_PREFIX, "/v1/company", "companyJobsWithCredits", "company lookup"),
+            (JOBSEARCH_PREFIX, "/v1/search", "jobsSearchWithCredits", "job search"),
             (TECH_PREFIX, "/v1/detect", "techStackWithCredits", "site analysis"),
             (CONTACTS_PREFIX, "/v1/find", "contactFinderWithCredits", "site with contacts"),
             (SEARCH_PREFIX, "/v1/web", "searchWebWithCredits", "web search"),
@@ -1702,6 +1812,11 @@ MARKET_OPS = (
      "employment type, salary when posted, posted date and apply URL, filtered by keyword, "
      "location, remote and date. Give a board URL, ats:slug, a domain or a company name. A "
      "company with no public board found returns 404 and is not billed."),
+    (JOBSEARCH_PREFIX, "/v1/search", "searchJobs", "Search open jobs across 2,000+ companies",
+     "Search open jobs across 2,000+ companies' own job boards (Greenhouse, Lever, Ashby, "
+     "Workable, SmartRecruiters, Recruitee) by title keywords, location, remote, posting date, "
+     "board type and company, newest first (up to 100 per search). A search with no match "
+     "returns 404 and is not billed."),
     (TECH_PREFIX, "/v1/detect", "detectTechStack", "Detect the technologies a website runs",
      "The technologies one website runs (CMS and site builders, frameworks, hosting and CDN, "
      "analytics, ad pixels, marketing, chat, payments, consent, security, auth; 130+), each "
