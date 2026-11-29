@@ -62,6 +62,7 @@ JOBS_PREFIX = "/jobs"
 JOBSEARCH_PREFIX = "/job-search"
 TECH_PREFIX = "/tech"
 CONTACTS_PREFIX = "/contacts"
+ROBUST_PREFIX = "/robust"
 OPS_PREFIX = "/ops"
 SITE = "https://tryinferrail.com"
 REPO = "https://github.com/domondi1/inferrail"
@@ -129,6 +130,7 @@ def create_combined_app(
     job_search: Any = "env",
     tech: Any = "env",
     contacts: Any = "env",
+    robust: Any = "env",
 ) -> Starlette:
     trial_mod, hosted_mod = modules or load_modules()
     hosted_app = hosted_mod.create_app(hosted_settings, facilitator=facilitator)
@@ -154,6 +156,8 @@ def create_combined_app(
         tech = tech_stack_from_env(hosted_settings, credits=read_credits, market=market)
     if contacts == "env":
         contacts = contact_finder_from_env(hosted_settings, credits=read_credits, market=market)
+    if robust == "env":
+        robust = robust_read_from_env(hosted_settings, credits=read_credits)
     if godmode == "env":
         godmode = godmode_from_env(web_read)
     trial_app = trial_mod.create_app(trial_data_dir)
@@ -249,6 +253,8 @@ def create_combined_app(
         routes.append(Mount(TECH_PREFIX, app=tech[0]))
     if contacts is not None:
         routes.append(Mount(CONTACTS_PREFIX, app=contacts[0]))
+    if robust is not None:
+        routes.append(Mount(ROBUST_PREFIX, app=robust[0]))
     if godmode is not None:
         routes.append(Mount(OPS_PREFIX, app=godmode))
     app = Starlette(routes=[*routes, Mount("/", app=trial_app)], lifespan=lifespan)
@@ -267,6 +273,7 @@ def create_combined_app(
     app.state.job_search_settings = job_search[1] if job_search is not None else None
     app.state.tech_settings = tech[1] if tech is not None else None
     app.state.contacts_settings = contacts[1] if contacts is not None else None
+    app.state.robust_settings = robust[1] if robust is not None else None
     # Another app sharing this origin adds its paid operations here: callables returning
     # OpenAPI `paths` entries keyed by full origin path.
     app.state.discovery_paths = []
@@ -290,6 +297,8 @@ def create_combined_app(
         app.state.discovery_paths.append(lambda: _tech_paths(tech[1]))
     if contacts is not None:
         app.state.discovery_paths.append(lambda: _contacts_paths(contacts[1]))
+    if robust is not None:
+        app.state.discovery_paths.append(lambda: _robust_paths(robust[1]))
     return app
 
 
@@ -748,6 +757,60 @@ def tech_stack_from_env(
         return mod.create_app(settings, task=task, credits=credits, market=market), settings
     except Exception:
         log.exception("Tech Stack not mounted: configuration error")
+        return None
+
+
+def robust_read_from_env(
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None
+) -> Any:
+    """(app, settings) for Inferrail Robust Read when ROBUST_PAY_TO is set, else None (off).
+
+    One paid read that escalates from official interfaces (npm, Stack Exchange) to Web Read's
+    reader and the page's embedded article data, and reports the method used. No supplier cost
+    (ROBUST_PRICE_USD, default 0.009, per delivered result). MPP only unless ROBUST_X402=1, which
+    pays ROBUST_X402_PAY_TO, an address no other x402 service uses. ROBUST_STACKEXCHANGE_KEY is
+    optional (a free Stack Exchange app key raises its daily quota). Fail-isolated: Web Read and
+    every other service keep serving if this can't start.
+    """
+    e = dict(os.environ if env is None else env)
+    if not e.get("ROBUST_PAY_TO"):
+        return None
+    try:
+        mod = sys.modules.get("web_read_service") or _load(
+            "web_read_service", HOSTED_DIR.parent / "web_read" / "service.py"
+        )
+        robust = _load("web_read_robust", HOSTED_DIR.parent / "web_read" / "robust.py")
+        origin = hosted_settings.public_base_url.removesuffix(PREFIX)
+        e.setdefault("ROBUST_RESOURCE_URL", f"{origin}{ROBUST_PREFIX}/v1/read")
+        e["ROBUST_MOUNT_PREFIX"] = ROBUST_PREFIX
+        e.setdefault("ROBUST_NETWORK", hosted_settings.x402_network)
+        e.setdefault("ROBUST_X402", "0")
+        e.setdefault("ROBUST_PRICE_USD", "0.009")
+        e.setdefault("ROBUST_DATA_DIR", str(Path(hosted_settings.data_dir).parent / "robust"))
+        settings = mod.Settings.from_env(e, prefix="ROBUST_")
+        if settings.x402:
+            taken = {
+                a.lower()
+                for a in (hosted_settings.x402_pay_to, e.get("READ_PAY_TO"),
+                          e.get("SEARCH_PAY_TO"), e.get("WEB_SEARCH_PAY_TO"),
+                          e.get("FINDER_X402_PAY_TO"), e.get("PKG_X402_PAY_TO"),
+                          e.get("DOMAIN_X402_PAY_TO"), e.get("JOBS_X402_PAY_TO"),
+                          e.get("JOBSEARCH_X402_PAY_TO"), e.get("TECH_X402_PAY_TO"),
+                          e.get("CONTACTS_X402_PAY_TO"))
+                if a
+            }  # fmt: skip
+            if settings.x402_recipient.lower() in taken:
+                raise RuntimeError("ROBUST_X402=1 needs its own ROBUST_X402_PAY_TO")
+        task = robust.robust_task(mod, _retry_secret(e, "ROBUST", "robust-read"),
+                                  stackexchange_key=e.get("ROBUST_STACKEXCHANGE_KEY") or None)
+        if credits is not None:
+            per = Decimal(settings.price_usd) * 1000
+            if per != per.to_integral_value():
+                raise RuntimeError("ROBUST_PRICE_USD must be whole $0.001 credits")
+            task = dataclasses.replace(task, credits_per_result=int(per))
+        return mod.create_app(settings, task=task, credits=credits), settings
+    except Exception:
+        log.exception("Robust Read not mounted: configuration error")
         return None
 
 
@@ -1339,6 +1402,44 @@ def _tech_paths(settings: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _robust_paths(settings: Any) -> dict[str, Any]:
+    robust = sys.modules["web_read_robust"]
+    protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
+    return {
+        f"{ROBUST_PREFIX}/v1/read": {
+            "post": {
+                "operationId": "robustRead",
+                "summary": "Read a page with the cheapest method that works, method reported",
+                "description": robust.DESCRIPTION + f" ${settings.price_usd} per delivered result.",
+                "tags": ["web scraping", "web page to markdown", "npm", "stack overflow"],
+                "security": [],
+                "x-payment-info": {
+                    "price": {"mode": "fixed", "currency": "USD", "amount": settings.price_usd},
+                    "protocols": protocols,
+                },
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": robust.RobustRequest.model_json_schema(),
+                            "example": {"url": "https://stackoverflow.com/questions/231767"},
+                        }
+                    },
+                },
+                "responses": {
+                    "200": {
+                        "description": "Content delivered and paid; see method and complete",
+                        "content": {"application/json": {"schema": robust.OUTPUT_SCHEMA}},
+                    },
+                    "402": {"description": "Payment Required"},
+                    "422": {"description": "Refused by policy or unreadable; nothing charged"},
+                    "502": {"description": "Source unreachable; nothing charged"},
+                },
+            }
+        }
+    }  # fmt: skip
+
+
 def _job_search_paths(settings: Any) -> dict[str, Any]:
     js = sys.modules["web_read_jobs_search"]
     protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
@@ -1553,6 +1654,16 @@ def origin_llms(app: Starlette) -> str:
             f"HTTP 402; pay ${tech.price_usd} over {_search_rails(tech)} and repeat the request. "
             "The technologies a website runs, with the evidence for each.",
         ]
+    robust = getattr(app.state, "robust_settings", None)
+    if app.state.discovery_paths and robust is not None:
+        lines += [
+            f"- [Inferrail Robust Read]({origin}{ROBUST_PREFIX}/llms.txt): "
+            f'`POST {origin}{ROBUST_PREFIX}/v1/read` with `{{"url": "https://..."}}` returns HTTP '
+            f"402; pay ${robust.price_usd} over {_search_rails(robust)} and repeat the request. "
+            "Use it when Web Read refuses a page (upstream_status, no_readable_content, bot_check) "
+            "or for npm and Stack Overflow URLs: the cheapest method that works, reported in "
+            "`method`, with `complete` and the licence to keep.",
+        ]
     contacts = getattr(app.state, "contacts_settings", None)
     if app.state.discovery_paths and contacts is not None:
         lines += [
@@ -1761,6 +1872,7 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             (JOBSEARCH_PREFIX, "/v1/search", "jobsSearchWithCredits", "job search"),
             (TECH_PREFIX, "/v1/detect", "techStackWithCredits", "site analysis"),
             (CONTACTS_PREFIX, "/v1/find", "contactFinderWithCredits", "site with contacts"),
+            (ROBUST_PREFIX, "/v1/read", "robustReadWithCredits", "robust read"),
             (SEARCH_PREFIX, "/v1/web", "searchWebWithCredits", "web search"),
         )
         for prefix, path, op_id, what in credit_ops:
