@@ -61,11 +61,13 @@ def build(
     # Its own resource server (same schemes and settle accounting as the HTTP route) over a
     # facilitator adapter: the MCP payment wrapper turns any facilitator exception into an opaque
     # "Internal Server Error", while the CDP facilitator answers an invalid payment with HTTP 400.
+    tool_name = getattr(task, "mcp_tool", None) or TOOL_NAME
+    tool_description = getattr(task, "mcp_description", None) or TOOL_DESCRIPTION
     schema = task.request_model.model_json_schema()
     example = task.output_example(settings.price_usd)
     resource = ResourceInfo(
-        url=f"mcp://tool/{TOOL_NAME}",
-        description=TOOL_DESCRIPTION,
+        url=f"mcp://tool/{tool_name}",
+        description=tool_description,
         mime_type="application/json",
         service_name=task.service_name,
         tags=list(task.tags)[:5],
@@ -74,8 +76,8 @@ def build(
     server = make_server(McpFacilitator(facilitator, ledger), resource)
     extensions = declare_mcp_discovery_extension(
         DeclareMcpDiscoveryConfig(
-            tool_name=TOOL_NAME,
-            description=TOOL_DESCRIPTION,
+            tool_name=tool_name,
+            description=tool_description,
             input_schema=schema,
             example=task.input_example,
             output=OutputConfig(example=example),
@@ -156,9 +158,9 @@ def build(
                              structured_content=row)  # fmt: skip
 
     mcp = MCPServer(
-        name="inferrail-web-read",
-        title="Inferrail Web Read",
-        description=TOOL_DESCRIPTION,
+        name=getattr(task, "mcp_server_name", None) or "inferrail-web-read",
+        title=getattr(task, "mcp_title", None) or "Inferrail Web Read",
+        description=tool_description,
         website_url="https://tryinferrail.com",
         version=SERVER_VERSION,
     )
@@ -172,7 +174,7 @@ def build(
             meta = dict(meta_obj or {})
         args = {"url": url, **({"request_id": request_id} if request_id else {})}
         wrapped = await paid()
-        result = await wrapped(args, {"_meta": meta, "toolName": TOOL_NAME})
+        result = await wrapped(args, {"_meta": meta, "toolName": tool_name})
         return CallToolResult(
             content=[TextContent(type="text", text=c.get("text", "")) for c in result.content],
             isError=bool(result.is_error),
@@ -185,7 +187,7 @@ def build(
     read_page.__annotations__ = {
         "url": str, "ctx": Context, "request_id": str | None, "return": CallToolResult,
     }  # fmt: skip
-    mcp.add_tool(read_page, name=TOOL_NAME, description=TOOL_DESCRIPTION)
+    mcp.add_tool(read_page, name=tool_name, description=tool_description)
     return mcp
 
 

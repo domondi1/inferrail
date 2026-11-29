@@ -487,3 +487,19 @@ def test_robust_read_is_in_the_origin_description_and_guidance_when_mounted(part
     assert "/robust/v1/read" in doc["paths"]
     assert "Inferrail Robust Read" in doc["info"]["description"]
     assert "Robust Read: POST http://testserver/robust/v1/read" in doc["info"]["x-guidance"]
+
+
+def test_robust_reads_paid_mcp_tool_runs_on_the_combined_app(parts, monkeypatch):
+    # ROBUST_MCP=1 mounts robust_read at /robust/mcp/; the combined app must run its session
+    # manager, as it does Web Read's, or every MCP call to it fails.
+    build, *_ = parts
+    for k, v in {"ROBUST_PAY_TO": "0x" + "6" * 40, "ROBUST_RETRY_SECRET": "r" * 32,
+                 "ROBUST_X402": "1", "ROBUST_MCP": "1"}.items():  # fmt: skip
+        monkeypatch.setenv(k, v)
+    app = build()
+    headers = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+    with TestClient(app) as c:
+        r = c.post("/robust/mcp/", headers=headers, json={"jsonrpc": "2.0", "id": 1,
+                   "method": "tools/list", "params": {}})  # fmt: skip
+        assert r.status_code == 200, r.text
+        assert [t["name"] for t in r.json()["result"]["tools"]] == ["robust_read"]

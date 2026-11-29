@@ -192,6 +192,12 @@ class Task:
     # disallows it), else None. The buyer gets the refusal instead of a 402, so no payment is
     # authorized for a page that can't be read. Must never do the paid work itself.
     preflight: Callable[[Any], Awaitable[tuple[int, dict[str, Any]] | None]] | None = None
+    # The paid MCP tool (<prefix>/mcp, on with <PREFIX>MCP=1 and x402): its name, server title and
+    # description. Defaults are Web Read's, so its tool and MCP Registry entry are unchanged.
+    mcp_tool: str = "read_page"
+    mcp_title: str = "Inferrail Web Read"
+    mcp_server_name: str = "inferrail-web-read"
+    mcp_description: str | None = None
 
 
 def credits_for(task: Any, credits: Any) -> int:

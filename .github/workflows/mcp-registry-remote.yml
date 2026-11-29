@@ -1,13 +1,20 @@
-name: MCP Registry (remote Web Read tool)
+name: MCP Registry (remote paid tools)
 
-# Publishes mcp/web-read/server.json (the hosted, paid `read_page` MCP tool) to the official MCP
-# Registry. Manual only. Before publishing it checks that the remote really answers MCP
-# `initialize` and lists `read_page`, so the registry never gets an entry that doesn't work.
+# Publishes mcp/<entry>/server.json (a hosted, paid MCP tool: web-read's `read_page` or
+# robust-read's `robust_read`) to the official MCP Registry. Manual only. Before publishing it
+# checks that the remote really answers MCP `initialize` and lists the entry's tool, so the
+# registry never gets an entry that doesn't work.
 # Authenticates with GitHub OIDC (the registry's documented CI method for io.github.domondi1/*
 # names); no stored secret. Same pinned, checksum-verified mcp-publisher as publish.yml.
 
 on:
   workflow_dispatch:
+    inputs:
+      entry:
+        description: Which remote tool to publish
+        type: choice
+        options: [web-read, robust-read]
+        default: web-read
 
 permissions:
   contents: read
@@ -20,19 +27,21 @@ jobs:
       contents: read
       id-token: write
     env:
+      ENTRY: ${{ inputs.entry || 'web-read' }}
       MCP_PUBLISHER_VERSION: "1.8.1"
       MCP_PUBLISHER_SHA256: "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc"
     steps:
       - uses: actions/checkout@v5
 
-      - name: The remote answers MCP and lists read_page
+      - name: The remote answers MCP and lists the entry's tool
         run: |
-          url=$(python3 -c "import json;print(json.load(open('mcp/web-read/server.json'))['remotes'][0]['url'])")
+          case "$ENTRY" in web-read) tool=read_page ;; robust-read) tool=robust_read ;; *) exit 1 ;; esac
+          url=$(python3 -c "import json;print(json.load(open('mcp/$ENTRY/server.json'))['remotes'][0]['url'])")
           hdr=(-H 'accept: application/json, text/event-stream' -H 'content-type: application/json')
           init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"registry-preflight","version":"1"}}}'
           curl -fsS "${hdr[@]}" -d "$init" "$url" | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];print('ok: initialize', r['protocolVersion'], r['serverInfo']['name'])"
           curl -fsS "${hdr[@]}" -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' "$url" \
-            | python3 -c "import json,sys;t=[x['name'] for x in json.load(sys.stdin)['result']['tools']];assert 'read_page' in t, t;print('ok: tools', t)"
+            | TOOL="$tool" python3 -c "import json,os,sys;t=[x['name'] for x in json.load(sys.stdin)['result']['tools']];assert os.environ['TOOL'] in t, t;print('ok: tools', t)"
 
       - name: Install mcp-publisher (pinned, checksum-verified)
         run: |
@@ -42,7 +51,7 @@ jobs:
           tar xzf mcp-publisher.tar.gz mcp-publisher
 
       - name: Validate, authenticate (GitHub OIDC) and publish
-        working-directory: mcp/web-read
+        working-directory: mcp/${{ env.ENTRY }}
         run: |
           ../../mcp-publisher validate
           ../../mcp-publisher login github-oidc
