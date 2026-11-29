@@ -1728,12 +1728,13 @@ def create_app(
         if page and task.units:
             # A per-unit price is quoted for a valid request only: an invalid one is refused
             # here, before any offer or payment check, and costs nothing. The exception is a
-            # bare, unpaid POST with no body at all (a price check, as the CDP Bazaar's
-            # validator and health probe send): it gets the one-unit offer, like the single-page
-            # route. Anything with a body or a payment is validated as before.
+            # bare, unpaid POST with no body or an empty JSON object (a price check: CDP's
+            # endpoint validator, the gate to Bazaar indexing, POSTs `{}`): it gets the one-unit
+            # offer, like the single-page route. Anything else, or anything with a payment, is
+            # validated as before, so a paid `{}` is still refused and never charged.
             bare_probe = (request.method == "POST" and not signed
                           and not request.headers.get("authorization")
-                          and not (await request.body()).strip())  # fmt: skip
+                          and (await request.body()).strip() in (b"", b"{}"))  # fmt: skip
             try:
                 units_var.set(1 if bare_probe else units_of(await page_request(request)))
             except Exception:

@@ -311,7 +311,15 @@ def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
                 continue
             task = app.state.task
             with _offline_facilitator(s):
-                r = TestClient(app).post(f"{s.mount_prefix}{task.path}", json=task.input_example)
+                client = TestClient(app)
+                r = client.post(f"{s.mount_prefix}{task.path}", json=task.input_example)
+                # CDP's endpoint validator, which a route must pass to be indexed in the Bazaar
+                # at all, probes with an unpaid POST of `{}`: it must get the offer too.
+                probe = client.post(f"{s.mount_prefix}{task.path}", json={})
+            if probe.status_code != 402 or not probe.headers.get("payment-required"):
+                problems.append(f"{name}: CDP's validator probe (POST {{}}) got HTTP "
+                                f"{probe.status_code}, not a 402, so the route can't be indexed "
+                                "in the Bazaar")  # fmt: skip
             header = r.headers.get("payment-required")
             if r.status_code != 402 or not header:
                 problems.append(f"{name}: the unpaid request got HTTP {r.status_code}, not a 402 "

@@ -249,6 +249,36 @@ def test_preflight_stops_a_deploy_whose_offer_the_facilitator_would_refuse(tmp_p
     assert "at most 500 characters" in found[0]
 
 
+def test_preflight_stops_a_deploy_whose_route_refuses_cdps_validator_probe(tmp_path):
+    # 2026-11-29: POST /read/v1/pages answered CDP's validator probe (`{}`) with 422, so the
+    # validator rejected it and the Bazaar could never index it, while every other check passed.
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import JSONResponse
+
+    preflight, cohost = _preflight()
+    settings = svc.Settings(pay_to="0x" + "7" * 40, network=MAINNET,
+                            resource_url=f"{ORIGIN}/read/v1/page", data_dir=tmp_path,
+                            mount_prefix="/read")  # fmt: skip
+    app = svc.create_app(settings, task=svc.page_task(fetch.Fetcher("t", resolve=_public_dns)),
+                         facilitator=_facilitator({}, valid=False))  # fmt: skip
+
+    async def refuse_empty(request, call_next):
+        if (await request.body()).strip() == b"{}":
+            return JSONResponse({"error": "invalid_request"}, status_code=422)
+        return await call_next(request)
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=refuse_empty)
+    fake = types.SimpleNamespace(
+        _load=cohost._load, HOSTED_DIR=cohost.HOSTED_DIR,
+        web_read_from_env=lambda s, e: (app, settings),
+        web_read_batch_from_env=None, finder_from_env=None, package_check_from_env=None,
+        domain_check_from_env=None,
+    )  # fmt: skip
+    found = preflight.check_offers(fake, None, {"READ_PAY_TO": settings.pay_to})
+    assert found == ["web read: CDP's validator probe (POST {}) got HTTP 422, not a 402, so the "
+                     "route can't be indexed in the Bazaar"]  # fmt: skip
+
+
 def test_an_unpaid_402_tells_a_non_x402_caller_how_to_pay_without_confusing_x402_clients(tmp_path):
     """Every route's unpaid 402 carries a readable guide (the SDK default body is `{}`). It has
     no `x402Version`, so a real x402 client still takes the offer from the header, and the price
