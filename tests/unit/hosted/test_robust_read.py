@@ -300,3 +300,18 @@ def test_robust_read_mounts_without_rendering_when_no_renderer_or_a_zero_budget(
     env = {"ROBUST_PAY_TO": PAY_TO, "ROBUST_X402": "1", "ROBUST_RETRY_SECRET": "r" * 32,
            "READ_RENDERER_APIFY_TOKEN": "t", "ROBUST_RENDER_DAILY_MAX": "0"}  # fmt: skip
     assert cohost.robust_read_from_env(Hosted, env=env) is not None  # mounts, renders nothing
+
+
+async def test_a_page_too_large_for_the_reader_goes_to_the_renderer_bounded():
+    async def renderer(url):
+        row = robust._row(url, url, "Big", "word " * 100, "render", False, None, 10)
+        return 200, {**row, "truncated_at": 200_000}
+
+    status, row, _ = await _read("https://big.example/changelog", Reader(refuse="too_large"),
+                                 adapters([]), renderer)  # fmt: skip
+    assert status == 200 and row["method"] == "render" and row["complete"] is False
+
+
+def test_only_fixable_refusals_are_renderable():
+    assert "too_large" in robust.RENDERABLE
+    assert not robust.RENDERABLE & robust.POLICY_REFUSALS
