@@ -136,6 +136,7 @@ jobs:
           tests/unit/hosted/test_web_read_meta.py
           tests/unit/hosted/test_web_read_batch.py
           tests/unit/hosted/test_web_read_credits.py
+          tests/unit/hosted/test_apify_renderer.py
           tests/unit/hosted/test_trial_credits.py
           tests/unit/hosted/test_credits_domain_pkg.py
           tests/unit/hosted/test_market_rail.py
@@ -179,6 +180,7 @@ jobs:
             tests/unit/hosted/test_web_read_meta.py \
             tests/unit/hosted/test_web_read_batch.py \
             tests/unit/hosted/test_web_read_credits.py \
+            tests/unit/hosted/test_apify_renderer.py \
             tests/unit/hosted/test_trial_credits.py \
             tests/unit/hosted/test_credits_domain_pkg.py \
             tests/unit/hosted/test_market_rail.py \
