@@ -476,8 +476,9 @@ def web_search_from_env(
         )
         search = _load("web_read_search", HOSTED_DIR.parent / "web_read" / "search.py")
         suppliers, contract = search.load_suppliers()
-        if e.get("WEB_SEARCH_SUPPLIER", "serpex") != "serpex":
-            raise RuntimeError("WEB_SEARCH_SUPPLIER must be serpex")
+        supplier_name = e.get("WEB_SEARCH_SUPPLIER", "serpex")
+        if supplier_name not in ("serpex", "mojeek"):
+            raise RuntimeError("WEB_SEARCH_SUPPLIER must be serpex or mojeek")
         credit = contract.atomic(e["WEB_SEARCH_SUPPLIER_CREDIT_USD"])
         origin = hosted_settings.public_base_url.removesuffix(PREFIX)
         e.setdefault("WEB_SEARCH_RESOURCE_URL", f"{origin}{SEARCH_PREFIX}/v1/web")
@@ -498,7 +499,15 @@ def web_search_from_env(
             }
             if settings.pay_to.lower() in taken:
                 raise RuntimeError("WEB_SEARCH_X402=1 needs its own WEB_SEARCH_PAY_TO")
-        supplier = suppliers.SerpexSearch(e["WEB_SEARCH_SUPPLIER_KEY"], credit)
+        if supplier_name == "mojeek":
+            # Mojeek's API terms allow commercial use without attribution; without a storage-rights
+            # plan, data may be cached only to serve the same user, for up to an hour. Recovery
+            # (a paid retry served from the stored copy) is exactly that, so it is capped at 1 hour.
+            if settings.recovery_s > 3600:
+                raise RuntimeError("Mojeek results may be kept at most 1 hour")
+            supplier = suppliers.MojeekBusinessSearch(e["WEB_SEARCH_SUPPLIER_KEY"], credit)
+        else:
+            supplier = suppliers.SerpexSearch(e["WEB_SEARCH_SUPPLIER_KEY"], credit)
         task = search.search_task(mod, supplier, _search_retry_secret(e))
         if credits is not None:
             # The API-key rail charges the same price as x402/MPP, in whole $0.001 credits; the
