@@ -509,3 +509,37 @@ def test_batch_on_but_unmountable_stops_the_deploy(preflight, tmp_path, finder_e
     monkeypatch.setattr(cohost, "web_read_batch_from_env", lambda *a, **k: None)
     problems = _read_batch_run(preflight, _env(tmp_path, **READ_ENV, READ_BATCH="1"))
     assert problems and "would not mount" in problems[0]
+
+
+def test_preflight_covers_every_paid_product():
+    # Every paid product the combined app can mount (gated on its own *_PAY_TO) must have its live
+    # unpaid offer checked before a deploy. A product added to cohost without a line in
+    # check_offers would ship with nothing checking that a buyer can pay it.
+    import re
+
+    cohost_src = (HOSTED / "cohost.py").read_text()
+    products = set(re.findall(r'if not e\.get\("([A-Z_]+_PAY_TO)"\):', cohost_src))
+    source = (HOSTED / "preflight.py").read_text()
+    offers = source.split("def check_offers", 1)[1].split("\ndef ", 1)[0]
+    checked = set(re.findall(r'"([A-Z_]+_PAY_TO)"', offers))
+    assert products, "no paid products found: the pattern above is stale"
+    assert products - checked == set(), f"paid products with no offer check: {products - checked}"
+
+
+def test_an_mpp_only_product_must_answer_with_a_tempo_challenge(preflight, tmp_path, capsys):
+    # Robust Read sells over MPP only (ROBUST_X402=0): there is no facilitator schema to check,
+    # but a deploy where its unpaid request gets no Tempo challenge would sell nothing.
+    import types
+
+    spec = importlib.util.spec_from_file_location("bg_cohost_mpp", HOSTED / "cohost.py")
+    assert spec is not None and spec.loader is not None
+    cohost = importlib.util.module_from_spec(spec)
+    sys.modules["bg_cohost_mpp"] = cohost
+    spec.loader.exec_module(cohost)
+    hosted = types.SimpleNamespace(public_base_url="https://h.test/hosted",
+                                   x402_network="eip155:84532", x402_pay_to="0x" + "1" * 40,
+                                   data_dir=str(tmp_path / "hosted"))  # fmt: skip
+    env = {"ROBUST_PAY_TO": "0x" + "6" * 40, "ROBUST_RETRY_SECRET": "r" * 32,
+           "ROBUST_MPP_CHAIN_ID": "42431", "CDP_API_KEY_SECRET": "s"}  # fmt: skip
+    assert preflight.check_offers(cohost, hosted, env) == []
+    assert "robust read: x402 off; MPP (Tempo) challenge present" in capsys.readouterr().out

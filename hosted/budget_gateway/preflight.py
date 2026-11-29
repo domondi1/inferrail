@@ -290,15 +290,23 @@ def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
     contract = cohost._load("web_read_x402_contract",
                             cohost.HOSTED_DIR.parent / "web_read" / "x402_contract.py")  # fmt: skip
     routes = [
-        ("web read", "READ_PAY_TO", cohost.web_read_from_env, ("READ_DATA_DIR",)),
-        ("web read batch", "READ_BATCH", cohost.web_read_batch_from_env, ("READ_BATCH_DATA_DIR",)),
-        ("x402 finder", "FINDER_PAY_TO", cohost.finder_from_env, ("FINDER_DATA_DIR",)),
-        ("package check", "PKG_PAY_TO", cohost.package_check_from_env, ("PKG_DATA_DIR",)),
-        ("domain check", "DOMAIN_PAY_TO", cohost.domain_check_from_env, ("DOMAIN_DATA_DIR",)),
-    ]
+        ("web read", "READ_PAY_TO", "web_read_from_env", ("READ_DATA_DIR",)),
+        ("web read batch", "READ_BATCH", "web_read_batch_from_env", ("READ_BATCH_DATA_DIR",)),
+        ("web search", "WEB_SEARCH_PAY_TO", "web_search_from_env", ("WEB_SEARCH_DATA_DIR",)),
+        ("x402 finder", "FINDER_PAY_TO", "finder_from_env", ("FINDER_DATA_DIR",)),
+        ("package check", "PKG_PAY_TO", "package_check_from_env", ("PKG_DATA_DIR",)),
+        ("domain check", "DOMAIN_PAY_TO", "domain_check_from_env", ("DOMAIN_DATA_DIR",)),
+        ("company jobs", "JOBS_PAY_TO", "company_jobs_from_env", ("JOBS_DATA_DIR",)),
+        ("tech stack", "TECH_PAY_TO", "tech_stack_from_env", ("TECH_DATA_DIR",)),
+        ("robust read", "ROBUST_PAY_TO", "robust_read_from_env", ("ROBUST_DATA_DIR",)),
+        ("contact finder", "CONTACTS_PAY_TO", "contact_finder_from_env",
+         ("CONTACTS_DATA_DIR",)),
+        ("jobs search", "JOBSEARCH_PAY_TO", "jobs_search_from_env", ("JOBSEARCH_DATA_DIR",)),
+    ]  # every paid product; test_preflight_covers_every_paid_product keeps this list complete
     problems: list[str] = []
-    for name, flag, factory, dirs in routes:
-        if not env.get(flag):
+    for name, flag, factory_name, dirs in routes:
+        factory = getattr(cohost, factory_name, None)
+        if not env.get(flag) or factory is None:
             continue
         with tempfile.TemporaryDirectory() as tmp:  # never touch the real disk here
             mounted = factory(settings, {**env, "READ_DATA_DIR": tmp + "/r",
@@ -306,10 +314,19 @@ def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
             if mounted is None:
                 continue  # already reported by that route's own check
             app, s = mounted
-            if not getattr(s, "x402", True):
-                print(f"{name}: x402 off; no facilitator contract to check")
-                continue
             task = app.state.task
+            if not getattr(s, "x402", True):
+                # MPP only: no facilitator contract, but the unpaid request must still get a
+                # Tempo challenge, or no MPP client (or MPPScan's registration probe) can buy it.
+                r = TestClient(app).post(f"{s.mount_prefix}{task.path}", json=task.input_example)
+                auth = r.headers.get("www-authenticate", "")
+                if r.status_code != 402 or 'method="tempo"' not in auth:
+                    problems.append(f"{name}: x402 off and the unpaid request got HTTP "
+                                    f"{r.status_code} without an MPP (Tempo) challenge, so no "
+                                    "one can pay it")  # fmt: skip
+                else:
+                    print(f"{name}: x402 off; MPP (Tempo) challenge present")
+                continue
             with _offline_facilitator(s):
                 client = TestClient(app)
                 r = client.post(f"{s.mount_prefix}{task.path}", json=task.input_example)
