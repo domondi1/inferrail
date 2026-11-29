@@ -135,3 +135,21 @@ async def test_an_unreadable_state_file_fails_closed_until_tomorrow(tmp_path):
     budget = robust.RenderBudget(ok, daily_max=5, state_path=state)
     status, row = await budget("https://a.example/")
     assert (status, row["error"]) == (503, "render_budget_used") and calls == []
+
+
+async def test_a_state_that_cannot_be_written_means_no_render(tmp_path, monkeypatch):
+    calls = []
+
+    async def ok(url):
+        calls.append(url)
+        return 200, {"content_markdown": "x"}
+
+    budget = robust.RenderBudget(ok, daily_max=5, state_path=tmp_path / "render_budget.json")
+
+    def broken():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(budget, "_save", broken)
+    status, row = await budget("https://a.example/")
+    assert (status, row["error"]) == (503, "render_budget_used")
+    assert calls == [] and budget.used == 0

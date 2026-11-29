@@ -367,7 +367,10 @@ class RenderBudget:
         """A render that was delivered (sold), after every policy check."""
         self._roll()
         self.delivered += 1
-        self._save()
+        try:
+            self._save()
+        except OSError:
+            pass  # an unrecorded sale only makes the guard more cautious
 
     async def __call__(self, url: str) -> tuple[int, dict[str, Any]]:
         async with self._lock:
@@ -377,7 +380,11 @@ class RenderBudget:
             if self.paused:
                 return 503, {"error": "render_paused_low_yield", "charged": False}
             self.used += 1
-            self._save()  # counted before the render runs, so a crash mid-render still counts
+            try:
+                self._save()  # counted before the render runs, so a crash mid-render counts
+            except OSError:
+                self.used -= 1  # can't record the spend: don't spend (the free refusal stands)
+                return 503, {"error": "render_budget_used", "charged": False}
         return await self._renderer(url)
 
 
