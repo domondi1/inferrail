@@ -35,6 +35,7 @@ import dataclasses
 import hashlib
 import hmac
 import importlib.util
+import json
 import logging
 import os
 import sys
@@ -236,7 +237,11 @@ def create_combined_app(
     if read_batch is not None:  # an exact path ahead of Web Read's mount, which it doesn't touch
         routes.append(Route(f"{READ_PREFIX}/v1/pages", endpoint=read_batch[0], methods=["POST"]))
     if web_read is not None:
-        routes.append(Mount(READ_PREFIX, app=web_read[0]))
+        read_app = web_read[0]
+        if robust is not None:  # point the refusals Robust Read can help with at it
+            read_app = _RobustHint(read_app, robust[1],
+                                   hosted_settings.public_base_url.removesuffix(PREFIX))
+        routes.append(Mount(READ_PREFIX, app=read_app))
     if web_search is not None:
         routes.append(Mount(SEARCH_PREFIX, app=web_search[0]))
     if finder is not None:
@@ -770,6 +775,73 @@ def tech_stack_from_env(
     except Exception:
         log.exception("Tech Stack not mounted: configuration error")
         return None
+
+
+# Web Read refusals Robust Read may succeed on (its RENDERABLE set, minus too_large, which the
+# reader's size limit decides the same way for both).
+ROBUST_HINT_CODES = frozenset({"upstream_status", "no_readable_content", "bot_check"})
+
+
+class _RobustHint:
+    """ASGI wrapper for Web Read: a refused single-page read (never charged) whose error Robust
+    Read may get past gets an `alternative` naming that route and its price. Only JSON bodies of
+    4xx/5xx answers to `/v1/page` are read; every other request and response (the MCP stream, 402
+    offers, deliveries) passes through untouched."""
+
+    def __init__(self, app: Any, settings: Any, origin: str) -> None:
+        self.app = app
+        self.hint = {
+            "url": f"{origin}{ROBUST_PREFIX}/v1/read",
+            "price_usd": str(settings.price_usd),
+            "paid_over": _search_rails(settings),
+            "why": "Robust Read tries an official API (npm, Stack Overflow), the page's embedded "
+            "article data and other legitimate methods a plain read doesn't; it is charged only "
+            "when it delivers.",
+            "guide": f"{origin}{ROBUST_PREFIX}/llms.txt",
+        }
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        path, root = scope.get("path", ""), scope.get("root_path", "")
+        rel = path[len(root):] if root and path.startswith(root) else path
+        if scope.get("type") != "http" or rel.rstrip("/") not in (
+            "/v1/page", f"{READ_PREFIX}/v1/page"
+        ):
+            await self.app(scope, receive, send)
+            return
+        start: dict[str, Any] = {}
+        chunks: list[bytes] = []
+
+        async def capture(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                headers = dict(message.get("headers") or [])
+                is_json = headers.get(b"content-type", b"").startswith(b"application/json")
+                if status in (422, 502) and is_json:
+                    start.update(message)
+                    return
+                await send(message)
+                return
+            if start and message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+                if message.get("more_body"):
+                    return
+                body = b"".join(chunks)
+                try:
+                    row = json.loads(body)
+                    if isinstance(row, dict) and row.get("error") in ROBUST_HINT_CODES \
+                            and row.get("charged") is False:
+                        row["alternative"] = self.hint
+                        body = json.dumps(row).encode()
+                except ValueError:
+                    pass
+                headers = [(k, v) for k, v in start.get("headers") or [] if k != b"content-length"]
+                headers.append((b"content-length", str(len(body)).encode()))
+                await send({**start, "headers": headers})
+                await send({"type": "http.response.body", "body": body})
+                return
+            await send(message)
+
+        await self.app(scope, receive, capture)
 
 
 def robust_read_from_env(
@@ -1523,8 +1595,10 @@ def _origin_summary(app: Starlette) -> tuple[str, str]:
     finder = getattr(app.state, "finder_settings", None)
     pkg = getattr(app.state, "package_settings", None)
     dom = getattr(app.state, "domain_settings", None)
+    robust = getattr(app.state, "robust_settings", None)
     if not app.state.discovery_paths or (read is None and found is None and finder is None
-                                         and pkg is None and dom is None):  # fmt: skip
+                                         and pkg is None and dom is None
+                                         and robust is None):  # fmt: skip
         return "Inferrail Hosted", hosted
     # Agent clients copy this paragraph verbatim as the tool description a model reads to decide
     # whether to use the origin (AgentCash's MCP instructions and its installed SKILL.md), so it
@@ -1559,6 +1633,13 @@ def _origin_summary(app: Starlette) -> tuple[str, str]:
             "Inferrail Domain Check: a domain's DNS records, SPF/DMARC and registration "
             f"(registrar, created and expiry dates, status) from RDAP, ${dom.price_usd} per "
             f"lookup, paid over {_search_rails(dom)}."
+        )
+    if robust is not None:
+        parts.append(
+            "Inferrail Robust Read: the content of a page a plain read can't get (blocked, empty "
+            "without JavaScript, npm or Stack Overflow URLs) as markdown, by the cheapest "
+            f"legitimate method that works, ${robust.price_usd} per delivered result, paid over "
+            f"{_search_rails(robust)}; failures are free."
         )
     # Catalog search often matches only an origin's title and URL (x402scan / AgentCash index a v2
     # endpoint's description nowhere searchable), so the title names the main task, not just us.
@@ -1823,6 +1904,14 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             '"npm", "name": "...", "version": "..."}]} (1-20) before installing or shipping '
             f"dependencies; pay the {_search_rails(pkg)} challenge; an OSV.dev outage is not "
             f"charged. Guide: {origin}{PKG_PREFIX}/llms.txt. "
+        ) + guidance
+    robust = getattr(app.state, "robust_settings", None)
+    if app.state.discovery_paths and robust is not None:
+        guidance = (
+            f'Robust Read: POST {origin}{ROBUST_PREFIX}/v1/read with {{"url": ...}} when Web Read '
+            "returns upstream_status, no_readable_content or bot_check, or for npm and Stack "
+            f"Overflow URLs; pay the {_search_rails(robust)} challenge; a source no method can "
+            f"read is not charged. Guide: {origin}{ROBUST_PREFIX}/llms.txt. "
         ) + guidance
     dom = getattr(app.state, "domain_settings", None)
     if app.state.discovery_paths and dom is not None:

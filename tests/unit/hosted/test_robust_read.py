@@ -365,3 +365,66 @@ async def test_the_redirect_policy_check_fails_closed(monkeypatch):
     status, row, _ = await _read("https://shop.example/start", Reader(refuse="upstream_status"),
                                  adapters([]), renderer)  # fmt: skip
     assert status == 422 and row["error"] == "disallowed_by_robots_txt"
+
+
+def _hint_app(status, body, content_type="application/json"):
+    from starlette.applications import Starlette
+    from starlette.responses import Response
+    from starlette.routing import Route
+
+    def page(request):
+        raw = json.dumps(body).encode() if not isinstance(body, bytes) else body
+        return Response(raw, status_code=status, media_type=content_type)
+
+    return Starlette(routes=[Route("/v1/page", page, methods=["GET", "POST"]),
+                             Route("/credits/v1/page", page, methods=["POST"])])  # fmt: skip
+
+
+def _hinted(status, body, path="/v1/page", content_type="application/json"):
+    cohost = _load("budget_gateway_cohost_hint", ROOT / "hosted" / "budget_gateway" / "cohost.py")
+    settings = SimpleNamespace(price_usd="0.009", x402=False, mpp=True)
+    wrapped = cohost._RobustHint(_hint_app(status, body, content_type), settings, "https://h.test")
+    return TestClient(wrapped).post(path, json={"url": "https://a.test/"})
+
+
+@pytest.mark.parametrize("code", ["upstream_status", "no_readable_content", "bot_check"])
+def test_a_refusal_robust_read_may_fix_names_it_with_its_price(code):
+    r = _hinted(422, {"error": code, "detail": "d", "charged": False})
+    assert r.status_code == 422
+    alt = r.json()["alternative"]
+    assert alt["url"] == "https://h.test/robust/v1/read" and alt["price_usd"] == "0.009"
+    assert alt["paid_over"] == "MPP on Tempo"
+    # The refusal itself is unchanged.
+    assert r.json()["error"] == code and r.json()["charged"] is False
+    assert int(r.headers["content-length"]) == len(r.content)
+
+
+@pytest.mark.parametrize(("status", "body"), [
+    (422, {"error": "disallowed_by_robots_txt", "charged": False}),  # policy: never escalated
+    (422, {"error": "non_public_address", "charged": False}),
+    (402, {"error": "payment_required", "charged": False}),
+    (200, {"content_markdown": "x"}),
+    (502, {"error": "upstream_status", "charged": True}),  # never claims a charged answer is free
+])  # fmt: skip
+def test_other_answers_pass_through_unchanged(status, body):
+    r = _hinted(status, body)
+    assert r.status_code == status and r.json() == body
+
+
+def test_non_json_and_other_routes_are_untouched():
+    r = _hinted(422, b"not json", content_type="text/plain")
+    assert r.status_code == 422 and r.content == b"not json"
+    r = _hinted(422, {"error": "bot_check", "charged": False}, path="/credits/v1/page")
+    assert "alternative" not in r.json()  # credit buyers keep their own route
+
+
+def test_the_origin_summary_and_guidance_name_robust_read():
+    cohost = _load("budget_gateway_cohost_summary",
+                   ROOT / "hosted" / "budget_gateway" / "cohost.py")  # fmt: skip
+    hosted = SimpleNamespace(free_runs_per_month=100)
+    robust_settings = SimpleNamespace(price_usd="0.009", x402=False, mpp=True)
+    state = SimpleNamespace(hosted_settings=hosted, discovery_paths=[lambda: {}],
+                            robust_settings=robust_settings)  # fmt: skip
+    title, text = cohost._origin_summary(SimpleNamespace(state=state))
+    assert "Inferrail Robust Read" in text and "$0.009 per delivered result" in text
+    assert "MPP on Tempo" in text

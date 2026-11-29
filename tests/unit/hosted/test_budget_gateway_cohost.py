@@ -471,3 +471,19 @@ def test_a_memory_line_is_logged_at_startup(parts, caplog):
         client.get("/health")
     [record] = [r for r in caplog.records if r.getMessage() == "memory"]
     assert set(record.cg_fields) == {"rss_mb", "peak_rss_mb", "finder_catalog_entries"}
+
+
+def test_robust_read_is_in_the_origin_description_and_guidance_when_mounted(parts, monkeypatch):
+    # Agent clients copy info.description verbatim as the tool description a model reads, and
+    # x-guidance says how to call each product: a mounted product missing from both is invisible
+    # to an agent choosing among this origin's endpoints.
+    build, *_ = parts
+    monkeypatch.setenv("ROBUST_PAY_TO", "0x" + "6" * 40)
+    monkeypatch.setenv("ROBUST_RETRY_SECRET", "r" * 32)
+    monkeypatch.setenv("ROBUST_X402", "1")
+    app = build()
+    with TestClient(app) as c:
+        doc = c.get("/openapi.json").json()
+    assert "/robust/v1/read" in doc["paths"]
+    assert "Inferrail Robust Read" in doc["info"]["description"]
+    assert "Robust Read: POST http://testserver/robust/v1/read" in doc["info"]["x-guidance"]
