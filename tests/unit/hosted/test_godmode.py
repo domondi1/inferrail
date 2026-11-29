@@ -250,6 +250,90 @@ def test_a_refused_read_is_a_delivery_failure_and_a_price_check_is_only_counted(
     assert "challenge" not in _types(store)
 
 
+def _refusals(store):
+    rows = store.rows("SELECT rail, code, detail FROM events WHERE type='delivery_failed'")
+    return [(r["rail"], r["code"], json.loads(r["detail"]) if r["detail"] else None) for r in rows]
+
+
+def _history(tmp_path: Path) -> bytes:
+    """Every byte of the event history (main file and write-ahead log), for leak checks."""
+    return b"".join(p.read_bytes() for p in tmp_path.glob("commerce_events.sqlite3*"))
+
+
+# Markers that must never reach the event history: a URL with a secret query string, a request id,
+# a credential, and an upstream message.
+URL_SECRET = "https://news.test/missing?token=URL-SECRET-1"
+REQ_ID = "REQ-SECRET-2"
+MPP_CRED = {"Authorization": "Payment eyJDUkVELVNFQ1JFVC0zIjoxfQ"}  # base64 of {"CRED-SECRET-3":1}
+UPSTREAM = "upstream said: Bearer UPSTREAM-SECRET-4 at https://internal.test/x?k=v"
+MARKERS = (b"URL-SECRET-1", b"news.test", b"REQ-SECRET-2", b"eyJDUkVELVNFQ1JFVC0zIjoxfQ",
+           b"UPSTREAM-SECRET-4", b"internal.test")  # fmt: skip
+
+
+def test_a_refused_x402_read_records_its_label_and_nothing_from_the_request(tmp_path):
+    c, store, _ = _x402_app(tmp_path)
+    body = {"url": URL_SECRET, "request_id": REQ_ID}
+    sig = _sign(c, URL_SECRET)
+    r = c.post("/v1/page", json=body, headers={"PAYMENT-SIGNATURE": sig})
+    assert r.status_code == 422 and r.json()["charged"] is False
+    ((rail, code, detail),) = _refusals(store)
+    assert (rail, code) == ("x402", "x402:http_422")  # the existing code is unchanged
+    assert detail == {"refusal": "upstream_status"} == {"refusal": r.json()["error"]}
+    history = _history(tmp_path)
+    assert not [m for m in MARKERS if m in history]
+    assert sig.encode()[:40] not in history  # nor the signed payment itself
+
+
+def test_a_refused_mpp_read_records_its_label_and_nothing_from_the_request(tmp_path):
+    c, store, _ = _mpp_app(tmp_path, Rail())
+    r = c.post("/v1/page", json={"url": URL_SECRET, "request_id": REQ_ID}, headers=MPP_CRED)
+    assert r.status_code == 422 and r.json()["charged"] is False
+    ((rail, code, detail),) = _refusals(store)
+    assert (rail, code) == ("mpp", "mpp:http_422")
+    assert detail == {"refusal": "upstream_status"}
+    history = _history(tmp_path)
+    assert not [m for m in MARKERS if m in history]
+
+
+@pytest.mark.parametrize("app", ["x402", "mpp"])
+def test_an_unexpected_upstream_message_is_recorded_as_other(tmp_path, monkeypatch, app):
+    async def leaky_reader(reader, url, event):
+        return 422, {"error": UPSTREAM, "detail": UPSTREAM, "charged": False}
+
+    monkeypatch.setattr(svc, "read_page", leaky_reader)
+    if app == "x402":
+        c, store, _ = _x402_app(tmp_path)
+        url = "https://news.test/a"
+        c.post("/v1/page", json={"url": url}, headers={"PAYMENT-SIGNATURE": _sign(c, url)})
+    else:
+        c, store, _ = _mpp_app(tmp_path, Rail())
+        c.post("/v1/page", json={"url": "https://news.test/a"}, headers=MPP_CRED)
+    ((_, code, detail),) = _refusals(store)
+    assert code == f"{app}:http_422" and detail == {"refusal": "other"}
+    assert b"UPSTREAM-SECRET-4" not in _history(tmp_path)
+
+
+@pytest.mark.parametrize("row", [
+    {"error": "no_readable_content"}, {"error": "too_large"}, {"error": URL_SECRET},
+    {"error": "NO_READABLE_CONTENT"}, {"error": "bot_check "}, {"error": ["bot_check"]},
+    {"error": {"bot_check": 1}}, {"error": 422}, {"error": None}, {}, None, "bot_check", [],
+])  # fmt: skip
+def test_only_allowlisted_labels_are_recorded_and_the_helper_never_raises(row):
+    label = svc._refusal_detail(row)["detail"]["refusal"]
+    expected = row["error"] if isinstance(row, dict) and row.get("error") in (
+        "no_readable_content", "too_large") else "other"  # fmt: skip
+    assert label == expected and label in svc.REFUSALS | {"other"}
+
+
+def test_every_label_a_reader_refusal_can_carry_is_allowlisted():
+    """A new fetch.Refused code must be added to REFUSALS, or it is recorded as "other"."""
+    import re
+
+    source = (Path(svc.__file__).parent / "fetch.py").read_text()
+    codes = set(re.findall(r'Refused\(\s*"([a-z_]+)"', source))
+    assert codes and codes <= svc.REFUSALS
+
+
 def test_recording_changes_no_response_or_ledger_row(tmp_path):
     """The same purchases with the recorder on, off, and failing on every write."""
 
