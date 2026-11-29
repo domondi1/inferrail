@@ -342,6 +342,8 @@ def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
                 problems.append(f"{name}: the unpaid request got HTTP {r.status_code}, not a 402 "
                                 "with an x402 offer")  # fmt: skip
                 continue
+            listing = contract.listing_problems(contract.decode_payment_required(header))
+            problems += [f"{name}: the Bazaar listing is out of spec: {p}" for p in listing]
             try:
                 found = contract.offer_problems(contract.decode_payment_required(header))
             except ImportError:

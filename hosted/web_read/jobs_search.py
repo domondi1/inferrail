@@ -326,7 +326,7 @@ def search_task(
         listing_name="Search jobs across companies",
         description=DESCRIPTION,
         mpp_description=MPP_DESCRIPTION,
-        tags=["jobs search", "job postings", "hiring signals", "greenhouse", "lever", "ashby"],
+        tags=["jobs search", "job postings", "hiring signals", "greenhouse", "lever"],
         input_example={"keywords": ["data engineer"], "remote_only": True},
         output_example=example,
         output_schema=OUTPUT_SCHEMA,
