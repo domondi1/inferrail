@@ -27,14 +27,15 @@ Then paste the key into the plugin's authorization in Dify. Or with `curl`:
 2. **Fund it once by card.**
    `curl -X POST "https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/checkout?packs=1" -H "Authorization: Bearer irw_..."`
    returns a Stripe Checkout link. A person opens it and pays: **$10 for 10,000 credits, which is
-   5,000 pages**. Card top-ups are a human step. Credits can also be bought with USDC at
-   `POST /hosted/v1/credits/x402`.
+   5,000 pages**. Card top-ups are a human step.
 3. **In Dify:** install the plugin, open its authorization, and paste the key. Dify checks it
    (free) and your workflows spend the balance from then on.
 
 Check the balance with `GET https://inferrail-cost-gateway.onrender.com/hosted/v1/workspace`
 (same `Authorization` header). When credits run out, the tools answer "Not enough Inferrail
-credits" with the top-up link, and nothing is read or charged.
+credits" and nothing is read or charged. To add more, open
+https://inferrail-cost-gateway.onrender.com/hosted/v1/start, paste your key under
+**Already have a key?** and pay by card; the same key keeps working.
 
 ## Connection requirements
 
@@ -45,5 +46,4 @@ robots.txt.
 ## Source, support and contact
 
 - Source: https://github.com/domondi1/inferrail/tree/main/integrations/dify/inferrail_web_read
-- Service docs: https://github.com/domondi1/inferrail/tree/main/packages/ai-sdk-tools#pay-with-an-api-key-prepaid-credits-no-wallet
 - Issues and contact: https://github.com/domondi1/inferrail/issues

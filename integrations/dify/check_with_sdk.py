@@ -60,7 +60,8 @@ def handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(402, json={
             "error": "insufficient_credits", "credits_needed": 2,
             "credits_remaining": state["balance"],
-            "top_up": {"card": "POST https://x/hosted/v1/credits/checkout"}})  # fmt: skip
+            "top_up": {"card": "POST https://x/hosted/v1/credits/checkout",
+                       "x402": "POST https://x/hosted/v1/credits/x402 (USDC)"}})  # fmt: skip
     state["balance"] -= 2
     return httpx.Response(200, json={"url": url, "title": "T", "content_markdown": "Body",
                                      "content_sha256": "h",
@@ -109,6 +110,7 @@ assert [t for t, _ in out] == ["text", "json"] and out[0][1].startswith("# T"), 
 out = run(ReadPages, {"urls": "https://b.test/\nhttps://down.test/"})
 assert out[1][1]["charged_pages"] == 1 and "not charged" in out[0][1], out
 out = run(ReadPage, {"url": "https://c.test/"})
-assert "Not enough Inferrail credits" in out[0][1], out
+assert "Not enough Inferrail credits" in out[0][1] and "by card" in out[0][1], out
+assert not any(w in out[0][1].lower() for w in ("x402", "usdc")), out  # Dify: fiat only
 assert state["balance"] == 0
 print("ok: read_page and read_pages deliver, charge only delivered pages, and explain no credits")
