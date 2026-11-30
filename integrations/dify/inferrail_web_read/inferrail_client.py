@@ -11,6 +11,8 @@ import httpx
 ORIGIN = "https://inferrail-cost-gateway.onrender.com"
 READ_PATH = "/read/credits/v1/page"
 WORKSPACE_PATH = "/hosted/v1/workspace"
+# Browser page: create a key, or paste an existing key and add credits by card (Stripe).
+START_PATH = "/hosted/v1/start"
 SOURCE = {"x-inferrail-source": "dify"}
 TIMEOUT_S = 60.0
 MAX_URLS = 10
@@ -28,8 +30,7 @@ def check_key(api_key: str, client: httpx.Client | None = None, origin: str = OR
     """Validate a workspace key for free; return its prepaid credit balance."""
     if not api_key or not api_key.startswith("irw_"):
         raise InferrailError(
-            "An Inferrail API key starts with irw_ (create one at POST "
-            f"{origin}/hosted/v1/workspaces)."
+            f"An Inferrail API key starts with irw_ (create one at {origin}{START_PATH})."
         )
     with client or httpx.Client(timeout=TIMEOUT_S) as c:
         r = c.get(f"{origin}{WORKSPACE_PATH}", headers=_headers(api_key))
@@ -64,10 +65,12 @@ def read_page(
     if r.status_code == 401:
         raise InferrailError("This Inferrail API key is not valid.")
     if r.status_code == 402 and data.get("error") == "insufficient_credits":
-        top_up = (data.get("top_up") or {}).get("card") or (data.get("top_up") or {}).get("x402")
+        # The plugin writes its own card-only instruction. It never forwards the service's
+        # top-up options, so no other payment method reaches a Dify user.
         raise InferrailError(
             f"Not enough Inferrail credits ({data.get('credits_remaining', 0)} left, "
-            f"{data.get('credits_needed', 2)} needed per page). Top up once: {top_up}"
+            f"{data.get('credits_needed', 2)} needed per page). Add credits by card at "
+            f'{origin}{START_PATH} (paste your key under "Already have a key?"), then retry.'
         )
     return {
         "ok": False,

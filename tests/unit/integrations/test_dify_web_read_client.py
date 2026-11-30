@@ -23,7 +23,18 @@ spec.loader.exec_module(client_mod)
 KEY = "irw_test"
 
 
-def _client(balance: int = 10, broken: tuple[str, ...] = ()):
+# What the live service returns in a 402: every way to buy credits, crypto included. The plugin
+# must show none of the crypto ones (Dify Marketplace accepts fiat service credits only).
+LIVE_TOP_UP = {
+    "start": "https://x/hosted/v1/start (browser: create a key and pay by card)",
+    "create_key": "POST https://x/hosted/v1/workspaces",
+    "x402": "POST https://x/hosted/v1/credits/x402 (USDC on Base, 1,000 credits = $1)",
+    "card": "POST https://x/hosted/v1/credits/checkout",
+}
+CRYPTO = ("x402", "usdc", "crypto", "wallet", "web3", "blockchain", "onchain", "stablecoin")
+
+
+def _client(balance: int = 10, broken: tuple[str, ...] = (), top_up: dict | None = None):
     seen: list[httpx.Request] = []
     state = {"balance": balance}
 
@@ -44,7 +55,7 @@ def _client(balance: int = 10, broken: tuple[str, ...] = ()):
                     "charged": False,
                     "credits_needed": 2,
                     "credits_remaining": state["balance"],
-                    "top_up": {"card": "POST https://x/hosted/v1/credits/checkout"},
+                    "top_up": LIVE_TOP_UP if top_up is None else top_up,
                 },
             )
         state["balance"] -= 2
@@ -88,7 +99,7 @@ def test_an_unreadable_page_is_reported_and_costs_nothing():
 
 def test_too_few_credits_and_bad_keys_tell_the_user_what_to_do():
     c, _, _ = _client(balance=1)
-    with pytest.raises(client_mod.InferrailError, match="checkout"):
+    with pytest.raises(client_mod.InferrailError, match="by card at .*/hosted/v1/start"):
         client_mod.read_page(KEY, "https://a.test/", client=c)
     c, _, _ = _client()
     with pytest.raises(client_mod.InferrailError, match="not valid"):
@@ -145,3 +156,25 @@ def test_the_manifest_declares_network_tags_privacy_and_only_our_domain():
     assert provider["credentials_for_provider"]["api_key"]["type"] == "secret-input"
     for tool in provider["tools"]:
         assert (PLUGIN / tool).exists() and (PLUGIN / tool.replace(".yaml", ".py")).exists()
+
+
+@pytest.mark.parametrize(
+    "top_up", [LIVE_TOP_UP, {"x402": LIVE_TOP_UP["x402"]}, {}], ids=["live", "x402-only", "none"]
+)
+def test_the_no_credits_message_is_card_only_whatever_the_service_offers(top_up):
+    c, _, _ = _client(balance=0, top_up=top_up)
+    with pytest.raises(client_mod.InferrailError) as ex:
+        client_mod.read_page(KEY, "https://a.test/", client=c)
+    msg = str(ex.value)
+    assert "by card" in msg and client_mod.ORIGIN + client_mod.START_PATH in msg
+    assert not any(word in msg.lower() for word in CRYPTO), msg
+
+
+def test_the_package_has_no_crypto_payment_path_or_guidance():
+    """Dify Marketplace rejects Web3/crypto payment flows (x402 included) in plugin packages."""
+    ignored = ("__pycache__", ".pyc", "test_", "LICENSE", ".png")
+    for f in PLUGIN.rglob("*"):
+        if f.is_file() and not any(part in str(f.relative_to(PLUGIN)) for part in ignored):
+            text = f.read_text().lower()
+            hits = [w for w in CRYPTO if w in text]
+            assert not hits, f"{f.relative_to(PLUGIN)}: {hits}"
