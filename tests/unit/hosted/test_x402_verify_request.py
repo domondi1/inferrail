@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _x402_fake_facilitator import FakeFacilitator, decode_payment_required  # noqa: E402
 from eth_account import Account  # noqa: E402
 from test_web_read import ARTICLE, HTML, ROBOTS_OK, _public_dns, fetch, svc  # noqa: E402
+from test_web_search import _load  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 KNOWN_GOOD = json.loads((HERE / "data_x402_known_good_echo.json").read_text())
@@ -131,8 +132,8 @@ def _offer(app: TestClient, path: str, body: dict):
 
 
 def _apps(tmp_path: Path):
-    """Every paid task, as its 402 is built: Web Read, its batch, Package Check, Domain Check
-    and the x402 Finder."""
+    """Every paid task, as its 402 is built: Web Read, its batch, Package Check, Domain Check,
+    the x402 Finder and Address Intelligence."""
     from test_web_read import svc as s
 
     fac = FakeFacilitator()
@@ -159,6 +160,11 @@ def _apps(tmp_path: Path):
         "domain": "example.com"}
     yield "finder", app(finder.finder_task(s, finder.Catalog(), secret), "/v1/find", "f"), \
         "/v1/find", {"need": "read a web page"}
+    intel_path = Path(__file__).resolve().parents[3] / "hosted" / "machine_intel" / "service.py"
+    intel = _load("machine_intel_service", intel_path)
+    task = intel.intel_task(s, secret, intel.Store(tmp_path / "intel"))  # no snapshot yet: offers
+    yield "address intelligence", app(task, "/v1/address", "i"), "/v1/address", {
+        "address": "0x" + "12" * 20}
 
 
 def test_no_offer_puts_type_lists_or_nulls_in_what_buyers_echo(tmp_path):

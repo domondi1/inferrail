@@ -1,0 +1,181 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://tryinferrail.com/machine-economy/schema/address-profile-v2.json",
+ "title": "Inferrail address payment profile (v2)",
+ "description": "One Base address as seen in call-sized x402 payments in a snapshot window. Measured patterns in public on-chain payments; not a credit, security, sanctions or legitimacy assessment.",
+ "type": "object",
+ "properties": {
+  "address": {
+   "type": "string"
+  },
+  "chain": {
+   "type": "string",
+   "enum": [
+    "base"
+   ]
+  },
+  "network": {
+   "type": "string"
+  },
+  "observed": {
+   "type": "boolean"
+  },
+  "also_observed_on": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "classification": {
+   "type": "object",
+   "properties": {
+    "actor_type": {
+     "type": "string",
+     "enum": [
+      "payment_recipient",
+      "recipient_and_payer",
+      "recurring_payer",
+      "occasional_payer",
+      "many_seller_payer",
+      "listed_facilitator",
+      "unknown"
+     ]
+    },
+    "confidence": {
+     "type": "string",
+     "enum": [
+      "high",
+      "medium",
+      "low"
+     ]
+    },
+    "basis": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "actor_type",
+    "confidence",
+    "basis"
+   ]
+  },
+  "roles": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "buyer": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "seller": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "patterns": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "pattern": {
+      "type": "string"
+     },
+     "side": {
+      "type": "string",
+      "enum": [
+       "buyer",
+       "seller"
+      ]
+     },
+     "counterparties_matched": {
+      "type": "integer"
+     },
+     "usd_matched": {
+      "type": "number"
+     },
+     "share_of_this_side": {
+      "type": "number"
+     },
+     "rule": {
+      "type": "string"
+     },
+     "could_also_be": {
+      "type": "string"
+     },
+     "confidence": {
+      "type": "string",
+      "enum": [
+       "high",
+       "medium",
+       "low"
+      ]
+     }
+    },
+    "required": [
+     "pattern",
+     "side",
+     "share_of_this_side",
+     "rule",
+     "could_also_be",
+     "confidence"
+    ]
+   }
+  },
+  "observable_reliability": {
+   "type": "object"
+  },
+  "evidence": {
+   "type": "object"
+  },
+  "freshness": {
+   "type": "object"
+  },
+  "coverage": {
+   "type": "string"
+  },
+  "methodology_version": {
+   "type": "string"
+  },
+  "limitations": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "unknown": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "note": {
+   "type": "string"
+  },
+  "results_sha256": {
+   "type": "string"
+  },
+  "receipt": {
+   "type": "object"
+  }
+ },
+ "required": [
+  "address",
+  "chain",
+  "observed",
+  "classification",
+  "roles",
+  "patterns",
+  "evidence",
+  "freshness",
+  "methodology_version",
+  "results_sha256"
+ ]
+}

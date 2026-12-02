@@ -124,6 +124,17 @@ Do not put keys in URLs, source control, browser application code or analytics.
   APIs. https://tryinferrail.com/tools/ links each listing and billing unit. Platform/account
   fees and limits can apply; Inferrail credits do not fund Apify.
 
+## Machine economy intelligence
+
+- Open Machine Economy Index (free, CC BY 4.0, aggregate only): observable x402 (Base) and MPP
+  (Tempo) machine payments over 30 days, gross / moderately / conservatively filtered, by
+  rail and scenario, recomputable from the chain. Historical: 7 to 14 days behind. Guide, schema, snapshots and
+  methodology: https://tryinferrail.com/machine-economy/llms.txt
+- Address Intelligence (paid per delivered profile, rolling out; it is live when
+  /intel/v1/address appears in the production OpenAPI): GET /intel/v1/address/0x... returns one
+  Base address's historical x402 payment profile with measured patterns, thresholds and limits. Data runs 7 to 14 days behind. Unobserved addresses are free. Not a credit, security or sanctions
+  verdict. Guide: https://inferrail-cost-gateway.onrender.com/intel/llms.txt
+
 ## Inference spending controls (separate product)
 
 - Hosted: POST /hosted/v1/chat/completions (OpenAI) or /hosted/v1/messages (Anthropic).

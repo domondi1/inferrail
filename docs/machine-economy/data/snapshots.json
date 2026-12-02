@@ -1,0 +1,14 @@
+{
+ "latest": "2026-11-26",
+ "snapshots": [
+  {
+   "snapshot_id": "2026-11-26",
+   "path": "/machine-economy/data/2026-11-26/index.json",
+   "methodology_version": "3.0.0",
+   "window": {
+    "start": "2026-10-27T00:00:00+00:00",
+    "days": 30
+   }
+  }
+ ]
+}

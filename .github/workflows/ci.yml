@@ -147,6 +147,7 @@ jobs:
           tests/unit/hosted/test_robust_read.py
           tests/unit/hosted/test_robust_render_guard.py
           tests/unit/hosted/test_robust_read_mcp.py
+          tests/unit/hosted/test_address_intel.py
           tests/unit/hosted/test_agent_skills_distribution.py
           tests/unit/hosted/test_package_check_ci_action.py actions/package-check
           tests/unit/hosted/test_x402_verify_request.py
@@ -194,6 +195,7 @@ jobs:
             tests/unit/hosted/test_robust_read.py \
             tests/unit/hosted/test_robust_render_guard.py \
             tests/unit/hosted/test_robust_read_mcp.py \
+            tests/unit/hosted/test_address_intel.py \
             tests/unit/hosted/test_agent_skills_distribution.py \
             tests/unit/hosted/test_package_check_ci_action.py \
             tests/unit/hosted/test_x402_verify_request.py \

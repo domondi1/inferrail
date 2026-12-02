@@ -64,6 +64,7 @@ JOBSEARCH_PREFIX = "/job-search"
 TECH_PREFIX = "/tech"
 CONTACTS_PREFIX = "/contacts"
 ROBUST_PREFIX = "/robust"
+INTEL_PREFIX = "/intel"
 OPS_PREFIX = "/ops"
 SITE = "https://tryinferrail.com"
 REPO = "https://github.com/domondi1/inferrail"
@@ -132,6 +133,7 @@ def create_combined_app(
     tech: Any = "env",
     contacts: Any = "env",
     robust: Any = "env",
+    intel: Any = "env",
 ) -> Starlette:
     trial_mod, hosted_mod = modules or load_modules()
     hosted_app = hosted_mod.create_app(hosted_settings, facilitator=facilitator)
@@ -159,6 +161,8 @@ def create_combined_app(
         contacts = contact_finder_from_env(hosted_settings, credits=read_credits, market=market)
     if robust == "env":
         robust = robust_read_from_env(hosted_settings, credits=read_credits)
+    if intel == "env":
+        intel = intel_from_env(hosted_settings, credits=read_credits)
     if godmode == "env":
         godmode = godmode_from_env(web_read)
     trial_app = trial_mod.create_app(trial_data_dir)
@@ -186,7 +190,8 @@ def create_combined_app(
             async with contextlib.AsyncExitStack() as stack:
                 await stack.enter_async_context(trial_app.router.lifespan_context(trial_app))
                 await stack.enter_async_context(hosted_app.router.lifespan_context(hosted_app))
-                for mounted in (web_read, robust):  # paid MCP tools: READ_MCP=1, ROBUST_MCP=1
+                # paid MCP tools: READ_MCP=1, ROBUST_MCP=1, INTEL_MCP=1
+                for mounted in (web_read, robust, intel):
                     mcp_server = getattr(mounted[0].state, "mcp", None) if mounted else None
                     if mcp_server is not None:
                         await stack.enter_async_context(mcp_server.session_manager.run())
@@ -261,6 +266,8 @@ def create_combined_app(
         routes.append(Mount(CONTACTS_PREFIX, app=contacts[0]))
     if robust is not None:
         routes.append(Mount(ROBUST_PREFIX, app=robust[0]))
+    if intel is not None:
+        routes.append(Mount(INTEL_PREFIX, app=intel[0]))
     if godmode is not None:
         routes.append(Mount(OPS_PREFIX, app=godmode))
     app = Starlette(routes=[*routes, Mount("/", app=trial_app)], lifespan=lifespan)
@@ -280,6 +287,8 @@ def create_combined_app(
     app.state.tech_settings = tech[1] if tech is not None else None
     app.state.contacts_settings = contacts[1] if contacts is not None else None
     app.state.robust_settings = robust[1] if robust is not None else None
+    app.state.intel_settings = intel[1] if intel is not None else None
+    app.state.intel_index = intel is not None
     # Another app sharing this origin adds its paid operations here: callables returning
     # OpenAPI `paths` entries keyed by full origin path.
     app.state.discovery_paths = []
@@ -305,6 +314,8 @@ def create_combined_app(
         app.state.discovery_paths.append(lambda: _contacts_paths(contacts[1]))
     if robust is not None:
         app.state.discovery_paths.append(lambda: _robust_paths(robust[1]))
+    if intel is not None:
+        app.state.discovery_paths.append(lambda: _intel_paths(intel[1]))
     return app
 
 
@@ -441,6 +452,86 @@ def web_read_batch_from_env(hosted_settings: Any, env: dict[str, str] | None = N
     except Exception:
         log.exception("Web Read batch not mounted: configuration error")
         return None
+
+
+def intel_from_env(
+    hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None
+) -> Any:
+    """(app, paid settings or None) for Inferrail Machine Economy
+    Intelligence when INTEL_UPLOAD_SECRET or INTEL_PAY_TO is set, else None (off).
+
+    The free Open Machine Economy Index (GET /intel/v1/index, snapshots, schemas) is served as soon
+    as a snapshot has been uploaded (POST /intel/ops/v1/snapshot, signed with
+    INTEL_UPLOAD_SECRET, at least 32 characters). The paid address profile (/intel/v1/address)
+    is on only with INTEL_PAY_TO: INTEL_PRICE_USD (default 0.01) per delivered profile, MPP only
+    unless INTEL_X402=1, which pays INTEL_X402_PAY_TO, an address no other x402 service uses.
+    No supplier cost: a profile is one indexed read of the uploaded snapshot. Snapshots live in
+    INTEL_DATA_DIR (default: next to Hosted's data, on the persistent disk). Fail-isolated.
+    """
+    e = dict(os.environ if env is None else env)
+    secret = e.get("INTEL_UPLOAD_SECRET", "")
+    if not secret and not e.get("INTEL_PAY_TO"):
+        return None
+    try:
+        intel = _load("machine_intel_service", HOSTED_DIR.parent / "machine_intel" / "service.py")
+        if secret and len(secret) < 32:
+            raise RuntimeError("INTEL_UPLOAD_SECRET must be at least 32 characters")
+        root = Path(e.get("INTEL_DATA_DIR") or Path(hosted_settings.data_dir).parent / "intel")
+        store = intel.Store(root)
+        usage = intel._Usage(root / "usage.sqlite3")
+        schema_dir = HOSTED_DIR.parent.parent / "docs" / "machine-economy" / "schema"
+        schemas = {}
+        if schema_dir.is_dir():
+            schemas = {p.name: p.read_bytes() for p in schema_dir.glob("*.json")}
+        settings = task_app = None
+        if e.get("INTEL_PAY_TO"):
+            mod = sys.modules.get("web_read_service") or _load(
+                "web_read_service", HOSTED_DIR.parent / "web_read" / "service.py"
+            )
+            origin = hosted_settings.public_base_url.removesuffix(PREFIX)
+            e.setdefault("INTEL_RESOURCE_URL", f"{origin}{INTEL_PREFIX}/v1/address")
+            e["INTEL_MOUNT_PREFIX"] = INTEL_PREFIX
+            e.setdefault("INTEL_NETWORK", hosted_settings.x402_network)
+            e.setdefault("INTEL_X402", "0")
+            e.setdefault("INTEL_PRICE_USD", "0.01")
+            e.setdefault("INTEL_ALLOW_GET", "1")
+            e.setdefault("INTEL_DATA_DIR", str(root))
+            settings = mod.Settings.from_env(e, prefix="INTEL_")
+            if settings.x402:
+                taken = {
+                    a.lower()
+                    for a in (hosted_settings.x402_pay_to, e.get("READ_PAY_TO"),
+                              e.get("SEARCH_PAY_TO"), e.get("WEB_SEARCH_PAY_TO"),
+                              e.get("FINDER_X402_PAY_TO"), e.get("PKG_X402_PAY_TO"),
+                              e.get("DOMAIN_X402_PAY_TO"), e.get("JOBS_X402_PAY_TO"),
+                              e.get("JOBSEARCH_X402_PAY_TO"), e.get("TECH_X402_PAY_TO"),
+                              e.get("CONTACTS_X402_PAY_TO"), e.get("ROBUST_X402_PAY_TO"))
+                    if a
+                }  # fmt: skip
+                if settings.x402_recipient.lower() in taken:
+                    raise RuntimeError("INTEL_X402=1 needs its own INTEL_X402_PAY_TO")
+            credits_n = int(Decimal(settings.price_usd) * 1000)
+            task = dataclasses.replace(
+                intel.intel_task(mod, _intel_retry_secret(e), store), credits_per_result=credits_n
+            )
+            task_app = mod.create_app(settings, task=task, credits=credits)
+        app = intel.intel_app(task_app, store, secret.encode() if secret else None,
+                              INTEL_PREFIX, schemas, usage,
+                              operator_token=e.get("BG_OPERATOR_TOKEN") or None)  # fmt: skip
+        return app, settings
+    except Exception:
+        log.exception("Machine Economy Intelligence not mounted: configuration error")
+        return None
+
+
+def _intel_retry_secret(e: dict[str, str]) -> bytes:
+    """INTEL_RETRY_SECRET, or one derived from BG_OPERATOR_TOKEN (stable across restarts)."""
+    if e.get("INTEL_RETRY_SECRET"):
+        return e["INTEL_RETRY_SECRET"].encode()
+    seed = e.get("BG_OPERATOR_TOKEN") or e.get("CDP_API_KEY_SECRET")
+    if not seed:
+        raise RuntimeError("Address Intelligence needs INTEL_RETRY_SECRET or BG_OPERATOR_TOKEN")
+    return hashlib.sha256(f"inferrail-address-intel-retry|{seed}".encode()).digest()
 
 
 def godmode_from_env(web_read: Any, env: dict[str, str] | None = None) -> Any:
@@ -1508,6 +1599,85 @@ def _tech_paths(settings: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _intel_paths(settings: Any) -> dict[str, Any]:
+    """The free index operations always; the paid profile operations when INTEL_PAY_TO is on."""
+    intel = sys.modules["machine_intel_service"]
+    free = {
+        "get": {
+            "operationId": "machineEconomyIndex",
+            "summary": "Open Machine Economy Index: observable x402/MPP activity (free)",
+            "description": (
+                "The latest snapshot of the Inferrail Open Machine Economy Index: gross, "
+                "moderately and conservatively filtered USD of call-sized machine payments (x402 "
+                "on Base, MPP on Tempo), by rail, with scenarios, participants, concentration, "
+                "a daily series and limitations. Historical: 7 to 14 days behind. Free, CC BY 4.0. "
+                f"Methodology: {intel.METHODOLOGY_URL}"
+            ),
+            "tags": ["machine economy", "x402 analytics", "open data"],
+            "security": [],
+            "responses": {
+                "200": {"description": "The index snapshot", "content": {
+                    "application/json": {"schema": {"$ref": intel.INDEX_SCHEMA_URL}}}},
+                "503": {"description": "No snapshot uploaded yet"},
+            },
+        }
+    }  # fmt: skip
+    paths: dict[str, Any] = {f"{INTEL_PREFIX}/v1/index": free}
+    if settings is None:
+        return paths
+    protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
+    payment = {"price": {"mode": "fixed", "currency": "USD", "amount": settings.price_usd},
+               "protocols": protocols}  # fmt: skip
+    responses = {
+        "200": {"description": "The profile, delivered and paid",
+                "content": {"application/json": {"schema": intel.OUTPUT_SCHEMA}}},
+        "402": {"description": "Payment Required"},
+        "404": {"description": "No machine-payment activity observed for this address: free, "
+                               "answered before any offer"},
+        "422": {"description": "Invalid address; nothing charged"},
+        "503": {"description": "No snapshot loaded; nothing charged"},
+    }  # fmt: skip
+    description = intel.DESCRIPTION + f" ${settings.price_usd} per delivered profile."
+    paths[f"{INTEL_PREFIX}/v1/address/{{address}}"] = {
+        "get": {
+            "operationId": "addressIntelligence",
+            "summary": intel.SUMMARY,
+            "description": description,
+            "tags": intel.TAGS,
+            "security": [],
+            "x-payment-info": payment,
+            "parameters": [
+                {"name": "address", "in": "path", "required": True,
+                 "schema": {"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$"}},
+                {"name": "chain", "in": "query", "required": False,
+                 "schema": {"type": "string", "enum": list(intel.CHAINS)}},
+                {"name": "request_id", "in": "query", "required": False,
+                 "schema": {"type": "string", "maxLength": 128}},
+            ],
+            "responses": responses,
+        }
+    }  # fmt: skip
+    paths[f"{INTEL_PREFIX}/v1/address"] = {
+        "post": {
+            "operationId": "addressIntelligencePost",
+            "summary": intel.SUMMARY,
+            "description": description,
+            "tags": intel.TAGS,
+            "security": [],
+            "x-payment-info": payment,
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {
+                    "schema": intel.AddressRequest.model_json_schema(),
+                    "example": {"address": "0x1234567890abcdef1234567890abcdef12345678",
+                                "chain": "base"}}},
+            },
+            "responses": responses,
+        }
+    }  # fmt: skip
+    return paths
+
+
 def _robust_paths(settings: Any) -> dict[str, Any]:
     robust = sys.modules["web_read_robust"]
     protocols = ([{"x402": {}}] if settings.x402 else []) + _mpp_protocols(settings)
@@ -1606,9 +1776,10 @@ def _origin_summary(app: Starlette) -> tuple[str, str]:
     pkg = getattr(app.state, "package_settings", None)
     dom = getattr(app.state, "domain_settings", None)
     robust = getattr(app.state, "robust_settings", None)
+    intel = getattr(app.state, "intel_settings", None)
     if not app.state.discovery_paths or (read is None and found is None and finder is None
                                          and pkg is None and dom is None
-                                         and robust is None):  # fmt: skip
+                                         and robust is None and intel is None):  # fmt: skip
         return "Inferrail Hosted", hosted
     # Agent clients copy this paragraph verbatim as the tool description a model reads to decide
     # whether to use the origin (AgentCash's MCP instructions and its installed SKILL.md), so it
@@ -1650,6 +1821,14 @@ def _origin_summary(app: Starlette) -> tuple[str, str]:
             "without JavaScript, npm or Stack Overflow URLs) as markdown, by the cheapest "
             f"legitimate method that works, ${robust.price_usd} per delivered result, paid over "
             f"{_search_rails(robust)}; failures are free."
+        )
+    if intel is not None:
+        parts.append(
+            "Inferrail Address Intelligence: the historical x402 payment profile of a Base address "
+            "(role, filtered activity, counterparties, persistence, measured patterns; 7 to 14 "
+            f"days behind), ${intel.price_usd} per delivered "
+            f"profile, paid over {_search_rails(intel)}; unobserved addresses are free. The "
+            "aggregate Open Machine Economy Index is free at /intel/v1/index."
         )
     # Catalog search often matches only an origin's title and URL (x402scan / AgentCash index a v2
     # endpoint's description nowhere searchable), so the title names the main task, not just us.
@@ -1744,6 +1923,24 @@ def origin_llms(app: Starlette) -> str:
             f'`POST {origin}{DOMAIN_PREFIX}/v1/lookup` with `{{"domain": "example.com"}}` returns '
             f"HTTP 402; pay ${dom.price_usd} over {_search_rails(dom)} and repeat the request. "
             "DNS records, SPF/DMARC and RDAP registration for one domain.",
+        ]
+    if getattr(app.state, "intel_index", False):
+        lines += [
+            f"- [Inferrail Open Machine Economy Index]({origin}{INTEL_PREFIX}/v1/index): free "
+            "JSON (CC BY 4.0) of observable machine-payment activity on x402 (Base) and MPP "
+            "(Tempo): gross and conservatively filtered USD, scenarios, rails, concentration; "
+            "7 to 14 days behind. Snapshots at "
+            f"{origin}{INTEL_PREFIX}/v1/index/snapshots; methodology at "
+            "https://tryinferrail.com/machine-economy/methodology/.",
+        ]
+    intel_paid = getattr(app.state, "intel_settings", None)
+    if app.state.discovery_paths and intel_paid is not None:
+        lines += [
+            f"- [Inferrail Address Intelligence]({origin}{INTEL_PREFIX}/llms.txt): "
+            f"`GET {origin}{INTEL_PREFIX}/v1/address/0x...` returns HTTP 402; pay "
+            f"${intel_paid.price_usd} over {_search_rails(intel_paid)} and repeat the request. "
+            "The historical x402 payment profile of one Base address, 7 to 14 days behind; an "
+            "address with no observed activity is answered free (404 not_observed).",
         ]
     jobs = getattr(app.state, "jobs_settings", None)
     if app.state.discovery_paths and jobs is not None:
@@ -1923,6 +2120,15 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             f"Overflow URLs; pay the {_search_rails(robust)} challenge; a source no method can "
             f"read is not charged. Guide: {origin}{ROBUST_PREFIX}/llms.txt. "
         ) + guidance
+    intel_paid = getattr(app.state, "intel_settings", None)
+    if app.state.discovery_paths and intel_paid is not None:
+        guidance = (
+            f"Address Intelligence: GET {origin}{INTEL_PREFIX}/v1/address/0x... for a Base "
+            "address's historical x402 payment profile; pay the "
+            f"{_search_rails(intel_paid)} challenge; an unobserved address is free (404). The "
+            f"aggregate index is free at {origin}{INTEL_PREFIX}/v1/index. Guide: "
+            f"{origin}{INTEL_PREFIX}/llms.txt. "
+        ) + guidance
     dom = getattr(app.state, "domain_settings", None)
     if app.state.discovery_paths and dom is not None:
         guidance = (
@@ -1996,6 +2202,7 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             (TECH_PREFIX, "/v1/detect", "techStackWithCredits", "site analysis"),
             (CONTACTS_PREFIX, "/v1/find", "contactFinderWithCredits", "site with contacts"),
             (ROBUST_PREFIX, "/v1/read", "robustReadWithCredits", "robust read"),
+            (INTEL_PREFIX, "/v1/address", "addressIntelligenceWithCredits", "address profile"),
             (SEARCH_PREFIX, "/v1/web", "searchWebWithCredits", "web search"),
         )
         for prefix, path, op_id, what in credit_ops:
