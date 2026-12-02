@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8"/>
+  <meta content="width=device-width, initial-scale=1" name="viewport"/>
+  <title>Machine Economy Index methodology | Inferrail</title>
+  <meta content="How the Inferrail Open Machine Economy Index observes, attributes and filters x402 and MPP machine payments, and how address profiles are classified." name="description"/>
+  <link href="https://tryinferrail.com/machine-economy/methodology/" rel="canonical"/>
+  <meta content="website" property="og:type"/>
+  <meta content="Machine Economy Index methodology | Inferrail" property="og:title"/>
+  <meta content="How the Inferrail Open Machine Economy Index observes, attributes and filters x402 and MPP machine payments, and how address profiles are classified." property="og:description"/>
+  <meta content="https://tryinferrail.com/machine-economy/methodology/" property="og:url"/>
+  <meta content="https://tryinferrail.com/assets/evidence-preview.png" property="og:image"/>
+  <meta content="summary_large_image" name="twitter:card"/>
+  <link href="/favicon.ico" rel="icon"/>
+  <link href="/apple-touch-icon.png" rel="apple-touch-icon"/>
+  <link href="/machine-economy/llms.txt" rel="alternate" title="Agent guide to the index" type="text/plain"/>
+  <link href="https://fonts.googleapis.com" rel="preconnect"/>
+  <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Sans+Condensed:wght@600;700&amp;display=swap" rel="stylesheet"/>
+  <link href="/site.css" rel="stylesheet"/>
+  <link href="/commercial.css" rel="stylesheet"/>
+ </head>
+<body class="commercial">
+  <a class="skip-link" href="#main">
+   Skip to content
+  </a>
+  <header class="site-header">
+   <div class="wrap">
+    <a class="wordmark" href="/">
+     <img alt="" height="28" src="/inferrail-mark.png" width="28"/>
+     Inferrail
+    </a>
+    <div class="header-actions">
+     <a class="button button-primary" href="/developers/#api-key">
+      Start reading
+     </a>
+     <button aria-controls="primary-nav" aria-expanded="false" class="nav-toggle" type="button">
+      Menu
+     </button>
+    </div>
+    <nav aria-label="Primary" class="nav" id="primary-nav">
+     <a href="/#product">
+      Products
+     </a>
+     <a href="/pricing/">
+      Pricing
+     </a>
+     <a href="/developers/">
+      Developers
+     </a>
+     <a href="/llms.txt">
+      For agents
+     </a>
+     <a href="/#company">
+      Company
+     </a>
+     <a class="button button-primary nav-try" href="/developers/#api-key">
+      Start reading
+     </a>
+    </nav>
+   </div>
+  </header>
+    <main id="main">
+   <section class="section wrap methodology">
+<h1 id="inferrail-open-machine-economy-index-methodology">Inferrail Open Machine Economy Index: methodology</h1>
+<p>Methodology version <strong>3.0.0</strong>. Canonical URL: <a href="https://tryinferrail.com/machine-economy/methodology/">https://tryinferrail.com/machine-economy/methodology/</a> · Markdown: <a href="https://tryinferrail.com/machine-economy/methodology.md">https://tryinferrail.com/machine-economy/methodology.md</a> · Index data: CC BY 4.0.</p>
+<p>The index measures call-sized payments on two open machine-payment rails, and how much of that survives filtering. It is built only from public chain data and one open facilitator list. There are no hidden inputs: no seller directory, hand-made label, exclusion list or customer data takes part.</p>
+<h2 id="1-what-is-counted">1. What is counted</h2>
+<div class="table-scroll"><table class="calls-table"><thead><tr><th>Rail</th><th>Source</th><th>A payment is</th></tr></thead><tbody><tr><td>x402 on Base</td><td><a href="https://registry.opendata.aws/aws-public-blockchain/">AWS Public Blockchain Data</a>, Base tables maintained by SonarX</td><td>A USDC transfer inside a transaction submitted by an address on the facilitator list</td></tr><tr><td>MPP on Tempo</td><td>Tempo's public RPC</td><td>A USDC.e or pathUSD transfer whose memo carries the MPP marker. The memo also identifies the service</td></tr></tbody></table></div>
+<p>Both are limited to amounts above $0 and up to $1. Stablecoins are valued at par. The window is 30 full UTC days.</p>
+<p>Counting by submitter includes x402 payments made through Permit2 contracts, which leave no EIP-3009 authorization log. When one transaction pays through a contract, the second leg is dropped, so the value is counted once and the contract stands in for the seller.</p>
+<p><strong>Not observed:</strong> other networks; facilitators missing from the list; larger payments; MPP sessions (single requests are off-chain); card, API-key and prepaid-credit purchases; other tokens. Their absence here is not evidence that they are small.</p>
+<p><strong>A settlement shows that money moved.</strong> It does not show that a service was delivered, that it was useful, or that the buyer was an AI agent rather than a script.</p>
+<h2 id="2-how-late-the-data-is">2. How late the data is</h2>
+<p>The Base tables are published about seven days after the chain. With a weekly refresh, an index or profile is normally 7 to 14 days behind. Nothing after <code>window.end</code> is reflected. The data suits trend, concentration and background questions. It does not suit decisions that depend on what an address did this week: a new wallet, a fresh incident or a sudden change will not appear yet.</p>
+<h2 id="3-measured-patterns">3. Measured patterns</h2>
+<p>Each (payer, seller) pair is checked for seven patterns. Each rail is computed on its own, so leaving one out never changes the other.</p>
+<div class="table-scroll"><table class="calls-table"><thead><tr><th>Pattern</th><th>What is measured</th><th>It could also be</th></tr></thead><tbody><tr><td><code>self_payment</code></td><td>The payer and the seller are the same address</td><td>A wallet test</td></tr><tr><td><code>dominant_seller</code></td><td>The seller alone receives more than 50% of the rail's gross value</td><td>A popular service</td></tr><tr><td><code>one_time_same_amount</code></td><td>The seller has 100 or more payers, at least 95% paid once, and at least 90% of payers made the same single payment</td><td>A launch, an onboarding step or a one-off fee</td></tr><tr><td><code>two_way</code></td><td>The seller also paid this payer in the window, on the same chain. Plain Tempo transfers are read for this only</td><td>A refund, or services that use each other</td></tr><tr><td><code>same_pattern</code></td><td>25 or more payers of one seller share the same payment count (3 to 19) and amount; or 8 or more share a near-identical pattern at 20 or more payments (same most common amount, same number of active days, counts within about 5%)</td><td>One app that gives each user a wallet, or a fixed schedule</td></tr><tr><td><code>single_payer_seller</code></td><td>One wallet provides 80% or more of the seller's receipts</td><td>A service with one large customer</td></tr><tr><td><code>fixed_price_seller</code></td><td>100,000 or more payments, at least 99.5% at one price</td><td>A flat-priced API with heavy use</td></tr></tbody></table></div>
+<p>A payer's <strong>seller count</strong> is also recorded: how many distinct sellers it paid on that rail.</p>
+<div class="table-scroll"><table class="calls-table"><thead><tr><th>Filter</th><th>What it keeps</th></tr></thead><tbody><tr><td>gross</td><td>Every counted payment</td></tr><tr><td>moderate</td><td>Pairs matching none of the first five patterns</td></tr><tr><td>conservative</td><td>The same, from payers of fewer than 20 sellers</td></tr></tbody></table></div>
+<p>The last two patterns are measured and reported, but the published filters don't remove them.</p>
+<p><strong>These are descriptions of transactions.</strong> They do not establish common ownership, coordination, intent or misconduct. Nobody behind an address is identified or contacted.</p>
+<h2 id="4-scenarios-not-one-number">4. Scenarios, not one number</h2>
+<p>The result depends on judgments, so every snapshot recomputes the totals with one changed at a time: each of the main patterns kept, the seller threshold at 10 and 50, the last two patterns removed, and the strictest combination. Quote the range when quoting the conservative figure.</p>
+<p><strong>The dominant-seller rule matters most.</strong> In the first snapshot one seller receives 62% of Base gross value, and setting it apart more than halves the conservative figure. The rule is arithmetic: it needs no opinion about that seller. We did read its public documents. They describe buyer incentives for part of its activity and say other calls earn none. The chain can't separate the two, the rule doesn't use this, and we name no one. <code>dominant_seller_kept</code> shows the result without it.</p>
+<h2 id="5-address-profiles-paid-base-only">5. Address profiles (paid, Base only)</h2>
+<p>Profiles cover Base. Paying for one works on either rail. A profile states:</p>
+<ul><li><strong>What the address was seen doing.</strong> <code>actor_type</code> is one of:</li></ul>
+<div class="table-scroll"><table class="calls-table"><thead><tr><th>Type</th><th>Rule</th></tr></thead><tbody><tr><td><code>payment_recipient</code></td><td>Receives at least as much as it pays</td></tr><tr><td><code>recipient_and_payer</code></td><td>The same, and pays 3 or more others 25% or more of what it receives</td></tr><tr><td><code>many_seller_payer</code></td><td>Pays 20 or more distinct sellers</td></tr><tr><td><code>recurring_payer</code></td><td>At least half its spend goes to sellers it paid on 3 or more days over 7 or more days</td></tr><tr><td><code>occasional_payer</code></td><td>Pays, with no long-running purchase relationship</td></tr><tr><td><code>listed_facilitator</code></td><td>On the facilitator list, with no counted payments of its own</td></tr><tr><td><code>unknown</code></td><td>Fewer than 3 payments</td></tr></tbody></table></div>
+<ul><li><strong>Which patterns its payments match</strong>, each with the counterparties and value matched, the share of that side, the rule, an ordinary explanation it doesn't rule out, and a confidence about the match (not the cause). A pattern never changes <code>actor_type</code>.</li><li><strong>The window and the age of the data.</strong> A snapshot older than 21 days is not sold.</li></ul>
+<p>An address with no observed activity, or fewer than 3 payments, is answered free. The publisher's own addresses are not profiled.</p>
+<h2 id="6-recompute-it">6. Recompute it</h2>
+<p>The code is in <a href="https://github.com/domondi1/inferrail">https://github.com/domondi1/inferrail</a> under <code>hosted/machine_intel/</code>. Python 3.11 or later; <code>duckdb</code> for the Base collector only.</p>
+<p><strong>The arithmetic, from the published summary</strong> (a second, offline):</p>
+<p>    python -m hosted.machine_intel.index build summary.json &gt; index.json</p>
+<p><code>summary.json</code> holds aggregate cells: how many pairs, payments and dollars share one outcome across all scenarios. No address, date or single payment is in it. That is the least that keeps every figure exact.</p>
+<p><strong>Everything, from the chain</strong> (about an hour, mostly waiting on Tempo):</p>
+<p>    python -m hosted.machine_intel.collect_base hosted/machine_intel/data/facilitators_base.json OUT DAYS     python -m hosted.machine_intel.collect_tempo OUT DAYS     python -m hosted.machine_intel.pairs pairs.jsonl.gz START_DATE 30 OUT     python -m hosted.machine_intel.index summarize pairs.jsonl.gz window.json &gt; summary.json</p>
+<p>Or one command for the newest available window: <code>python -m hosted.machine_intel.refresh RAW OUT --site SOME_EMPTY_DIRECTORY</code>. The same command runs weekly in this repository's public GitHub Actions (<code>machine-economy-index.yml</code>), so each new snapshot is rebuilt in the open.</p>
+<p><code>DAYS</code> is the 30 dates of the window. The result should equal the published <code>summary.json</code>, and <code>pairs_sha256</code> in it is a fingerprint of the pair rows. If a source has revised its data since, the fingerprint will differ and the totals should still be close. Add <code>--chain base</code> to <code>pairs</code> to check the Base rail alone.</p>
+<p><strong>What the summary still reveals.</strong> It is not a guarantee of anonymity. Some cells and pattern counts cover very few pairs: in the first snapshot, 3 of 38 cells cover 6 pairs. Their totals can be matched to public chain data by anyone who looks. They add nothing that the chain doesn't already show.</p>
+<h2 id="7-known-weaknesses">7. Known weaknesses</h2>
+<ul><li>A wallet is not a customer. One operator can run many wallets; one wallet can serve many users.</li><li>The patterns make errors in both directions. Self-dealing spread over many careful wallets matches none. Real customers who behave alike can match several.</li><li>Thresholds were set by judgment after seeing this data, and not fitted to labeled cases. No error rate is known.</li><li>The facilitator list is maintained by others and can lag. On 2026-11-24, listed facilitators submitted 94% of the value of direct x402-style payments of $1 or less ($3,774 of $4,010).</li><li>Sellers have no names or categories here.</li><li>The publisher's own payments are not removed. They change no figure materially.</li></ul>
+<h2 id="8-related-public-measurements">8. Related public measurements</h2>
+<p>x402stats, x402watch, TRM Labs, Visa with Artemis, and others measure x402 with different scopes and filters, so headline numbers differ. This is neither the first nor the only such index. On the pages we read, none combined MPP on Tempo with code that recomputes the published totals.</p>
+<h2 id="9-sources-and-licences">9. Sources and licences</h2>
+<ul><li>Base: AWS Public Blockchain Data. The dataset entry names this licence: <a href="https://github.com/aws-samples/digital-assets-examples/blob/main/LICENSE">https://github.com/aws-samples/digital-assets-examples/blob/main/LICENSE</a></li><li>Facilitator list: Merit-Systems/x402scan, MIT, copied with its licence in <code>hosted/machine_intel/data/</code>.</li><li>Tempo: public RPC. We found no terms restricting reuse, and no express grant either.</li></ul>
+<h2 id="changelog">Changelog</h2>
+<ul><li><strong>3.0.0:</strong> first published version. Earlier drafts were never published.</li></ul>
+   </section>
+</main>
+  <footer class="site-footer">
+   <div class="wrap footer-grid">
+    <div class="footer-brand">
+     <a class="footer-name" href="/">
+      Inferrail
+     </a>
+     <p>
+      External evidence for AI agents.
+      <br/>
+      Public sources. Usable results. Clear economics.
+     </p>
+     <p>
+      <a href="mailto:daniel_omondi@alumni.brown.edu">
+       Contact the team
+      </a>
+     </p>
+    </div>
+    <nav aria-label="Products">
+     <p class="footer-heading">
+      Products
+     </p>
+     <ul>
+      <li>
+       <a href="/web-read/">
+        Web Read
+       </a>
+      </li>
+      <li>
+       <a href="/checks/">
+        Package, domain &amp; API discovery
+       </a>
+      </li>
+      <li>
+       <a href="/tools/">
+        Apify tools
+       </a>
+      </li>
+      <li>
+       <a href="/hosted/">
+        Hosted budgets
+       </a>
+      </li>
+      <li>
+       <a href="/spending-controls/">
+        Self-hosted gateway
+       </a>
+      </li>
+     </ul>
+    </nav>
+    <nav aria-label="Developer resources">
+     <p class="footer-heading">
+      Developers
+     </p>
+     <ul>
+      <li>
+       <a href="/developers/">
+        Quickstart
+       </a>
+      </li>
+      <li>
+       <a href="https://github.com/domondi1/inferrail">
+        GitHub
+       </a>
+      </li>
+      <li>
+       <a href="/llms.txt">
+        llms.txt
+       </a>
+      </li>
+      <li>
+       <a href="https://inferrail-cost-gateway.onrender.com/openapi.json">
+        Production OpenAPI
+       </a>
+      </li>
+      <li>
+       <a href="/product-catalog.json">
+        Product inventory
+       </a>
+      </li>
+     </ul>
+    </nav>
+    <nav aria-label="Company and research">
+     <p class="footer-heading">
+      Company
+     </p>
+     <ul>
+      <li>
+       <a href="/#team">
+        Team
+       </a>
+      </li>
+      <li>
+       <a href="/#careers">
+        Careers
+       </a>
+      </li>
+      <li>
+       <a href="/#investors">
+        Investors
+       </a>
+      </li>
+      <li>
+       <a href="/labs/">
+        Labs
+       </a>
+      </li>
+      <li>
+       <a href="/ap/">
+        AP recovery experiment
+       </a>
+      </li>
+      <li>
+       <a href="https://github.com/domondi1/inferrail/blob/main/SECURITY.md">
+        Security
+       </a>
+      </li>
+     </ul>
+    </nav>
+   </div>
+   <div class="wrap">
+    <div class="footer-legal">
+     <span>
+      © 2026 Inferrail
+     </span>
+     <span>
+      Open-source software:
+      <a href="https://github.com/domondi1/inferrail/blob/main/LICENSE">
+       Apache 2.0
+      </a>
+     </span>
+     <a href="https://github.com/domondi1/inferrail/blob/main/docs/privacy/usage-ping.md">
+      Gateway privacy
+     </a>
+     <a href="https://x.com/tryinferrail">
+      X
+     </a>
+     <a href="https://www.linkedin.com/company/inferrail/">
+      LinkedIn
+     </a>
+    </div>
+   </div>
+  </footer>
+  <script src="/site.js">
+  </script>
+ </body>
+</html>

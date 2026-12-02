@@ -19,6 +19,8 @@ marketplaces are integration or distribution mechanisms, not separate customer o
 | Package Check | OSV known advisories for up to 20 package versions; no security certification. | Live: $0.002/check, prepaid API key or wallet |
 | Domain Check | DNS/SPF/DMARC and available RDAP registration; no trust verdict. | Live: $0.002/lookup, prepaid API key or wallet |
 | x402 Finder | Selected Bazaar resources ranked by text match weighted by 30-day unique payers; no exhaustive coverage/quality guarantee. | Live wallet: $0.002/delivered answer; no match free |
+| Open Machine Economy Index | Free historical index of call-sized x402 (Base) and MPP (Tempo) payments: gross, moderate and conservative filters, scenarios, rails, concentration. Data runs 7 to 14 days behind. No hidden inputs: recomputable from the chain with `hosted/machine_intel/`; published as aggregate cells only, no wallet-level data, seller names or categories. | Implemented; snapshot 2026-11-26 as static data; live endpoint `/intel/v1/index` serves once `INTEL_UPLOAD_SECRET` is set and a snapshot is uploaded |
+| Address Intelligence | Historical x402 payment profile of one Base address (payable on x402 or MPP): observed role, filtered activity, counterparties, measured patterns with thresholds, data age. Snapshots older than 21 days are refused. Unobserved addresses, and addresses with fewer than 3 payments, are free. No identity, credit, security or sanctions verdict. | Implemented, off by default (`INTEL_PAY_TO`); default $0.01/delivered profile, MPP unless `INTEL_X402=1` with its own recipient |
 | Hosted | Workspace-shared inference budgets, own provider key, separate provider spend. | Live preview: 250 qualifying runs/month free, then $0.001/run; card/USDC credits |
 | Self-hosted gateway | Detailed contract below; Apache-2.0, no hosted dependency. | Published PyPI 0.4.18, developer preview |
 
@@ -50,6 +52,14 @@ purchased credits retain their terms.
 - Published: npm tools 0.3.0, MCP Web Read metadata 1.2.0 (source 1.2.2), Desktop extension 0.3.0, PyPI 0.4.18.
   Source npm/Desktop 0.3.2 does not establish publication. API-key SDK/MCP offers Web Read;
   wallet SDK includes Finder; local paid MCP offers reading, package checks and domain checks.
+- Machine Economy Intelligence is built offline from public chain data (no seller
+  directory) and uploaded as one signed SQLite snapshot (`POST /intel/ops/v1/snapshot`, HMAC
+  with `INTEL_UPLOAD_SECRET`); serving a profile is one indexed read, with no supplier call. A
+  published snapshot id is never replaced by different content. Free index requests are counted
+  by route and client class (no IPs, no addresses). Not supported: real-time data, other
+  networks, x402 facilitators missing from the list, MPP session requests, identity of address owners, and
+  any verdict on legitimacy, credit or service quality. The paid MCP tool `address_intelligence`
+  is served at `/intel/mcp/` with `INTEL_MCP=1` and x402 on.
 - The Python `inferrail mcp` is read-only cost/health reporting, separate from paid MCP.
 - Ten public Apify pay-per-event Actors have separate inputs, limits, account fees and billing.
   Native API coverage does not include all marketplace tools. See [tools](https://tryinferrail.com/tools/).

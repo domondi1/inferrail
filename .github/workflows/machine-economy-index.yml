@@ -1,0 +1,82 @@
+name: Machine economy index
+
+# Weekly: rebuild the Open Machine Economy Index from public chain data and open a pull request with
+# the new snapshot. Nothing is published until that pull request is reviewed and merged. Collected
+# days are cached, so a run usually fetches about 7 new ones. A snapshot that exists is not rebuilt.
+#
+# The last step uploads address profiles to the hosted service, and only when the operator has set
+# both secrets. Profiles are never stored as an artifact, cached or logged.
+
+on:
+  schedule:
+    - cron: '11 8 * * 4'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: machine-economy-index
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet duckdb==2.0.1
+      - uses: actions/cache/restore@v6
+        with:
+          path: raw
+          key: machine-economy-raw-${{ github.run_id }}
+          restore-keys: machine-economy-raw-
+      - name: Collect, summarize and build
+        id: build
+        run: |
+          echo "snapshot=$(python -m hosted.machine_intel.refresh raw out)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@v6
+        if: always()
+        with:
+          path: raw
+          key: machine-economy-raw-${{ github.run_id }}
+      - name: Build the pages and test the snapshot
+        if: steps.build.outputs.snapshot != ''
+        run: |
+          python scripts/build_machine_economy_pages.py
+          python -m pip install --quiet pytest pytest-asyncio jsonschema
+          python -m pytest -q tests/unit/test_machine_economy_data.py
+      - name: Open a pull request
+        if: steps.build.outputs.snapshot != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT: ${{ steps.build.outputs.snapshot }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "machine-economy/$SNAPSHOT"
+          git add docs/machine-economy
+          git commit -m "Machine economy index: snapshot $SNAPSHOT"
+          git push origin "machine-economy/$SNAPSHOT"
+          gh pr create --title "Machine economy index: snapshot $SNAPSHOT" \
+            --body "Rebuilt from public chain data by the weekly refresh. Compare the totals with the previous snapshot before merging."
+      - name: Upload address profiles
+        if: steps.build.outputs.snapshot != ''
+        env:
+          INTEL_UPLOAD_SECRET: ${{ secrets.INTEL_UPLOAD_SECRET }}
+          INTEL_OWN_ADDRESSES: ${{ secrets.INTEL_OWN_ADDRESSES }}
+          SNAPSHOT: ${{ steps.build.outputs.snapshot }}
+        run: |
+          if [ -z "$INTEL_UPLOAD_SECRET" ] || [ -z "$INTEL_OWN_ADDRESSES" ]; then
+            echo "Profile upload is off (secrets not set)."; exit 0
+          fi
+          printf '%s\n' "$INTEL_OWN_ADDRESSES" > "$RUNNER_TEMP/own.txt"
+          index="docs/machine-economy/data/$SNAPSHOT/index.json"
+          python -m hosted.machine_intel.profiles out/pairs.jsonl.gz out/window.json "$index" \
+            hosted/machine_intel/data/facilitators_base.json "$RUNNER_TEMP/own.txt" "$RUNNER_TEMP/p.sqlite3"
+          python -m hosted.machine_intel.upload "$RUNNER_TEMP/p.sqlite3" "$index" \
+            https://inferrail-cost-gateway.onrender.com

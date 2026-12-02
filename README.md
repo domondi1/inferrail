@@ -45,6 +45,13 @@ Production contracts override this dated inventory.
 | [Inferrail Hosted](https://tryinferrail.com/hosted/) | Shared per-run inference budgets. **250 qualifying runs/workspace/month free, then $0.001/run**. Provider spend separate. | Workspace key; prepaid card or x402 credits | Developer preview; experimental pricing |
 | [Self-hosted gateway](#self-hosted-gateway-quickstart) | Inference budgets, payload-free receipts, dashboard. **Free Apache-2.0 software**. | Your infrastructure and provider key | Published open source; developer preview |
 
+**Open Machine Economy Index** (free, CC BY 4.0): an aggregate, append-only index of observable
+x402 (Base) and MPP (Tempo) machine payments, reported gross and after conservative filtering, 7 to 14
+days behind, recomputable from the chain, with methodology and paper at
+[tryinferrail.com/machine-economy](https://tryinferrail.com/machine-economy/). Its paid companion,
+**Address Intelligence** (`GET /intel/v1/address/0x...`, one Base address's historical x402 payment profile), is
+rolling out: it is live when it appears in the production OpenAPI.
+
 Package/Domain credit routes are live: `POST /pkg/credits/v1/check` and
 `POST /domain/credits/v1/lookup`, the same workspace key and 2 credits per delivery.
 Published SDK 0.3.2 and paid MCP also support these two with the same prepaid key.

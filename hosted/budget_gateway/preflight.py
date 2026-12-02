@@ -302,6 +302,7 @@ def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
         ("contact finder", "CONTACTS_PAY_TO", "contact_finder_from_env",
          ("CONTACTS_DATA_DIR",)),
         ("jobs search", "JOBSEARCH_PAY_TO", "jobs_search_from_env", ("JOBSEARCH_DATA_DIR",)),
+        ("address intelligence", "INTEL_PAY_TO", "intel_from_env", ("INTEL_DATA_DIR",)),
     ]  # every paid product; test_preflight_covers_every_paid_product keeps this list complete
     problems: list[str] = []
     for name, flag, factory_name, dirs in routes:

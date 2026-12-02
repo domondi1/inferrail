@@ -1,0 +1,37 @@
+# Inferrail Open Machine Economy Index
+
+> Free, open (CC BY 4.0) historical index of call-sized machine payments: x402 on Base and MPP
+> charges on Tempo, at most $1 each, 30-day windows, gross and filtered, with scenarios that show how
+> much the rules matter. No hidden inputs: recomputable from the chain. **Not real time: data runs 7 to 14
+> days behind.** No addresses, names or categories. Methodology 3.0.0.
+
+## Get the data (no key, no payment)
+
+- List of snapshots: https://tryinferrail.com/machine-economy/data/snapshots.json
+- One snapshot: https://tryinferrail.com/machine-economy/data/{snapshot_id}/index.json, with
+  summary.json (aggregate cells), window.json and SHA256SUMS beside it
+- JSON Schema: https://tryinferrail.com/machine-economy/schema/index-v3.json
+- Methodology: https://tryinferrail.com/machine-economy/methodology.md
+- Paper (not peer reviewed): https://tryinferrail.com/machine-economy/paper.md
+- Live endpoint, once activated: GET https://inferrail-cost-gateway.onrender.com/intel/v1/index
+
+## Read it correctly
+
+- Quote gross and conservative together, with the window, and give the conservative range across
+  `scenarios`. Never quote the gross figure alone.
+- One seller dominates Base. Compare `scenarios.dominant_seller_kept`.
+- Patterns describe transactions. They are not findings about ownership, coordination or intent.
+- Not observed: other networks, payments above $1, MPP sessions, card or API-key purchases.
+- Refresh: a weekly job proposes a new snapshot, published after review. Older ones stay available.
+
+## One address (paid, rolling out)
+
+It is live only when /intel/v1/address appears in the production OpenAPI. GET
+https://inferrail-cost-gateway.onrender.com/intel/v1/address/0x... returns one Base address's
+x402 payment profile from the current snapshot: role, confidence and basis, gross and filtered
+activity, counterparties, repeat buying, measured patterns, and the age of the data. Pay on either
+rail (x402 on Base or MPP on Tempo); only Base addresses are profiled. The price is in the HTTP 402
+offer. Addresses with no observed activity, or too little to profile, are answered free before any
+offer. Use it for background on an established counterparty, not to judge a new or recently changed
+one. Not a credit, security, sanctions or legitimacy verdict.
+Guide: https://inferrail-cost-gateway.onrender.com/intel/llms.txt
