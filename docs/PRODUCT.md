@@ -59,7 +59,7 @@ purchased credits retain their terms.
   by route and client class (no IPs, no addresses). Not supported: real-time data, other
   networks, x402 facilitators missing from the list, MPP session requests, identity of address owners, and
   any verdict on legitimacy, credit or service quality. The paid MCP tool `address_intelligence`
-  is served at `/intel/mcp/` with `INTEL_MCP=1` and x402 on.
+  is served at `/intel/mcp/` with `INTEL_MCP=1` and x402 on (on in production since 2026-12-03).
 - The Python `inferrail mcp` is read-only cost/health reporting, separate from paid MCP.
 - Ten public Apify pay-per-event Actors have separate inputs, limits, account fees and billing.
   Native API coverage does not include all marketplace tools. See [tools](https://tryinferrail.com/tools/).

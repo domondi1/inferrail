@@ -119,7 +119,8 @@ Do not put keys in URLs, source control, browser application code or analytics.
   This is a local server boundary, not an account-wide limit across separate processes.
 - Claude Desktop extension 0.3.2:
   https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.3.2
-  MCP Registry Web Read entry 1.2.2 is published. Read-only gateway entry is separate.
+  MCP Registry entries 1.2.2 are published for Web Read, Robust Read and Address Intelligence.
+  Read-only gateway entry is separate.
 - Agent skills: npx skills add domondi1/inferrail. Claude Code plugin:
   /plugin install inferrail --marketplace domondi1/inferrail. Skills describe authorized
   wallet use; installation does not create/fund a wallet. Directory integration is not endorsement.
@@ -140,6 +141,8 @@ Do not put keys in URLs, source control, browser application code or analytics.
   MPP on Tempo; the HTTP 402 offer is authoritative): GET /intel/v1/address/0x... returns one
   Base address's historical x402 payment profile with measured patterns, thresholds and limits. Data runs 7 to 14 days behind. Unobserved addresses are free. Not a credit, security or sanctions
   verdict. Guide: https://inferrail-cost-gateway.onrender.com/intel/llms.txt
+  Also an MCP tool: address_intelligence at https://inferrail-cost-gateway.onrender.com/intel/mcp/
+  (streamable HTTP, x402 in the call's _meta).
 
 ## Inference spending controls (separate product)
 

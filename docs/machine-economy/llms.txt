@@ -35,3 +35,4 @@ offer. Addresses with no observed activity, or too little to profile, are answer
 offer. Use it for background on an established counterparty, not to judge a new or recently changed
 one. Not a credit, security, sanctions or legitimacy verdict.
 Guide: https://inferrail-cost-gateway.onrender.com/intel/llms.txt
+MCP tool: address_intelligence at https://inferrail-cost-gateway.onrender.com/intel/mcp/ (streamable HTTP, paid with x402 in the call's _meta).

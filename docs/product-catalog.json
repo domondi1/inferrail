@@ -195,13 +195,15 @@
       "evidence": [
         "https://inferrail-cost-gateway.onrender.com/intel/v1/address",
         "https://inferrail-cost-gateway.onrender.com/intel/llms.txt",
-        "https://inferrail-cost-gateway.onrender.com/intel/credits/v1/address"
+        "https://inferrail-cost-gateway.onrender.com/intel/credits/v1/address",
+        "https://inferrail-cost-gateway.onrender.com/intel/mcp/"
       ],
       "verification": "Unpaid HTTP 402 challenge with x402 Base and MPP Tempo offers; API-key route returns HTTP 401 with 10 credits/$0.01. No purchase was made.",
       "verified_at": "2026-12-03",
       "prominence": "supporting",
       "channels": [
-        "direct_http"
+        "direct_http",
+        "mcp_remote"
       ],
       "credits_endpoint": "/intel/credits/v1/address",
       "credits_per_result": 10
@@ -513,7 +515,7 @@
       "evidence": "https://registry.npmjs.org/@inferrail%2fai-sdk-tools"
     },
     {
-      "name": "MCP Web Read entry",
+      "name": "MCP Web Read, Robust Read and Address Intelligence entries",
       "published": "1.2.2",
       "source": "1.2.2",
       "evidence": "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.domondi1"
