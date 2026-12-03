@@ -24,9 +24,9 @@
 - Not observed: other networks, payments above $1, MPP sessions, card or API-key purchases.
 - Refresh: a weekly job proposes a new snapshot, published after review. Older ones stay available.
 
-## One address (paid, rolling out)
+## One address (paid, developer preview)
 
-It is live only when /intel/v1/address appears in the production OpenAPI. GET
+On sale since 2026-12-03 at $0.01 per delivered profile. GET
 https://inferrail-cost-gateway.onrender.com/intel/v1/address/0x... returns one Base address's
 x402 payment profile from the current snapshot: role, confidence and basis, gross and filtered
 activity, counterparties, repeat buying, measured patterns, and the age of the data. Pay on either
@@ -34,4 +34,4 @@ rail (x402 on Base or MPP on Tempo); only Base addresses are profiled. The price
 offer. Addresses with no observed activity, or too little to profile, are answered free before any
 offer. Use it for background on an established counterparty, not to judge a new or recently changed
 one. Not a credit, security, sanctions or legitimacy verdict.
-Guide, served once it is live: https://inferrail-cost-gateway.onrender.com/intel/llms.txt
+Guide: https://inferrail-cost-gateway.onrender.com/intel/llms.txt
