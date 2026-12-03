@@ -312,6 +312,11 @@ def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:  # never touch the real disk here
             mounted = factory(settings, {**env, "READ_DATA_DIR": tmp + "/r",
                                          **{d: f"{tmp}/{d.lower()}" for d in dirs}})  # fmt: skip
+            if flag == "INTEL_PAY_TO" and (mounted is None or mounted[1] is None):
+                # Its free index keeps serving, so nothing else would show the paid route is off.
+                problems.append("address intelligence: INTEL_PAY_TO is set but the paid route did "
+                                "not mount; see the error above")  # fmt: skip
+                continue
             if mounted is None:
                 continue  # already reported by that route's own check
             app, s = mounted

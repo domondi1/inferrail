@@ -366,7 +366,8 @@ def test_paid_defaults_mpp_only_get_allowed_and_priced_in_credits(tmp_path):
 def test_x402_needs_its_own_recipient(tmp_path):
     env = {"INTEL_PAY_TO": "0x" + "8" * 40, "INTEL_RETRY_SECRET": "r" * 32, "INTEL_X402": "1",
            "INTEL_X402_PAY_TO": "0x" + "1" * 40, "INTEL_DATA_DIR": str(tmp_path / "i")}  # fmt: skip
-    assert cohost.intel_from_env(_hosted(tmp_path), env=env) is None
+    _app, settings = cohost.intel_from_env(_hosted(tmp_path), env=env)
+    assert settings is None  # the paid route is refused; the index is not
 
 
 def test_every_profile_states_its_age_and_an_old_snapshot_is_never_sold(tmp_path, monkeypatch):
@@ -411,3 +412,21 @@ def test_too_little_evidence_is_answered_free_before_any_offer(tmp_path, monkeyp
     for status, got in (asyncio.run(task.preflight(body)),
                         asyncio.run(task.deliver(body, lambda *_: None))):  # fmt: skip
         assert (status, got["error"], got["charged"]) == (404, "insufficient_evidence", False)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {},  # x402 is off by default, so a pay-to alone has no rail to sell on
+        {"INTEL_MPP_CHAIN_ID": "4217"},  # Tempo mainnet without its approval
+        {"INTEL_MPP_CHAIN_ID": "42431", "INTEL_PRICE_USD": "50"},
+        {"INTEL_MPP_CHAIN_ID": "42431", "INTEL_X402": "1", "INTEL_X402_PAY_TO": "0x" + "1" * 40},
+    ],
+)
+def test_a_wrong_payment_setting_leaves_the_free_index_serving(tmp_path, wrong):
+    env = {"INTEL_UPLOAD_SECRET": "s" * 32, "INTEL_DATA_DIR": str(tmp_path / "i"),
+           "INTEL_PAY_TO": "0x" + "8" * 40, "INTEL_RETRY_SECRET": "r" * 32, **wrong}  # fmt: skip
+    app, settings = cohost.intel_from_env(_hosted(tmp_path), env=env)
+    c = TestClient(Starlette(routes=[Mount("/intel", app=app)]))
+    assert settings is None and c.get("/intel/v1/index/snapshots").status_code == 200
+    assert c.post("/intel/v1/address", json={"address": BUYER}).status_code == 404
