@@ -545,3 +545,27 @@ def test_an_mpp_only_product_must_answer_with_a_tempo_challenge(preflight, tmp_p
            "ROBUST_MPP_CHAIN_ID": "42431", "CDP_API_KEY_SECRET": "s"}  # fmt: skip
     assert preflight.check_offers(cohost, hosted, env) == []
     assert "robust read: x402 off; MPP (Tempo) challenge present" in capsys.readouterr().out
+
+
+def test_a_payment_setting_that_leaves_address_intelligence_off_stops_the_deploy(
+    preflight, tmp_path
+):
+    import types
+
+    pytest.importorskip("x402")
+
+    spec = importlib.util.spec_from_file_location("bg_cohost_intel_pf", HOSTED / "cohost.py")
+    assert spec is not None and spec.loader is not None
+    cohost = importlib.util.module_from_spec(spec)
+    sys.modules["bg_cohost_intel_pf"] = cohost
+    spec.loader.exec_module(cohost)
+    hosted = types.SimpleNamespace(public_base_url="https://h.test/hosted",
+                                   x402_network="eip155:84532", x402_pay_to="0x" + "1" * 40,
+                                   data_dir=str(tmp_path / "hosted"))  # fmt: skip
+    env = {"INTEL_PAY_TO": "0x" + "8" * 40, "INTEL_RETRY_SECRET": "r" * 32,
+           "INTEL_UPLOAD_SECRET": "s" * 32, "CDP_API_KEY_SECRET": "s"}  # fmt: skip
+    (problem,) = preflight.check_offers(cohost, hosted, env)
+    assert "INTEL_PAY_TO is set but the paid route did not mount" in problem
+    assert preflight.check_offers(cohost, hosted, {**env, "INTEL_MPP_CHAIN_ID": "42431"}) == []
+    del env["INTEL_PAY_TO"]
+    assert preflight.check_offers(cohost, hosted, env) == []

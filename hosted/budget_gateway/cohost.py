@@ -485,36 +485,11 @@ def intel_from_env(
             schemas = {p.name: p.read_bytes() for p in schema_dir.glob("*.json")}
         settings = task_app = None
         if e.get("INTEL_PAY_TO"):
-            mod = sys.modules.get("web_read_service") or _load(
-                "web_read_service", HOSTED_DIR.parent / "web_read" / "service.py"
-            )
-            origin = hosted_settings.public_base_url.removesuffix(PREFIX)
-            e.setdefault("INTEL_RESOURCE_URL", f"{origin}{INTEL_PREFIX}/v1/address")
-            e["INTEL_MOUNT_PREFIX"] = INTEL_PREFIX
-            e.setdefault("INTEL_NETWORK", hosted_settings.x402_network)
-            e.setdefault("INTEL_X402", "0")
-            e.setdefault("INTEL_PRICE_USD", "0.01")
-            e.setdefault("INTEL_ALLOW_GET", "1")
-            e.setdefault("INTEL_DATA_DIR", str(root))
-            settings = mod.Settings.from_env(e, prefix="INTEL_")
-            if settings.x402:
-                taken = {
-                    a.lower()
-                    for a in (hosted_settings.x402_pay_to, e.get("READ_PAY_TO"),
-                              e.get("SEARCH_PAY_TO"), e.get("WEB_SEARCH_PAY_TO"),
-                              e.get("FINDER_X402_PAY_TO"), e.get("PKG_X402_PAY_TO"),
-                              e.get("DOMAIN_X402_PAY_TO"), e.get("JOBS_X402_PAY_TO"),
-                              e.get("JOBSEARCH_X402_PAY_TO"), e.get("TECH_X402_PAY_TO"),
-                              e.get("CONTACTS_X402_PAY_TO"), e.get("ROBUST_X402_PAY_TO"))
-                    if a
-                }  # fmt: skip
-                if settings.x402_recipient.lower() in taken:
-                    raise RuntimeError("INTEL_X402=1 needs its own INTEL_X402_PAY_TO")
-            credits_n = int(Decimal(settings.price_usd) * 1000)
-            task = dataclasses.replace(
-                intel.intel_task(mod, _intel_retry_secret(e), store), credits_per_result=credits_n
-            )
-            task_app = mod.create_app(settings, task=task, credits=credits)
+            # A wrong payment setting leaves the paid route off, never the free index.
+            try:
+                settings, task_app = _intel_paid(e, hosted_settings, intel, store, root, credits)
+            except Exception:
+                log.exception("Address Intelligence (paid) not mounted: configuration error")
         app = intel.intel_app(task_app, store, secret.encode() if secret else None,
                               INTEL_PREFIX, schemas, usage,
                               operator_token=e.get("BG_OPERATOR_TOKEN") or None)  # fmt: skip
@@ -522,6 +497,43 @@ def intel_from_env(
     except Exception:
         log.exception("Machine Economy Intelligence not mounted: configuration error")
         return None
+
+
+def _intel_paid(
+    e: dict[str, str], hosted_settings: Any, intel: Any, store: Any, root: Path, credits: Any
+) -> tuple[Any, Any]:
+    """(settings, app) of the paid address profile. Raises on any invalid payment setting."""
+    mod = sys.modules.get("web_read_service") or _load(
+        "web_read_service", HOSTED_DIR.parent / "web_read" / "service.py"
+    )
+    origin = hosted_settings.public_base_url.removesuffix(PREFIX)
+    e.setdefault("INTEL_RESOURCE_URL", f"{origin}{INTEL_PREFIX}/v1/address")
+    e["INTEL_MOUNT_PREFIX"] = INTEL_PREFIX
+    e.setdefault("INTEL_NETWORK", hosted_settings.x402_network)
+    e.setdefault("INTEL_X402", "0")
+    e.setdefault("INTEL_PRICE_USD", "0.01")
+    e.setdefault("INTEL_ALLOW_GET", "1")
+    e.setdefault("INTEL_DATA_DIR", str(root))
+    settings = mod.Settings.from_env(e, prefix="INTEL_")
+    if settings.x402:
+        taken = {
+            a.lower()
+            for a in (hosted_settings.x402_pay_to, e.get("READ_PAY_TO"),
+                      e.get("SEARCH_PAY_TO"), e.get("WEB_SEARCH_PAY_TO"),
+                      e.get("FINDER_X402_PAY_TO"), e.get("PKG_X402_PAY_TO"),
+                      e.get("DOMAIN_X402_PAY_TO"), e.get("JOBS_X402_PAY_TO"),
+                      e.get("JOBSEARCH_X402_PAY_TO"), e.get("TECH_X402_PAY_TO"),
+                      e.get("CONTACTS_X402_PAY_TO"), e.get("ROBUST_X402_PAY_TO"))
+            if a
+        }  # fmt: skip
+        if settings.x402_recipient.lower() in taken:
+            raise RuntimeError("INTEL_X402=1 needs its own INTEL_X402_PAY_TO")
+    credits_n = int(Decimal(settings.price_usd) * 1000)
+    task = dataclasses.replace(
+        intel.intel_task(mod, _intel_retry_secret(e), store), credits_per_result=credits_n
+    )
+    task_app = mod.create_app(settings, task=task, credits=credits)
+    return settings, task_app
 
 
 def _intel_retry_secret(e: dict[str, str]) -> bytes:
