@@ -1,0 +1,20 @@
+{
+ "snapshot_id": "2026-11-27",
+ "window": {
+  "start": "2026-10-28T00:00:00+00:00",
+  "days": 30
+ },
+ "sources": [
+  {
+   "rail": "x402-base",
+   "source": "AWS Public Blockchain Data, v1.1/sonarx/base (transactions, transfers)",
+   "url": "https://registry.opendata.aws/aws-public-blockchain/",
+   "facilitator_list_sha256": "18f90aeada97a62767c1b82de77ffb7ab555d360efaeae586afd6402a480efe2"
+  },
+  {
+   "rail": "mpp-tempo",
+   "source": "Tempo public JSON-RPC",
+   "url": "https://rpc.tempo.xyz"
+  }
+ ]
+}
