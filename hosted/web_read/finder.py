@@ -36,8 +36,10 @@ from pydantic import BaseModel, Field, WithJsonSchema, field_validator
 
 BAZAAR_RESOURCES = "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources"
 PAGE = 1000
-MAX_PAGES = 100  # bound on one refresh (the catalog held ~40k resources in Nov 2026)
+MAX_PAGES = 200  # bound on one refresh (the catalog held ~93k resources in Dec 2026)
 REFRESH_S = 6 * 3600
+RETRY_EMPTY_S = 60  # wait after a failed refresh, nothing loaded (callers are told a minute)
+RETRY_STALE_S = 900  # wait after a failed refresh while an older catalog is still served
 DESC_CHARS = 400
 # Listed only when at least this many distinct wallets paid it in 30 days: one payer is often the
 # seller's own test, and it keeps the in-memory catalog small (~10k of ~40k resources, Nov 2026).
@@ -204,6 +206,7 @@ class Catalog:
         self.entries: list[Entry] = []
         self.as_of: float | None = None
         self._task: asyncio.Task[None] | None = None
+        self._failed_at: float | None = None
 
     async def load(self) -> None:
         if self._source is _bazaar_page:  # one connection pool for the whole refresh
@@ -230,16 +233,23 @@ class Catalog:
         release_memory()  # the previous catalog and the parsed pages
 
     def ensure_fresh(self) -> None:
-        """Start a background refresh if the catalog is missing or stale (never blocks)."""
-        stale = self.as_of is None or time.time() - self.as_of > self._refresh_s
+        """Start a background refresh if the catalog is missing or stale (never blocks). After a
+        failed one, wait before trying again: each attempt can be ~90 pages."""
+        now = time.time()
+        stale = self.as_of is None or now - self.as_of > self._refresh_s
+        wait = RETRY_EMPTY_S if self.as_of is None else RETRY_STALE_S
+        if self._failed_at is not None and now - self._failed_at < wait:
+            return
         if stale and (self._task is None or self._task.done()):
             self._task = asyncio.get_running_loop().create_task(self._refresh())
 
     async def _refresh(self) -> None:
+        before = self.as_of
         try:
             await self.load()
         except Exception:  # noqa: BLE001 - keep serving the previous catalog
             pass
+        self._failed_at = time.time() if self.as_of == before else None
 
 
 async def _bazaar_page(offset: int, client: Any = None) -> list[dict[str, Any]]:

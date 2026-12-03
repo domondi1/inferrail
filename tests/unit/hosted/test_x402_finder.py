@@ -438,6 +438,48 @@ def test_catalog_memory_per_entry_stays_small():
     assert held / len(cat.entries) < BUDGET, f"{held / len(cat.entries):.0f} bytes per entry"
 
 
+def test_a_failing_catalog_is_retried_after_a_wait_not_on_every_request(monkeypatch):
+    now, calls, up = [1_000_000.0], [], []
+    monkeypatch.setattr(finder.time, "time", lambda: now[0])
+
+    async def source(offset):
+        calls.append(offset)
+        if not up:
+            raise RuntimeError("down")
+        return ITEMS if offset == 0 else []
+
+    async def requests(cat, n=20):
+        for _ in range(n):
+            cat.ensure_fresh()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+    async def scenario():
+        cat = finder.Catalog(source)
+        await requests(cat)
+        assert len(calls) == 1 and cat.as_of is None
+        now[0] += finder.RETRY_EMPTY_S  # nothing loaded: a minute later it tries again
+        await requests(cat)
+        assert len(calls) == 2
+        up.append(1)
+        now[0] += finder.RETRY_EMPTY_S
+        await requests(cat)
+        assert cat.entries and cat.as_of == now[0]
+        loaded = len(calls)
+        up.clear()
+        now[0] += finder.REFRESH_S + 1  # stale and failing: the old catalog is kept, longer wait
+        await requests(cat)
+        assert len(calls) == loaded + 1 and cat.entries
+        now[0] += finder.RETRY_EMPTY_S
+        await requests(cat)
+        assert len(calls) == loaded + 1
+        now[0] += finder.RETRY_STALE_S
+        await requests(cat)
+        assert len(calls) == loaded + 2
+
+    asyncio.run(scenario())
+
+
 def test_a_refresh_from_the_bazaar_uses_one_client_and_releases_memory(monkeypatch):
     import httpx
 
