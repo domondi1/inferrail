@@ -13,6 +13,7 @@ import asyncio
 import io
 import re
 import threading
+import time
 from datetime import datetime
 from typing import Any
 
@@ -55,8 +56,11 @@ def _clean(value: Any, limit: int = 1000) -> str | None:
     return value[:limit] or None
 
 
-def parse(body: bytes, max_pages: int = MAX_PAGES) -> tuple[str, str, dict[str, Any]]:
-    """(title, text, metadata fields) of a PDF. Raises Unreadable."""
+def parse(
+    body: bytes, max_pages: int = MAX_PAGES, deadline: float | None = None
+) -> tuple[str, str, dict[str, Any]]:
+    """(title, text, metadata fields) of a PDF. Raises Unreadable, also once `deadline` (a
+    `time.monotonic()` value) has passed: checked between pages, so an abandoned parse stops."""
     try:
         reader = pypdf.PdfReader(io.BytesIO(body))
         if reader.is_encrypted and not reader.decrypt(""):
@@ -64,6 +68,8 @@ def parse(body: bytes, max_pages: int = MAX_PAGES) -> tuple[str, str, dict[str, 
         total = len(reader.pages)
         texts = []
         for page in reader.pages[:max_pages]:
+            if deadline is not None and time.monotonic() > deadline:
+                raise Unreadable("timeout")
             text = (page.extract_text() or "").strip()
             if text:
                 texts.append(text)
@@ -89,13 +95,15 @@ def parse(body: bytes, max_pages: int = MAX_PAGES) -> tuple[str, str, dict[str, 
 
 
 async def parse_async(body: bytes) -> tuple[str, str, dict[str, Any]]:
-    """`parse` in a worker thread, at most PARSE_SLOTS at once, within PARSE_TIMEOUT_S."""
+    """`parse` in a worker thread, at most PARSE_SLOTS at once, within PARSE_TIMEOUT_S * 2. A
+    parse nobody waits for any more stops at its next page, instead of holding a slot and memory."""
+    deadline = time.monotonic() + PARSE_TIMEOUT_S * 2
 
     def run() -> tuple[str, str, dict[str, Any]]:
         if not _slots.acquire(timeout=PARSE_TIMEOUT_S):
             raise Unreadable("busy")
         try:
-            return parse(body)
+            return parse(body, deadline=deadline)
         finally:
             _slots.release()
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -185,3 +186,45 @@ def test_decompression_is_capped():
     config = pypdf.get_configuration()
     assert config.zlib_maximum_output_length <= pdf.DECOMPRESS_MAX
     assert config.maximum_declared_stream_length <= pdf.DECOMPRESS_MAX
+
+
+def test_a_parse_past_its_deadline_stops_between_pages():
+    doc = make_pdf([f"page {i}" for i in range(6)])
+    with pytest.raises(pdf.Unreadable, match="timeout"):
+        pdf.parse(doc, deadline=time.monotonic() - 1)
+    _, content, _ = pdf.parse(doc, deadline=time.monotonic() + 60)
+    assert "page 5" in content  # inside its deadline nothing changes
+
+
+def test_an_abandoned_parse_frees_its_slot(monkeypatch):
+    """The request gives up at the time limit; the worker must not go on reading pages."""
+    read: list[int] = []
+
+    class Page:
+        def extract_text(self):
+            read.append(1)
+            time.sleep(0.02)
+            return "x"
+
+    class Reader:
+        is_encrypted = False
+        pages = [Page()] * 50
+        metadata = None
+
+        def __init__(self, *_):
+            pass
+
+    monkeypatch.setattr(pdf.pypdf, "PdfReader", Reader)
+    monkeypatch.setattr(pdf, "PARSE_TIMEOUT_S", 0.1)
+
+    async def go():
+        with pytest.raises(pdf.Unreadable, match="timeout"):
+            await pdf.parse_async(b"")
+        await asyncio.sleep(0.2)
+        stopped_at = len(read)
+        await asyncio.sleep(0.2)
+        return stopped_at
+
+    assert asyncio.run(go()) == len(read) < 50
+    assert pdf._slots.acquire(timeout=1)
+    pdf._slots.release()
