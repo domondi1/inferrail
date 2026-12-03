@@ -35,6 +35,11 @@ Origin: https://inferrail-cost-gateway.onrender.com
   resources with at least two reported payers; text relevance weighted by unique 30-day
   payers. Six-hour refresh target; inspect catalog_as_of. Selective coverage, no quality guarantee.
   Guide: https://inferrail-cost-gateway.onrender.com/find/llms.txt
+- Robust Read, $0.009 per delivered result (developer preview, x402 on Base or MPP on Tempo):
+  POST /robust/v1/read with {"url":"https://...","request_id":"robust-1"}. For pages a plain
+  read can't get (refused, or empty without JavaScript), npm and Stack Overflow URLs. Reports
+  `method` and `complete`. Failures are free; robots.txt refusals and bot checks aren't bypassed.
+  Guide: https://inferrail-cost-gateway.onrender.com/robust/llms.txt
 
 ## First request: no purchase
 
