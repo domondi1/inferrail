@@ -139,6 +139,7 @@ def check_live() -> list[str]:
                                          "version": "4.17.20"}]},
         "domain-check": {"domain": "example.com"},
         "finder": {"need": "read a public web page"},
+        "robust-read": {"url": "https://example.com/"},
     }
     errors: list[str] = []
     for product in catalog["products"]:

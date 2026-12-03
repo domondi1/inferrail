@@ -140,6 +140,73 @@
       ]
     },
     {
+      "id": "robust-read",
+      "name": "Robust Read",
+      "customer_problem": "Some pages are blocked, empty without JavaScript, or better read from an official interface.",
+      "customer_outcome": "Page content as Markdown by the cheapest legitimate method that works, with the method, completeness and source reported.",
+      "implementation": "merged",
+      "deployment": "live",
+      "availability": "live_commercial",
+      "maturity": "developer_preview",
+      "endpoint": "/robust/v1/read",
+      "price_usd": "0.009",
+      "billing_unit": "delivered result",
+      "payment_methods": [
+        "api_key_credits",
+        "x402_base_usdc",
+        "mpp_tempo"
+      ],
+      "guarantees": "Charged on successful delivery; structured refusals are uncharged.",
+      "limitations": "Not every page can be read. robots.txt, private addresses and bot checks are respected, never bypassed; some results are partial (complete: false).",
+      "evidence": [
+        "https://inferrail-cost-gateway.onrender.com/robust/v1/read",
+        "https://inferrail-cost-gateway.onrender.com/robust/llms.txt",
+        "https://inferrail-cost-gateway.onrender.com/robust/credits/v1/read"
+      ],
+      "verification": "Unpaid HTTP 402 challenge; API-key route returns HTTP 401 with 9 credits/$0.009.",
+      "verified_at": "2026-12-03",
+      "prominence": "supporting",
+      "channels": [
+        "direct_http",
+        "mcp_remote"
+      ],
+      "credits_endpoint": "/robust/credits/v1/read",
+      "credits_per_result": 9
+    },
+    {
+      "id": "address-intelligence",
+      "name": "Address Intelligence",
+      "customer_problem": "Agents and operators need the payment history of a Base address they may transact with.",
+      "customer_outcome": "Historical x402 payment profile of one Base address: observed role, filtered activity, counterparties, measured patterns and data age.",
+      "implementation": "merged",
+      "deployment": "live",
+      "availability": "live_commercial",
+      "maturity": "developer_preview",
+      "endpoint": "/intel/v1/address",
+      "price_usd": "0.01",
+      "billing_unit": "delivered profile",
+      "payment_methods": [
+        "api_key_credits",
+        "x402_base_usdc",
+        "mpp_tempo"
+      ],
+      "guarantees": "Charged on successful delivery; unobserved addresses are answered free.",
+      "limitations": "Data runs 7 to 14 days behind; snapshots older than 21 days are refused. Not a credit, security, sanctions or legitimacy verdict. No production paid delivery has been verified yet.",
+      "evidence": [
+        "https://inferrail-cost-gateway.onrender.com/intel/v1/address",
+        "https://inferrail-cost-gateway.onrender.com/intel/llms.txt",
+        "https://inferrail-cost-gateway.onrender.com/intel/credits/v1/address"
+      ],
+      "verification": "Unpaid HTTP 402 challenge with x402 Base and MPP Tempo offers; API-key route returns HTTP 401 with 10 credits/$0.01. No purchase was made.",
+      "verified_at": "2026-12-03",
+      "prominence": "supporting",
+      "channels": [
+        "direct_http"
+      ],
+      "credits_endpoint": "/intel/credits/v1/address",
+      "credits_per_result": 10
+    },
+    {
       "id": "hosted",
       "name": "Inferrail Hosted",
       "availability": "live_commercial",
