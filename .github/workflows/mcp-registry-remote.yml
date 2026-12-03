@@ -1,7 +1,7 @@
 name: MCP Registry (remote paid tools)
 
-# Publishes mcp/<entry>/server.json (a hosted, paid MCP tool: web-read's `read_page` or
-# robust-read's `robust_read`) to the official MCP Registry. Manual only. Before publishing it
+# Publishes mcp/<entry>/server.json (a hosted, paid MCP tool: web-read's `read_page`,
+# robust-read's `robust_read` or address-intelligence's `address_intelligence`) to the official MCP Registry. Manual only. Before publishing it
 # checks that the remote really answers MCP `initialize` and lists the entry's tool, so the
 # registry never gets an entry that doesn't work.
 # Authenticates with GitHub OIDC (the registry's documented CI method for io.github.domondi1/*
@@ -13,7 +13,7 @@ on:
       entry:
         description: Which remote tool to publish
         type: choice
-        options: [web-read, robust-read]
+        options: [web-read, robust-read, address-intelligence]
         default: web-read
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
 
       - name: The remote answers MCP and lists the entry's tool
         run: |
-          case "$ENTRY" in web-read) tool=read_page ;; robust-read) tool=robust_read ;; *) exit 1 ;; esac
+          case "$ENTRY" in web-read) tool=read_page ;; robust-read) tool=robust_read ;; address-intelligence) tool=address_intelligence ;; *) exit 1 ;; esac
           url=$(python3 -c "import json;print(json.load(open('mcp/$ENTRY/server.json'))['remotes'][0]['url'])")
           hdr=(-H 'accept: application/json, text/event-stream' -H 'content-type: application/json')
           init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"registry-preflight","version":"1"}}}'
