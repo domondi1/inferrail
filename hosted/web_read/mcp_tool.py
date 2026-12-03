@@ -15,10 +15,13 @@ delivered at most once: presenting it again returns the stored result without fe
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 TOOL_NAME = "read_page"
 # Matches mcp/web-read/server.json (the MCP Registry entry for this remote server).
@@ -165,14 +168,12 @@ def build(
         version=SERVER_VERSION,
     )
 
-    async def read_page(url: str, ctx: Context, request_id: str | None = None) -> CallToolResult:
-        """Read one public web page as clean markdown. Paid per delivered page over x402."""
+    async def call(args: dict[str, Any], ctx: Any) -> CallToolResult:
         meta_obj = ctx.request_context.meta
         if hasattr(meta_obj, "model_dump"):
             meta = meta_obj.model_dump(by_alias=True, exclude_none=True)
         else:  # MCP 2.x hands `_meta` over as a plain mapping
             meta = dict(meta_obj or {})
-        args = {"url": url, **({"request_id": request_id} if request_id else {})}
         wrapped = await paid()
         result = await wrapped(args, {"_meta": meta, "toolName": tool_name})
         return CallToolResult(
@@ -182,12 +183,35 @@ def build(
             _meta=result.meta or None,
         )
 
+    async def read_page(url: str, ctx: Context, request_id: str | None = None) -> CallToolResult:
+        """Read one public web page as clean markdown. Paid per delivered page over x402."""
+        return await call({"url": url, **({"request_id": request_id} if request_id else {})}, ctx)
+
     # Real types, not postponed strings: MCPServer reads them to build the tool's input schema
     # and to inject the request context (which carries the x402 payment in `_meta`).
     read_page.__annotations__ = {
         "url": str, "ctx": Context, "request_id": str | None, "return": CallToolResult,
     }  # fmt: skip
-    mcp.add_tool(read_page, name=tool_name, description=tool_description)
+    tool: Any = read_page
+    fields = task.request_model.model_fields
+    if "url" not in fields:  # not a page reader: the inputs are the task's own request fields
+
+        async def tool(**kwargs: Any) -> CallToolResult:
+            ctx = kwargs.pop("ctx")
+            return await call({k: v for k, v in kwargs.items() if v is not None}, ctx)
+
+        keyword = inspect.Parameter.KEYWORD_ONLY
+        params = [inspect.Parameter("ctx", keyword, annotation=Context)] + [
+            inspect.Parameter(
+                name, keyword,
+                default=inspect.Parameter.empty if f.is_required() else f.default,
+                annotation=Annotated[f.annotation, Field(description=f.description)],
+            )
+            for name, f in fields.items()
+        ]  # fmt: skip
+        tool.__signature__ = inspect.Signature(params, return_annotation=CallToolResult)
+        tool.__annotations__ = {p.name: p.annotation for p in params} | {"return": CallToolResult}
+    mcp.add_tool(tool, name=tool_name, description=tool_description)
     return mcp
 
 
