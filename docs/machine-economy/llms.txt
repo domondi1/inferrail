@@ -13,7 +13,7 @@
 - JSON Schema: https://tryinferrail.com/machine-economy/schema/index-v3.json
 - Methodology: https://tryinferrail.com/machine-economy/methodology.md
 - Paper (not peer reviewed): https://tryinferrail.com/machine-economy/paper.md
-- Live endpoint, once activated: GET https://inferrail-cost-gateway.onrender.com/intel/v1/index
+- Live endpoint (free, latest uploaded snapshot): GET https://inferrail-cost-gateway.onrender.com/intel/v1/index
 
 ## Read it correctly
 
@@ -34,4 +34,4 @@ rail (x402 on Base or MPP on Tempo); only Base addresses are profiled. The price
 offer. Addresses with no observed activity, or too little to profile, are answered free before any
 offer. Use it for background on an established counterparty, not to judge a new or recently changed
 one. Not a credit, security, sanctions or legitimacy verdict.
-Guide: https://inferrail-cost-gateway.onrender.com/intel/llms.txt
+Guide, served once it is live: https://inferrail-cost-gateway.onrender.com/intel/llms.txt

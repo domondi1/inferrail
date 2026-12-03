@@ -48,7 +48,8 @@ Production contracts override this dated inventory.
 **Open Machine Economy Index** (free, CC BY 4.0): an aggregate, append-only index of observable
 x402 (Base) and MPP (Tempo) machine payments, reported gross and after conservative filtering, 7 to 14
 days behind, recomputable from the chain, with methodology and paper at
-[tryinferrail.com/machine-economy](https://tryinferrail.com/machine-economy/). Its paid companion,
+[tryinferrail.com/machine-economy](https://tryinferrail.com/machine-economy/) and the latest uploaded
+snapshot at `GET https://inferrail-cost-gateway.onrender.com/intel/v1/index`. Its paid companion,
 **Address Intelligence** (`GET /intel/v1/address/0x...`, one Base address's historical x402 payment profile), is
 rolling out: it is live when it appears in the production OpenAPI.
 

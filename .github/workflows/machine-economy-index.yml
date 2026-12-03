@@ -38,7 +38,9 @@ jobs:
       - name: Collect, summarize and build
         id: build
         run: |
-          echo "snapshot=$(python -m hosted.machine_intel.refresh raw out)" >> "$GITHUB_OUTPUT"
+          # Assigned first: inside echo, a failed refresh would still exit 0 and the run would pass.
+          snapshot="$(python -m hosted.machine_intel.refresh raw out)"
+          echo "snapshot=$snapshot" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/save@v6
         if: always()
         with:
@@ -48,7 +50,7 @@ jobs:
         if: steps.build.outputs.snapshot != ''
         run: |
           python scripts/build_machine_economy_pages.py
-          python -m pip install --quiet pytest pytest-asyncio jsonschema
+          python -m pip install --quiet -e . pytest pytest-asyncio jsonschema
           python -m pytest -q tests/unit/test_machine_economy_data.py
       - name: Open a pull request
         if: steps.build.outputs.snapshot != ''
@@ -56,14 +58,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SNAPSHOT: ${{ steps.build.outputs.snapshot }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "machine-economy/$SNAPSHOT"
-          git add docs/machine-economy
-          git commit -m "Machine economy index: snapshot $SNAPSHOT"
-          git push origin "machine-economy/$SNAPSHOT"
-          gh pr create --title "Machine economy index: snapshot $SNAPSHOT" \
-            --body "Rebuilt from public chain data by the weekly refresh. Compare the totals with the previous snapshot before merging."
+          branch="machine-economy/$SNAPSHOT"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "Branch $branch already exists; leaving it as it is."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -b "$branch"
+            git add docs/machine-economy
+            git commit -m "Machine economy index: snapshot $SNAPSHOT"
+            git push origin "$branch"
+          fi
+          # A branch with no pull request (an earlier run stopped here) still gets one.
+          existing="$(gh pr list --head "$branch" --state all --json number --jq length)"
+          if [ "$existing" = 0 ]; then
+            gh pr create --head "$branch" --title "Machine economy index: snapshot $SNAPSHOT" \
+              --body "Rebuilt from public chain data by the weekly refresh. Compare the totals with the previous snapshot before merging."
+          fi
       - name: Upload address profiles
         if: steps.build.outputs.snapshot != ''
         env:
