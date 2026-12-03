@@ -203,7 +203,8 @@ Both modes offer `read_page`, `read_pages`, `check_packages` and `lookup_domain`
 (default $0.10). It enforces that server's daily spending record, persisted locally across
 restarts; it is not an account-wide cap across independent clients. Treat client config as
 secret. Published **[Desktop extension 0.3.2](https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.3.2)**
-offers secure client configuration. MCP Registry Web Read entry **1.2.2** is published.
+offers secure client configuration. MCP Registry entries **1.2.2** are published for Web Read,
+Robust Read and Address Intelligence.
 
 **Read-only gateway MCP is separate:** `inferrail mcp` provides `get_spend` and `get_health`;
 it cannot purchase pages, execute paid tools or run inference.
