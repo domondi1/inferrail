@@ -488,6 +488,15 @@ def test_a_catalog_over_the_entry_limit_keeps_the_most_paid(monkeypatch):
     assert len(_catalog(items).entries) == 6  # below the limit nothing is dropped
 
 
+def test_the_entry_limit_keeps_every_host_before_a_big_hosts_long_tail(monkeypatch):
+    big = [_item(f"https://big.test/{p}", "web page", p) for p in range(50, 90)]
+    small = [_item(f"https://new{i}.test/", "web page", 2) for i in range(5)]
+    monkeypatch.setattr(finder, "MAX_ENTRIES", 8)
+    kept = _catalog(big + small).entries
+    assert sum("new" in e.url for e in kept) == 5  # no small provider is dropped
+    assert sorted(e.payers for e in kept if "big" in e.url) == [87, 88, 89]
+
+
 def test_a_refresh_from_the_bazaar_uses_one_client_and_releases_memory(monkeypatch):
     import httpx
 

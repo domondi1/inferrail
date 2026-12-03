@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, WithJsonSchema, field_validator
 BAZAAR_RESOURCES = "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources"
 PAGE = 1000
 MAX_PAGES = 200  # bound on one refresh (the catalog held ~93k resources in Dec 2026)
-MAX_ENTRIES = 60_000  # bound on what stays in memory (~19k in Dec 2026); the least paid go first
+MAX_ENTRIES = 60_000  # bound on what stays in memory (~19k in Dec 2026); see _trim
 REFRESH_S = 6 * 3600
 RETRY_EMPTY_S = 60  # wait after a failed refresh, nothing loaded (callers are told a minute)
 RETRY_STALE_S = 900  # wait after a failed refresh while an older catalog is still served
@@ -196,11 +196,20 @@ def entries_from_item(item: dict[str, Any]) -> list[Entry]:
     return out
 
 
-def _keep_most_paid(entries: list[Entry]) -> None:
-    """Trim the list in place to MAX_ENTRIES, dropping the fewest payers first."""
-    if len(entries) > MAX_ENTRIES:
-        entries.sort(key=lambda e: e.payers or 0, reverse=True)
-        del entries[MAX_ENTRIES:]
+def _trim(entries: list[Entry]) -> None:
+    """Trim the list in place to MAX_ENTRIES: every host's most paid listing first, then every
+    host's second, and so on, so a small or new provider isn't dropped for a big one's long tail."""
+    if len(entries) <= MAX_ENTRIES:
+        return
+    entries.sort(key=lambda e: e.payers or 0, reverse=True)
+    seen: dict[str, int] = {}
+    order = []
+    for i, e in enumerate(entries):
+        host = e.url.split("/", 3)[2].lower()
+        order.append((seen.get(host, 0), i))
+        seen[host] = seen.get(host, 0) + 1
+    order.sort()
+    entries[:] = [entries[i] for _, i in order[:MAX_ENTRIES]]
 
 
 class Catalog:
@@ -234,10 +243,10 @@ class Catalog:
                 entries.extend(entries_from_item(item))
             del items  # the parsed page (~3 MB of JSON) is garbage from here on
             if len(entries) > MAX_ENTRIES * 5 // 4:  # in batches: sorting on every page is slow
-                _keep_most_paid(entries)
+                _trim(entries)
             if count < PAGE:
                 break
-        _keep_most_paid(entries)
+        _trim(entries)
         if entries:  # a failed or empty refresh keeps the previous catalog
             self.entries, self.as_of = entries, time.time()
         del entries
