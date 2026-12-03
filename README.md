@@ -51,7 +51,7 @@ days behind, recomputable from the chain, with methodology and paper at
 [tryinferrail.com/machine-economy](https://tryinferrail.com/machine-economy/) and the latest uploaded
 snapshot at `GET https://inferrail-cost-gateway.onrender.com/intel/v1/index`. Its paid companion,
 **Address Intelligence** (`GET /intel/v1/address/0x...`, one Base address's historical x402 payment profile), is
-rolling out: it is live when it appears in the production OpenAPI.
+a developer preview on sale at **$0.01 per delivered profile** (x402 on Base or MPP on Tempo).
 
 Package/Domain credit routes are live: `POST /pkg/credits/v1/check` and
 `POST /domain/credits/v1/lookup`, the same workspace key and 2 credits per delivery.
