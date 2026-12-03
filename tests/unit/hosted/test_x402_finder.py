@@ -480,6 +480,14 @@ def test_a_failing_catalog_is_retried_after_a_wait_not_on_every_request(monkeypa
     asyncio.run(scenario())
 
 
+def test_a_catalog_over_the_entry_limit_keeps_the_most_paid(monkeypatch):
+    monkeypatch.setattr(finder, "MAX_ENTRIES", 3)
+    items = [_item(f"https://x{p}.test/", "web page", p) for p in (5, 2, 90, 7, 40, 3)]
+    assert sorted(e.payers for e in _catalog(items).entries) == [7, 40, 90]
+    monkeypatch.setattr(finder, "MAX_ENTRIES", 100)
+    assert len(_catalog(items).entries) == 6  # below the limit nothing is dropped
+
+
 def test_a_refresh_from_the_bazaar_uses_one_client_and_releases_memory(monkeypatch):
     import httpx
 
