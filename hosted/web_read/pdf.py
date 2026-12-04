@@ -23,6 +23,10 @@ MAX_PAGES = 50
 DECOMPRESS_MAX = 20_000_000  # bytes of output per stream (pypdf's default is 75 MB)
 PARSE_TIMEOUT_S = 20.0
 PARSE_SLOTS = 2
+# Decoded drawing instructions one page may make the parser walk, embedded drawings counted each
+# time they are drawn. Parse time grows faster than this size and cannot be interrupted inside a
+# page; real pages measured up to about 1 MB. A page over it is skipped, with a note.
+PAGE_WORK_MAX = 2_000_000
 
 # pypdf 7 limits are set through its Configuration (the old module constants raise there).
 _LIMITS = ("maximum_declared_stream_length", "array_based_stream_maximum_output_length",
@@ -41,6 +45,64 @@ _slots = threading.BoundedSemaphore(PARSE_SLOTS)
 
 class Unreadable(Exception):
     """The bytes aren't a PDF we can read (broken, encrypted, or over a limit)."""
+
+
+_DRAW = re.compile(rb"/([^\s/\[\]()<>{}%]+)\s+Do\b")
+
+
+def _work(data: bytes, resources: Any, limit: int, seen: dict[int, int], depth: int = 0) -> int:
+    """Bytes the parser would walk for `data`: itself plus each embedded drawing (form) times the
+    number of times it is drawn, nested ones included. Stops counting once past `limit`."""
+    total = len(data)
+    if total > limit or depth > 10:
+        return limit + 1
+    try:
+        forms = resources.get_object().get("/XObject") if resources is not None else None
+        forms = forms.get_object() if forms is not None else {}
+    except Exception:  # noqa: BLE001 - broken resources draw nothing
+        forms = {}
+    for name, count in _counts(data).items():
+        ref = forms.get("/" + name)
+        if ref is None:
+            continue
+        form = ref.get_object()
+        if form.get("/Subtype") != "/Form":
+            continue
+        key = id(form)
+        if key not in seen:
+            seen[key] = limit + 1  # a form that draws itself counts as too much
+            seen[key] = _work(form.get_data(), form.get("/Resources"), limit, seen, depth + 1)
+        total += count * seen[key]
+        if total > limit:
+            return limit + 1
+    return total
+
+
+def _counts(data: bytes) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for match in _DRAW.finditer(data):
+        name = match.group(1).decode("latin-1")
+        counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def _page_work(page: Any, limit: int) -> int:
+    """`_work` for one page. A page whose structure this can't follow counts as 0, so it is read
+    as before; a stream over the decompression limit still raises, as extracting it would."""
+    try:
+        contents = page.get("/Contents")
+        if contents is None:
+            return 0
+        contents = contents.get_object()
+        streams = contents if isinstance(contents, list) else [contents]
+        data = b""
+        for stream in streams:
+            data += stream.get_object().get_data() + b"\n"
+            if len(data) > limit:
+                return limit + 1
+        return _work(data, page.get("/Resources"), limit, {})
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return 0
 
 
 def _iso(value: Any) -> str | None:
@@ -66,10 +128,13 @@ def parse(
         if reader.is_encrypted and not reader.decrypt(""):
             raise Unreadable("encrypted")
         total = len(reader.pages)
-        texts = []
+        texts, skipped = [], 0
         for page in reader.pages[:max_pages]:
             if deadline is not None and time.monotonic() > deadline:
                 raise Unreadable("timeout")
+            if _page_work(page, PAGE_WORK_MAX) > PAGE_WORK_MAX:
+                skipped += 1
+                continue
             text = (page.extract_text() or "").strip()
             if text:
                 texts.append(text)
@@ -79,6 +144,8 @@ def parse(
     except Exception as exc:  # noqa: BLE001 - any parser failure is a free refusal
         raise Unreadable(type(exc).__name__) from exc
     content = "\n\n".join(texts)
+    if content and skipped:
+        content += f"\n\n[{skipped} page(s) with too much drawing content were not read.]"
     if content and total > max_pages:
         content += f"\n\n[Only the first {max_pages} of {total} pages were read.]"
     first_line = next((ln.strip() for ln in content.splitlines() if ln.strip()), "")

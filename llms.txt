@@ -93,7 +93,7 @@ Do not put keys in URLs, source control, browser application code or analytics.
   charge and lists failures. API-key SDK readPages instead reads pages individually and
   charges delivered ones even if others fail. Do not treat these as the same contract.
 - Web Read accepts public HTTP(S), ports 80/443, honoring robots.txt on every fetch. HTML/text
-  max 2 MB; PDF max 5 MB, first 50 pages. PDF text layer only, no OCR. No JavaScript execution,
+  max 2 MB; PDF max 5 MB, first 50 pages (a page with over 2 MB of drawing instructions is skipped, with a note). PDF text layer only, no OCR. No JavaScript execution,
   bot-wall bypass, login or paywall bypass. Three redirects; 15-second fetch timeout per request.
   Inspect extracted content: a JavaScript page can return a thin shell.
 - Web Read 422: unsupported/private URL, robots refusal, missing source, unreadable/oversized

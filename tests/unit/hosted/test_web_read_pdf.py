@@ -228,3 +228,70 @@ def test_an_abandoned_parse_frees_its_slot(monkeypatch):
     assert asyncio.run(go()) == len(read) < 50
     assert pdf._slots.acquire(timeout=1)
     pdf._slots.release()
+
+
+def _drawing_pdf(page: bytes, form: bytes | None = None, self_drawing: bool = False) -> bytes:
+    """One page whose content is `page`, optionally with a form XObject /X0 holding `form`."""
+    font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    res = (
+        b"<< /Font << /F1 3 0 R >>"
+        + (b" /XObject << /X0 5 0 R >>" if form is not None else b"")
+        + b" >>"
+    )
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>", font,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources "
+            + res + b" >>"]  # fmt: skip
+    form_res = (
+        b"<< /Font << /F1 3 0 R >> /XObject << /X0 5 0 R >> >>"
+        if self_drawing
+        else b"<< /Font << /F1 3 0 R >> >>"
+    )
+    form = form or b""
+    objs.append(b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources " + form_res
+                + b" /Length %d >>\nstream\n" % len(form) + form + b"\nendstream")  # fmt: skip
+    objs.append(b"<< /Length %d >>\nstream\n" % len(page) + page + b"\nendstream")
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for i, obj in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, xref)
+    return bytes(out)
+
+
+def test_a_page_with_too_much_drawing_content_is_skipped_with_a_note(monkeypatch):
+    monkeypatch.setattr(pdf, "PAGE_WORK_MAX", 2000)
+    doc = make_pdf(["first page", "x" * 3000, "last page"])
+    _, content, _ = pdf.parse(doc)
+    assert "first page" in content and "last page" in content and "xxxx" not in content
+    assert content.endswith("[1 page(s) with too much drawing content were not read.]")
+
+
+def test_every_page_over_the_limit_leaves_nothing_to_read(monkeypatch):
+    monkeypatch.setattr(pdf, "PAGE_WORK_MAX", 2000)
+    _, content, _ = pdf.parse(make_pdf(["x" * 3000]))
+    assert content == ""  # the service refuses it as no_readable_content, free
+
+
+def test_a_drawing_counts_every_time_it_is_drawn(monkeypatch):
+    form = b"BT /F1 12 Tf 72 720 Td (" + b"y" * 300 + b") Tj ET"
+    once = _drawing_pdf(b"q /X0 Do Q", form)
+    many = _drawing_pdf(b"q /X0 Do Q\n" * 20, form)
+    monkeypatch.setattr(pdf, "PAGE_WORK_MAX", 2000)
+    assert "yyyy" in pdf.parse(once)[1]  # about 330 bytes walked
+    assert pdf.parse(many)[1] == ""  # about 6,600 bytes walked: skipped
+
+
+def test_a_drawing_that_draws_itself_is_skipped_not_followed():
+    loop = _drawing_pdf(b"q /X0 Do Q", b"q /X0 Do Q BT /F1 12 Tf (z) Tj ET", self_drawing=True)
+    _, content, _ = pdf.parse(loop)
+    assert content == ""
+
+
+def test_ordinary_pages_are_far_below_the_limit():
+    doc = make_pdf([f"page {i} " + "word " * 400 for i in range(5)])
+    _, content, _ = pdf.parse(doc)
+    assert "page 4" in content and "not read" not in content
