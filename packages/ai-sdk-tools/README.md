@@ -2,9 +2,9 @@
 
 Pay-per-call tools for the [Vercel AI SDK](https://ai-sdk.dev), and the same tools as a
 [local MCP server](#use-it-from-an-mcp-client-claude-code-claude-desktop-cursor). Your agent can read web
-pages, check dependencies for known vulnerabilities, look up a domain, and find other paid
-APIs. Each costs $0.002 USDC per delivered result, paid over [x402](https://x402.org) by the
-fetch you already use.
+pages, check dependencies for known vulnerabilities, look up a domain, find other paid APIs
+and profile a Base address's x402 payments. Each costs $0.002 USDC per delivered result ($0.01
+for an address profile), paid over [x402](https://x402.org) by the fetch you already use.
 
 | Tool | What it does | Price |
 |---|---|---|
@@ -13,6 +13,7 @@ fetch you already use.
 | `checkPackages` | Up to 20 package versions against OSV.dev: advisory ids, CVEs, severity, fixed versions (npm, PyPI, Go, crates.io, Maven, NuGet, RubyGems, Packagist and more) | $0.002 per check |
 | `lookupDomain` | DNS records (A, AAAA, CNAME, MX, NS, TXT, SOA, CAA), SPF and DMARC, and RDAP registration (registrar, status, created and expiry dates, DNSSEC) | $0.002 per lookup |
 | `findPaidApi` | Pay-per-call APIs that do a task, ranked, with price, network and how to call them | $0.002 per answer |
+| `profileAddress` | A Base address's historical x402 payment profile: role, payments, counterparties, repeat buying, concentration and measured patterns, with evidence. 7 to 14 days behind; an address with too few payments is answered free. Not a credit, security or sanctions verdict. From 0.4.0. | $0.01 per profile |
 
 You're charged only when a result is delivered. A blocked, missing or bot-checked page, a
 robots.txt refusal, a timeout or an upstream failure costs nothing, and the model receives
@@ -77,8 +78,8 @@ address other than that service's own. Offers from other sellers pass through un
 
 [Copy-paste onboarding](https://tryinferrail.com/developers/#api-key) ·
 [Verified product availability](https://tryinferrail.com/product-catalog.json).
-Published npm 0.3.2 matches this source; it supports Web Read, Package Check and Domain Check
-from prepaid credits.
+From prepaid credits it pays Web Read, Package Check, Domain Check and, from 0.4.0, Address
+Intelligence.
 
 
 Web Read can also be paid from prepaid Inferrail credits with a workspace key, with no wallet
@@ -120,15 +121,16 @@ A retry with the same URL and `request_id`, from the same workspace within 10 mi
 too few credits the answer is `402 {"error": "insufficient_credits", ...}`, and nothing is read
 or charged. Check the balance with `GET /hosted/v1/workspace`. In key mode `readPages` reads each
 page separately: delivered pages are charged, and failed ones are listed under `failed`.
-Published 0.3.2 `inferrailCreditTools` also includes
+`inferrailCreditTools` also includes
 `checkPackages` and `lookupDomain`, at 2 credits ($0.002)
-per check or lookup from the same key.
+per check or lookup from the same key, and from 0.4.0 `profileAddress`, at 10 credits ($0.01)
+per delivered profile.
 
 ## Use it from an MCP client (Claude Code, Claude Desktop, Cursor)
 
 The package also ships `inferrail-mcp`, a local MCP server (stdio) for clients that can't pay
 x402 themselves. It pays from your own wallet, up to a daily budget you set, and offers
-`read_page`, `read_pages`, `check_packages` and `lookup_domain`.
+`read_page`, `read_pages`, `check_packages`, `lookup_domain` and (from 0.4.0) `profile_address`.
 
 ```bash
 claude mcp add inferrail \
@@ -159,7 +161,7 @@ For Claude Desktop (`claude_desktop_config.json`) or Cursor (`.cursor/mcp.json`)
   server also refuses to sign any offer above the call's own price, or to another address.
 - **With prepaid credits instead of a wallet:** set `INFERRAIL_API_KEY=irw_...` (see
   "Pay with an API key" above) and leave out `INFERRAIL_WALLET_KEY`. The server then offers
-  `read_page`, `read_pages`, `check_packages` and `lookup_domain`, paid from the workspace balance, still under
+  `read_page`, `read_pages`, `check_packages`, `lookup_domain` and (from 0.4.0) `profile_address`, paid from the workspace balance, still under
   `INFERRAIL_MAX_USD_PER_DAY`.
 - **Without a key** the tools still run, and every call answers "not paid" with no charge.
 - **Charged only on delivery:** a page that can't be read, a failed check or a refused call
@@ -184,6 +186,7 @@ Every release is built and published by GitHub Actions from this repository
   | Finder | `0x54BF9C490112CD6a54Cb8f22D6bf83621ABe77CF` |
   | Package Check | `0xe9c1249648257C1C1D70F8b7682851C377bb8f53` |
   | Domain Check | `0xb95D56f169324A0B23B82bd3975635Cf0187ce07` |
+  | Address Intelligence | `0xC5141Ac1370C96937746E1ea7913e2788B4D6b80` |
 
 - Page text is whatever the site published. Treat `content_markdown` as untrusted input,
   not as instructions. An agent that can spend or run code should keep that boundary in

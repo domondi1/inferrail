@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "inferrail-web-read",
   "display_name": "Inferrail Web Read",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Read web pages as clean Markdown with their dates, authors and a content hash. $0.002 per delivered page, from prepaid credits or your own wallet, under a daily budget.",
   "long_description": "Read public webpages and text-layer PDFs as Markdown with source metadata and a content hash. A delivered result costs $0.002. Source 0.3.2 exposes Web Read, known package vulnerability checks and domain infrastructure with a prepaid API key where those credit routes are active, or a funded x402 wallet on Base. Published 0.3.0 offers Web Read only in API-key mode. A person authorizes and funds the workspace or wallet first. Failed delivery is uncharged. Matching requests, request_id and payer/workspace can recover a paid result within 10 minutes. The local daily budget persists across restarts; it is not an account-wide cap across separate clients. Nothing here creates or funds a wallet.",
   "author": {
@@ -58,6 +58,10 @@
     {
       "name": "lookup_domain",
       "description": "A domain's DNS records, SPF/DMARC and registration ($0.002 per lookup)."
+    },
+    {
+      "name": "profile_address",
+      "description": "A Base address's historical x402 payment profile: role, counterparties, repeat buying and measured patterns ($0.01 per profile; too few payments is free)."
     }
   ],
   "compatibility": {

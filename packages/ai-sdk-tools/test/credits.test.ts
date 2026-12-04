@@ -123,7 +123,7 @@ describe("credits fetch", () => {
   test("the AI SDK credit tools read pages from credits", async () => {
     const svc = service();
     const tools = inferrailCreditTools({ apiKey: KEY, fetch: svc.fetch, origin: ORIGIN });
-    expect(Object.keys(tools).sort()).toEqual(["checkPackages", "lookupDomain", "readPage", "readPages"]);
+    expect(Object.keys(tools).sort()).toEqual(["checkPackages", "lookupDomain", "profileAddress", "readPage", "readPages"]);
     const r: any = await tools.readPage.execute!({ url: "https://a.test/" }, { toolCallId: "t", messages: [] });
     expect(r.ok).toBe(true);
     expect(svc.balance()).toBe(8);
@@ -178,6 +178,7 @@ describe("mcp server with INFERRAIL_API_KEY (stdio, local stand-in)", () => {
       "read_pages",
       "check_packages",
       "lookup_domain",
+      "profile_address",
     ]);
     expect(byId[1].result.tools[0].description).toContain("prepaid Inferrail credits");
     expect(byId[2].result.isError).toBe(false);
