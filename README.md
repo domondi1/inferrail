@@ -32,7 +32,8 @@ deliveries are uncharged. Start with a prepaid API key or a wallet you already u
 
 ## What you can use today
 
-Verified **2026-11-28** against unpaid production challenges, live pricing and public registries.
+Verified **2026-11-28** (Robust Read and Address Intelligence: **2026-12-03**) against unpaid production
+challenges, live pricing and public registries.
 Commercial availability and maturity are separate: the purchasable APIs remain developer preview.
 Production contracts override this dated inventory.
 
@@ -42,6 +43,8 @@ Production contracts override this dated inventory.
 | [Package Check](https://tryinferrail.com/checks/#package-check) | OSV.dev advisories, CVEs, severity and available fixes for **1–20 versions, $0.002 per delivered check**. | API key + credits; x402 Base; MPP Tempo | Commercial developer preview |
 | [Domain Check](https://tryinferrail.com/checks/#domain-check) | DNS, SPF/DMARC and available RDAP registration. **$0.002 per delivered lookup**. | API key + credits; x402 Base; MPP Tempo | Commercial developer preview |
 | [x402 Finder](https://tryinferrail.com/checks/#finder) | Up to five matching paid APIs with invocation details. **$0.002 per delivered answer**; no match is free. | x402 Base; MPP Tempo | Commercial developer preview |
+| [Robust Read](https://inferrail-cost-gateway.onrender.com/robust/llms.txt) | A page a plain read can't get, as Markdown, with the method and completeness reported. **$0.009 per delivered result**. | API key + credits; x402 Base; MPP Tempo | Commercial developer preview |
+| [Address Intelligence](https://inferrail-cost-gateway.onrender.com/intel/llms.txt) | One Base address's historical x402 payment profile, 7 to 14 days behind. **$0.01 per delivered profile**; unobserved addresses are free. | API key + credits; x402 Base; MPP Tempo | Commercial developer preview; no production paid delivery verified yet |
 | [Inferrail Hosted](https://tryinferrail.com/hosted/) | Shared per-run inference budgets. **250 qualifying runs/workspace/month free, then $0.001/run**. Provider spend separate. | Workspace key; prepaid card or x402 credits | Developer preview; experimental pricing |
 | [Self-hosted gateway](#self-hosted-gateway-quickstart) | Inference budgets, payload-free receipts, dashboard. **Free Apache-2.0 software**. | Your infrastructure and provider key | Published open source; developer preview |
 
@@ -200,7 +203,8 @@ Both modes offer `read_page`, `read_pages`, `check_packages` and `lookup_domain`
 (default $0.10). It enforces that server's daily spending record, persisted locally across
 restarts; it is not an account-wide cap across independent clients. Treat client config as
 secret. Published **[Desktop extension 0.3.2](https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.3.2)**
-offers secure client configuration. MCP Registry Web Read entry **1.2.2** is published.
+offers secure client configuration. MCP Registry entries **1.2.2** are published for Web Read,
+Robust Read and Address Intelligence.
 
 **Read-only gateway MCP is separate:** `inferrail mcp` provides `get_spend` and `get_health`;
 it cannot purchase pages, execute paid tools or run inference.
