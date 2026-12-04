@@ -30,7 +30,7 @@ const opts = { toolCallId: "t", messages: [] } as never;
 
 describe("tools", () => {
   test("every tool posts its route with a request_id and the channel header", async () => {
-    const { fetch, seen } = mockFetch(Array.from({ length: 5 }, () => json(200, { done: true })));
+    const { fetch, seen } = mockFetch(Array.from({ length: 6 }, () => json(200, { done: true })));
     const t = inferrailTools({ fetch });
     await t.readPage.execute!({ url: "https://example.com/" }, opts);
     await t.readPages.execute!({ urls: ["https://a.test/", "https://b.test/"] }, opts);
@@ -38,6 +38,7 @@ describe("tools", () => {
       { packages: [{ ecosystem: "npm", name: "lodash", version: "4.17.15" }] }, opts);
     await t.lookupDomain.execute!({ domain: "example.com" }, opts);
     await t.findPaidApi.execute!({ need: "read a web page" }, opts);
+    await t.profileAddress.execute!({ address: `0x${"ab".repeat(20)}` }, opts);
     expect(seen.map((s) => new URL(s.url).pathname).sort()).toEqual(Object.keys(ROUTES).sort());
     for (const s of seen) {
       expect(s.url.startsWith(ORIGIN)).toBe(true);
@@ -83,6 +84,16 @@ describe("tools", () => {
     expect(r).toMatchObject({ ok: false, charged: false, status: 422, error: "pages_failed", results });
   });
 
+  test("an address must be 0x and 40 hex digits on base", () => {
+    const schema = inferrailTools({ fetch: mockFetch([]).fetch }).profileAddress.inputSchema as never as {
+      safeParse: (v: unknown) => { success: boolean };
+    };
+    expect(schema.safeParse({ address: `0x${"a".repeat(40)}` }).success).toBe(true);
+    expect(schema.safeParse({ address: `0x${"a".repeat(40)}`, chain: "base" }).success).toBe(true);
+    expect(schema.safeParse({ address: "vitalik.eth" }).success).toBe(false);
+    expect(schema.safeParse({ address: `0x${"a".repeat(40)}`, chain: "solana" }).success).toBe(false);
+  });
+
   test("input schemas match the service limits", () => {
     const t = inferrailTools({ fetch: mockFetch([]).fetch });
     const schema = (x: { inputSchema: unknown }) => x.inputSchema as { safeParse(v: unknown): { success: boolean } };
@@ -103,6 +114,16 @@ describe("price guard", () => {
     expect(checkOffer(`${ORIGIN}/read/v1/pages`, { amount: "20000", payTo: PAY_TO.read })).toBeUndefined();
     expect(checkOffer(`${ORIGIN}/pkg/v1/check`, { amount: "2000", payTo: PAY_TO.packages })).toBeUndefined();
     expect(checkOffer("https://other.example/api", { amount: "99999999", payTo: "0x1" })).toBeUndefined();
+    expect(checkOffer(`${ORIGIN}/intel/v1/address`, { amount: "10000", payTo: PAY_TO.addresses })).toBeUndefined();
+  });
+
+  test("an address profile costs at most $0.01, paid only to its own address", () => {
+    const intel = `${ORIGIN}/intel/v1/address`;
+    expect(checkOffer(intel, { amount: "10001", payTo: PAY_TO.addresses })).toMatchObject({ abort: true });
+    expect(checkOffer(intel, { amount: "10000", payTo: PAY_TO.read })).toMatchObject({ abort: true });
+    // the other routes keep their $0.002 ceiling
+    expect(checkOffer(`${ORIGIN}/read/v1/page`, { amount: "10000", payTo: PAY_TO.read })).toMatchObject({ abort: true });
+    expect(checkOffer(`${ORIGIN}/domain/v1/lookup`, { amount: "2001", payTo: PAY_TO.domains })).toMatchObject({ abort: true });
   });
 
   test("refuses a higher price, another address or an unknown Inferrail route", () => {
@@ -132,6 +153,8 @@ describe.skipIf(process.env.LIVE !== "1")("live offers (unpaid)", () => {
     "/find/v1/find": { need: "read a web page" },
     "/pkg/v1/check": { packages: [{ ecosystem: "npm", name: "lodash", version: "4.17.15" }] },
     "/domain/v1/lookup": { domain: "example.com" },
+    // An unobserved address is refused free, before any offer: give one with a profile.
+    ...(process.env.LIVE_ADDRESS ? { "/intel/v1/address": { address: process.env.LIVE_ADDRESS } } : {}),
   };
   for (const [path, body] of Object.entries(bodies)) {
     test(`${path} offer passes the guard`, async () => {

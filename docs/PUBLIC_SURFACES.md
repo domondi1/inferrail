@@ -37,7 +37,7 @@ The optional live mode sends no credentials and cannot authorize a purchase.
   return 401 workspace_key_required, 2 credits/$0.002. Both native HTTP paths are live.
   Published npm 0.3.0 remains Web Read-only in credit mode; source 0.3.2 adds the other tools.
 - npm 0.3.0, PyPI 0.4.18, MCP Web Read entry 1.2.0 and Desktop 0.3.0 are published.
-  npm/Desktop source 0.3.2 and Registry source 1.2.2 are not publication claims. Desktop asset contains SDK 0.3.0.
+  npm/Desktop source 0.4.0 and Registry source 1.2.3 are not publication claims. Desktop asset contains SDK 0.3.0.
 - Ten public Apify listings expose pay-per-event prices. No Actor run was purchased.
 - AWS route 404; extra networks, Dify marketplace release and current third-party directory
   indexing are unverified. Browser start page #262 merged and its GET page is live.
