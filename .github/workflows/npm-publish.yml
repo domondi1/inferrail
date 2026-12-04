@@ -182,7 +182,7 @@ jobs:
             const m = await import(process.env.NAME);
             const tools = m.inferrailTools({ fetch: async () => new Response("{}", { status: 402 }) });
             const names = Object.keys(tools).sort().join(",");
-            if (names !== "checkPackages,findPaidApi,lookupDomain,readPage,readPages") throw new Error(names);
+            if (names !== "checkPackages,findPaidApi,lookupDomain,profileAddress,readPage,readPages") throw new Error(names);
             const r = await tools.readPage.execute({ url: "https://example.com/" }, { toolCallId: "t", messages: [] });
             if (r.ok !== false || r.charged !== false || r.status !== 402) throw new Error(JSON.stringify(r));
             console.log("installed and working:", process.env.NAME, process.env.VERSION, names);
@@ -192,6 +192,6 @@ jobs:
           node -e '
             const r = JSON.parse(require("fs").readFileSync("mcp.out", "utf8"));
             const names = r.result.tools.map(t => t.name).join(",");
-            if (names !== "read_page,read_pages,check_packages,lookup_domain") throw new Error(names);
+            if (names !== "read_page,read_pages,check_packages,lookup_domain,profile_address") throw new Error(names);
             console.log("mcp server working:", names);
           '
