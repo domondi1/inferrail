@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.domondi1/inferrail-address-intelligence",
+  "name": "io.github.domondi1/inferrail-x402-wallet-address-intelligence",
   "title": "Inferrail Address Intelligence",
   "description": "A Base address's historical x402 payment profile, 7 to 14 days behind. $0.01 per profile.",
   "repository": {
