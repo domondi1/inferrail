@@ -26,7 +26,9 @@ def _front(path: Path) -> dict:
 
 def test_there_are_skills_to_install():
     assert {p.parent.name for p in SKILLS} == {
-        "inferrail-web-read", "inferrail-package-check", "inferrail-domain-check"}  # fmt: skip
+        "inferrail-web-read", "inferrail-package-check", "inferrail-domain-check",
+        "inferrail-address-check"}  # fmt: skip
+PRICE = {"inferrail-address-check": "$0.01"}  # every other skill costs $0.002
 
 
 @pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
@@ -35,7 +37,8 @@ def test_each_skill_is_well_formed(path):
     assert set(front) == {"name", "description"}
     assert front["name"] == path.parent.name and NAME.match(front["name"])  # spec: name = folder
     assert len(front["name"]) <= 64 and 50 <= len(front["description"]) <= 1024
-    assert "$0.002" in front["description"] and "Use " in front["description"]
+    price = PRICE.get(path.parent.name, "$0.002")
+    assert price in front["description"] and "Use " in front["description"]
 
 
 @pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
@@ -59,6 +62,7 @@ APPROVED = {  # each service's approved receiving addresses (preflight checks th
     "inferrail-web-read": "0xA45140E99E9482a50BC3fA5F6000c02FAAB6F65E",
     "inferrail-package-check": "0xe9c1249648257C1C1D70F8b7682851C377bb8f53",
     "inferrail-domain-check": "0xb95D56f169324A0B23B82bd3975635Cf0187ce07",
+    "inferrail-address-check": "0xC5141Ac1370C96937746E1ea7913e2788B4D6b80",
 }
 TEMPO = "0xA45140E99E9482a50BC3fA5F6000c02FAAB6F65E"
 
