@@ -15,8 +15,8 @@
  *                              would go past it is refused before anything is signed.
  *   INFERRAIL_STATE_DIR        where today's spend is kept (default ~/.inferrail).
  *
- * Each delivered result costs $0.002 (a batch of pages, $0.002 per page). A page that can't be
- * read, a failed check or a refused call costs nothing. Logs go to stderr; stdout is the protocol.
+ * Each delivered result costs $0.002 (a batch of pages, $0.002 per page); an address profile
+ * costs $0.01. A page that can't be read, a failed check or a refused call costs nothing. Logs go to stderr; stdout is the protocol.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -24,9 +24,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { call, creditsFetch, guardInferrailPrices, ORIGIN, PRICE_ATOMIC, type Fetch, type Result } from "./core.js";
+import { call, creditsFetch, guardInferrailPrices, ORIGIN, PRICE_ATOMIC, ROUTES, type Fetch, type Result } from "./core.js";
 
-export const SERVER_VERSION = "0.3.2";
+export const SERVER_VERSION = "0.4.0";
 /** How the services count requests from this server (no personal data). */
 export const SOURCE = "mcp-local";
 
@@ -48,6 +48,14 @@ const ECOSYSTEMS = [
   "Hackage", "CRAN", "SwiftURL",
 ];
 const RECORDS = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"];
+const isAddress = (a: unknown) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
+const PROFILE =
+  "Look up a Base address's historical x402 payment profile: its role (mostly receives, pays, " +
+  "or both), payments and amounts, distinct counterparties, repeat buying, concentration and " +
+  "measured transaction patterns, with evidence. Use before paying, selling to or relying on a " +
+  "wallet you don't know. Data is 7 to 14 days behind; an address with too few observed " +
+  "payments is answered free. Not a credit, security or sanctions verdict, and a matched " +
+  "pattern is not proof of anything.";
 
 export const TOOLS: ToolDef[] = [
   {
@@ -139,6 +147,21 @@ export const TOOLS: ToolDef[] = [
     path: "/domain/v1/lookup",
     units: (a) => (typeof a.domain === "string" && a.domain.length >= 3 ? 1n : null),
   },
+  {
+    name: "profile_address",
+    description: `${PROFILE} $0.01 USDC per delivered profile.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        address: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$", description: "A Base address" },
+        chain: { type: "string", enum: ["base"] },
+      },
+      required: ["address"],
+      additionalProperties: false,
+    },
+    path: "/intel/v1/address",
+    units: (a) => (isAddress(a.address) && (a.chain === undefined || a.chain === "base") ? 1n : null),
+  },
 ];
 
 /** The tools when paying from prepaid credits with INFERRAIL_API_KEY: every service with a credits
@@ -159,6 +182,7 @@ const CREDIT_DESCRIPTIONS: Record<string, string> = {
     "Look up a domain's DNS records (A, AAAA, CNAME, MX, NS, TXT, SOA, CAA), SPF and DMARC, and " +
     "registration (registrar, status, created and expiry dates, nameservers, DNSSEC). $0.002 from " +
     "prepaid Inferrail credits per lookup. Use before trusting a link, sender or counterparty.",
+  profile_address: `${PROFILE} $0.01 from prepaid Inferrail credits per delivered profile.`,
 };
 export const CREDIT_TOOLS: ToolDef[] = TOOLS.filter((t) => t.name in CREDIT_DESCRIPTIONS).map((t) => ({
   ...t,
@@ -249,7 +273,7 @@ export function createServer({
     if (units === null) {
       return text({ ok: false, charged: false, error: "invalid_arguments", detail: `see ${tool.name}'s input schema` }, true);
     }
-    const cost = PRICE_ATOMIC * units;
+    const cost = (ROUTES[tool.path]?.unitPrice ?? PRICE_ATOMIC) * units;
     if (budget && !budget.reserve(cost)) {
       const left = budget.cap - budget.spentToday();
       return text({
@@ -282,8 +306,9 @@ export function createServer({
           capabilities: { tools: {} },
           serverInfo: { name: "inferrail", version: SERVER_VERSION },
           instructions:
-            "Paid tools: $0.002 USDC per delivered result from the user's own wallet, under a daily " +
-            "budget. Undelivered results cost nothing. Prefer read_pages for several pages.",
+            "Paid tools: $0.002 USDC per delivered result ($0.01 for profile_address) from the " +
+            "user's own wallet, under a daily budget. Undelivered results cost nothing. Prefer " +
+            "read_pages for several pages.",
         });
       case "ping":
         return reply({});

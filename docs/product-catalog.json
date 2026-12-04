@@ -511,19 +511,19 @@
     {
       "name": "@inferrail/ai-sdk-tools",
       "published": "0.3.2",
-      "source": "0.3.2",
+      "source": "0.4.0",
       "evidence": "https://registry.npmjs.org/@inferrail%2fai-sdk-tools"
     },
     {
       "name": "MCP Web Read, Robust Read and Address Intelligence entries",
       "published": "1.2.2",
-      "source": "1.2.2",
+      "source": "1.2.3",
       "evidence": "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.domondi1"
     },
     {
       "name": "Claude Desktop extension",
       "published": "0.3.2",
-      "source": "0.3.2",
+      "source": "0.4.0",
       "evidence": "https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.3.2"
     }
   ],

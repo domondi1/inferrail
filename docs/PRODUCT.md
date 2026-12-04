@@ -49,7 +49,7 @@ purchased credits retain their terms.
   is required before activation. The configured price applies to wallet and credit payments
   alike; credit prices must be whole $0.001 units. Successful contact responses are temporarily
   retained for paid-result recovery under the same lazy cleanup limits described above.
-- Published: npm tools 0.3.0, MCP Web Read metadata 1.2.0 (source 1.2.2), Desktop extension 0.3.0, PyPI 0.4.18.
+- Published: npm tools 0.3.0, MCP Web Read metadata 1.2.0 (source 1.2.3), Desktop extension 0.3.0, PyPI 0.4.18.
   Source npm/Desktop 0.3.2 does not establish publication. API-key SDK/MCP offers Web Read;
   wallet SDK includes Finder; local paid MCP offers reading, package checks and domain checks.
 - Machine Economy Intelligence is built offline from public chain data (no seller

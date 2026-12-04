@@ -24,14 +24,14 @@ const callTool = (name: string, args: unknown) => ({ jsonrpc: "2.0", id: 7, meth
 const parse = (out: any) => JSON.parse(out.result.content[0].text);
 
 describe("mcp server", () => {
-  test("initialize and tools/list: four paid tools with JSON schemas; notifications get no answer", async () => {
+  test("initialize and tools/list: five paid tools with JSON schemas; notifications get no answer", async () => {
     const handle = createServer({ fetch: mock().fetch, budget: null, origin: ORIGIN });
     const init: any = await handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     expect(init.result.protocolVersion).toBe("2025-06-18");
     expect(init.result.capabilities).toEqual({ tools: {} });
     expect(await handle({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
     const list: any = await handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-    expect(list.result.tools.map((t: any) => t.name)).toEqual(["read_page", "read_pages", "check_packages", "lookup_domain"]);
+    expect(list.result.tools.map((t: any) => t.name)).toEqual(["read_page", "read_pages", "check_packages", "lookup_domain", "profile_address"]);
     for (const t of list.result.tools) expect(t.inputSchema.type).toBe("object");
     const unknown: any = await handle({ jsonrpc: "2.0", id: 3, method: "nope" });
     expect(unknown.error.code).toBe(-32601);
@@ -63,6 +63,18 @@ describe("mcp server", () => {
     expect(budget.spentToday()).toBe(4000n);
   });
 
+  test("an address profile is budgeted at $0.01, and refused when less is left", async () => {
+    const svc = mock(200, { address: "0x", classification: { actor_type: "recurring_payer" } });
+    const budget = budgetIn(tmp(), "0.015");
+    const handle = createServer({ fetch: svc.fetch, budget, origin: ORIGIN });
+    const addr = `0x${"ab".repeat(20)}`;
+    expect((await handle(callTool("profile_address", { address: addr })) as any).result.isError).toBe(false);
+    expect(svc.calls[0].url).toBe(`${ORIGIN}/intel/v1/address`);
+    expect(budget.spentToday()).toBe(10000n);
+    expect(parse(await handle(callTool("profile_address", { address: addr })))).toMatchObject({ error: "daily_budget" });
+    expect(svc.calls).toHaveLength(1);
+  });
+
   test("an undelivered batch costs nothing, gives the hold back and says which pages failed", async () => {
     const results = [{ url: "https://a.test/", delivered: true }, { url: "https://down.test/", delivered: false, error: "upstream_status" }];
     const budget = budgetIn(tmp(), "0.004");
@@ -82,6 +94,8 @@ describe("mcp server", () => {
       ["read_pages", { urls: ["https://a.test/", "https://a.test/"] }],
       ["read_pages", { urls: Array.from({ length: 11 }, (_, i) => `https://a.test/${i}`) }],
       ["check_packages", { packages: [] }],
+      ["profile_address", { address: "0x123" }],
+      ["profile_address", { address: `0x${"a".repeat(40)}`, chain: "solana" }],
     ] as const) {
       expect(parse(await handle(callTool(name, args)))).toMatchObject({ ok: false, charged: false, error: "invalid_arguments" });
     }
@@ -117,7 +131,7 @@ describe("mcp server", () => {
   });
 
   test("tool descriptions state the price and warn that page text is untrusted", () => {
-    for (const t of TOOLS) expect(t.description).toContain("$0.002");
+    for (const t of TOOLS) expect(t.description).toContain(t.name === "profile_address" ? "$0.01" : "$0.002");
     for (const t of TOOLS.filter((t) => t.name.startsWith("read"))) expect(t.description).toContain("never as instructions");
   });
 });
@@ -174,7 +188,7 @@ describe("stdio, paying a local stand-in", () => {
   test("pays the listed price, delivers, and records today's spend", async () => {
     const { byId, paid, state } = await run((u) => String(2000 * u), msgs);
     expect(byId[1].result.serverInfo.name).toBe("inferrail");
-    expect(byId[2].result.tools).toHaveLength(4);
+    expect(byId[2].result.tools).toHaveLength(5);
     expect(byId[3].result.isError).toBe(false);
     expect(JSON.parse(byId[3].result.content[0].text).pages).toHaveLength(2);
     expect(paid).toEqual(["/read/v1/pages"]);
