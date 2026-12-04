@@ -1,0 +1,75 @@
+name: MCP Registry (rename Address Intelligence)
+
+# Moves Address Intelligence's registry entry from io.github.domondi1/inferrail-address-intelligence
+# to io.github.domondi1/inferrail-x402-wallet-address-intelligence, the name in
+# mcp/address-intelligence/server.json. Manual only. Both names are fixed in
+# scripts/mcp_registry_rename.py, which changes no other entry and fails if one changed.
+# check: show the state only. rename: safe to run again after an interruption.
+# restore: undo, making the old name active again.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: check, rename or restore
+        type: choice
+        options: [check, rename, restore]
+        default: check
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-registry-rename
+  cancel-in-progress: false
+
+jobs:
+  rename:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ACTION: ${{ inputs.action }}
+      MCP_PUBLISHER_VERSION: "1.8.1"
+      MCP_PUBLISHER_SHA256: "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The remote answers MCP and lists address_intelligence
+        if: inputs.action == 'rename'
+        run: |
+          url=$(python3 -c "import json;print(json.load(open('mcp/address-intelligence/server.json'))['remotes'][0]['url'])")
+          hdr=(-H 'accept: application/json, text/event-stream' -H 'content-type: application/json')
+          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"registry-preflight","version":"1"}}}'
+          curl -fsS "${hdr[@]}" -d "$init" "$url" | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];print('ok: initialize', r['serverInfo']['name'])"
+          curl -fsS "${hdr[@]}" -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' "$url" \
+            | python3 -c "import json,sys;t=[x['name'] for x in json.load(sys.stdin)['result']['tools']];assert 'address_intelligence' in t, t;print('ok: tools', t)"
+
+      - name: Install mcp-publisher (pinned, checksum-verified)
+        run: |
+          curl -fsSL -o mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin" && tar xzf mcp-publisher.tar.gz -C "$RUNNER_TEMP/bin" mcp-publisher
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Validate and authenticate (GitHub OIDC)
+        if: inputs.action != 'check'
+        working-directory: mcp/address-intelligence
+        run: |
+          mcp-publisher validate
+          mcp-publisher login github-oidc
+
+      - name: Run
+        run: python3 scripts/mcp_registry_rename.py "$ACTION" --record "$RUNNER_TEMP/registry-record.json"
+
+      - name: Keep the registry state before and after
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: registry-record-${{ github.run_id }}
+          path: ${{ runner.temp }}/registry-record.json
+          if-no-files-found: ignore
+          retention-days: 90
