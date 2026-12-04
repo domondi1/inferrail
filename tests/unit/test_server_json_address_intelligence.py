@@ -12,7 +12,7 @@ ENTRY = json.loads((ROOT / "mcp" / "address-intelligence" / "server.json").read_
 
 
 def test_identity_is_in_this_repositorys_github_namespace() -> None:
-    assert ENTRY["name"] == "io.github.domondi1/inferrail-address-intelligence"
+    assert ENTRY["name"] == "io.github.domondi1/inferrail-x402-wallet-address-intelligence"
     assert ENTRY["repository"]["url"] == "https://github.com/domondi1/inferrail"
 
 
