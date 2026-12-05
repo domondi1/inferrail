@@ -978,7 +978,8 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
     async def start() -> HTMLResponse:
         cfg = settings.stripe
         cents, credits = (cfg.pack_price_cents, cfg.pack_runs) if cfg else (1000, 10_000)
-        return _html(start_page.start(settings.public_base_url, cents, credits, cfg is not None))
+        return _html(start_page.start(settings.public_base_url, cents, credits, cfg is not None,
+                                      settings.trial_credits))  # fmt: skip
 
     @app.post("/v1/start", response_class=HTMLResponse)
     async def start_create(request: Request) -> HTMLResponse:

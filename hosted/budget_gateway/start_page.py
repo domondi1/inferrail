@@ -39,9 +39,15 @@ def pack_line(pack_cents: int, pack_credits: int) -> str:
     )
 
 
-def start(base: str, pack_cents: int, pack_credits: int, card: bool) -> str:
+def start(base: str, pack_cents: int, pack_credits: int, card: bool, trial: int = 0) -> str:
     """The landing page: what credits buy and a button that creates a key."""
-    pay = (
+    free = (
+        f"<p><strong>Try it free:</strong> a new key includes {trial} free credits "
+        f"({trial // 2} Web Read pages or lookups). No card needed to try it.</p>"
+        if trial
+        else ""
+    )
+    pay = free + (
         f"<p>{escape(pack_line(pack_cents, pack_credits))}. You pay by card on Stripe's checkout "
         "page. You create and configure the key and complete checkout yourself; your agents, "
         "workflows and scripts can then spend the available balance programmatically.</p>"

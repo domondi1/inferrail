@@ -133,3 +133,37 @@ def test_trial_report_leaves_out_internal_workspaces_and_counts_used_keys(mods, 
     t = sys.modules["report"].build(ledger, exclude_workspaces={ours: "verification"})["trials"]
     assert (t["keys_granted"], t["credits_granted"], t["keys_used"]) == (2, 80, 1)
     assert t["keys_that_later_bought"] == 1 and idle != used
+
+
+def test_landing_page_offers_the_trial_only_while_it_is_on(mods, tmp_path):
+    on = _client(mods, tmp_path / "on", BG_TRIAL_CREDITS="40").get("/v1/start").text
+    assert "Try it free" in on and "40 free credits" in on and "20 Web Read pages" in on
+    off = _client(mods, tmp_path / "off").get("/v1/start").text
+    assert "Try it free" not in off and "free credits" not in off
+
+
+def test_agents_see_the_trial_in_the_unpaid_guide_only_where_it_pays():
+    svc = sys.modules.get("web_read_service")
+    if svc is None:
+        pytest.importorskip("x402")
+        spec = importlib.util.spec_from_file_location(
+            "web_read_service", HOSTED.parent / "web_read" / "service.py"
+        )
+        assert spec is not None and spec.loader is not None
+        svc = importlib.util.module_from_spec(spec)
+        sys.modules["web_read_service"] = svc
+        spec.loader.exec_module(svc)
+
+    class Credits:
+        trial_credits = 40
+
+    class Task:
+        trial_ok = True
+
+    class Paid:
+        trial_ok = False
+
+    assert svc._trial_note(Task(), Credits()) == ", which includes 40 free trial credits"
+    assert svc._trial_note(Paid(), Credits()) == ""
+    Credits.trial_credits = 0
+    assert svc._trial_note(Task(), Credits()) == ""

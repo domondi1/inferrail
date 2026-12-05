@@ -323,12 +323,16 @@ class HostedCredits:
     """Web Read's view of Hosted's workspace ledger (credits_rail.Credits): authenticate a key,
     hold and finish a spend. Nothing else of the ledger is reachable from Web Read."""
 
-    def __init__(self, ledger: Any, origin: str, *, units_per_result: int, card: bool) -> None:
+    def __init__(
+        self, ledger: Any, origin: str, *, units_per_result: int, card: bool, trial: int = 0
+    ) -> None:
         self._ledger = ledger
         self.units_per_result = units_per_result
+        self.trial_credits = trial  # BG_TRIAL_CREDITS: free credits on a new key (0 = none)
+        free = f" (a new key includes {trial} free trial credits)" if trial else ""
         self.top_up = {
             "start": f"{origin}{PREFIX}/v1/start (browser: create a key and pay by card)",
-            "create_key": f"POST {origin}{PREFIX}/v1/workspaces",
+            "create_key": f"POST {origin}{PREFIX}/v1/workspaces{free}",
             "x402": f"POST {origin}{PREFIX}/v1/credits/x402 (USDC on Base, 1,000 credits = $1)",
         }
         if card:
@@ -368,7 +372,8 @@ def read_credits_from_env(
     if per_page < 1:
         raise RuntimeError("READ_CREDITS_PER_PAGE must be at least 1")
     card = getattr(hosted_settings, "stripe", None) is not None
-    return HostedCredits(ledger, origin, units_per_result=per_page, card=card)
+    trial = int(getattr(hosted_settings, "trial_credits", 0) or 0)
+    return HostedCredits(ledger, origin, units_per_result=per_page, card=card, trial=trial)
 
 
 def market_from_env(env: dict[str, str] | None = None) -> Any:
