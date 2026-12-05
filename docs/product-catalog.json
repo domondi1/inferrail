@@ -22,7 +22,7 @@
         "mpp_tempo"
       ],
       "guarantees": "Charged on successful delivery; structured refusals are uncharged.",
-      "limitations": "Public URLs only; robots.txt respected; no JavaScript, login, paywall bypass or OCR. HTML 2 MB; PDF 5 MB, first 50 pages. Recovery requires matching URL, request_id and payer/workspace within 10 minutes.",
+      "limitations": "Public URLs only; robots.txt respected; no JavaScript, login, paywall bypass or OCR. HTML 2 MB; PDF 5 MB, first 50 pages; a page over 2 MB of drawing instructions is skipped, with a note. Recovery requires matching URL, request_id and payer/workspace within 10 minutes.",
       "evidence": [
         "https://inferrail-cost-gateway.onrender.com/read/v1/page",
         "https://inferrail-cost-gateway.onrender.com/read/llms.txt"
