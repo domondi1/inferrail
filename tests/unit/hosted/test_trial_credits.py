@@ -56,7 +56,7 @@ def test_off_by_default(mods, tmp_path):
 def test_granted_once_per_address_per_day(mods, tmp_path):
     c = _client(mods, tmp_path, BG_TRIAL_CREDITS="40")
     first = c.post("/v1/workspaces").json()
-    assert first["trial_credits"] == 40 and "free credits" in first["trial_note"]
+    assert first["trial_credits"] == 40 and "free trial credits" in first["trial_note"]
     assert _balance(c, first["api_key"]) == 40
     second = c.post("/v1/workspaces").json()  # same address, same day
     assert "trial_credits" not in second and _balance(c, second["api_key"]) == 0
@@ -86,7 +86,8 @@ def test_trial_is_never_a_purchase_or_revenue(mods, tmp_path):
 def test_start_page_shows_the_trial(mods, tmp_path):
     c = _client(mods, tmp_path, BG_TRIAL_CREDITS="40")
     page = c.post("/v1/start").text
-    assert "40 free credits" in page and "20 pages or lookups" in page
+    assert "40 free trial credits" in page and "20 Web Read pages" in page
+    assert "Robust Read" in page  # the restriction is stated where the key is shown
 
 
 def test_trial_spend_never_reads_as_paid_usage(mods, tmp_path):
@@ -133,3 +134,38 @@ def test_trial_report_leaves_out_internal_workspaces_and_counts_used_keys(mods, 
     t = sys.modules["report"].build(ledger, exclude_workspaces={ours: "verification"})["trials"]
     assert (t["keys_granted"], t["credits_granted"], t["keys_used"]) == (2, 80, 1)
     assert t["keys_that_later_bought"] == 1 and idle != used
+
+
+def test_landing_page_offers_the_trial_only_while_it_is_on(mods, tmp_path):
+    on = _client(mods, tmp_path / "on", BG_TRIAL_CREDITS="40").get("/v1/start").text
+    assert "Try it free" in on and "40 free credits" in on and "20 Web Read pages" in on
+    assert "One trial per network address per 24 hours" in on and "Robust Read" in on
+    off = _client(mods, tmp_path / "off").get("/v1/start").text
+    assert "Try it free" not in off and "free credits" not in off
+
+
+def test_agents_see_the_trial_in_the_unpaid_guide_only_where_it_pays():
+    svc = sys.modules.get("web_read_service")
+    if svc is None:
+        pytest.importorskip("x402")
+        spec = importlib.util.spec_from_file_location(
+            "web_read_service", HOSTED.parent / "web_read" / "service.py"
+        )
+        assert spec is not None and spec.loader is not None
+        svc = importlib.util.module_from_spec(spec)
+        sys.modules["web_read_service"] = svc
+        spec.loader.exec_module(svc)
+
+    class Credits:
+        trial_credits = 40
+
+    class Task:
+        trial_ok = True
+
+    class Paid:
+        trial_ok = False
+
+    assert svc._trial_note(Task(), Credits()) == ", which includes 40 free trial credits"
+    assert svc._trial_note(Paid(), Credits()) == ""
+    Credits.trial_credits = 0
+    assert svc._trial_note(Task(), Credits()) == ""

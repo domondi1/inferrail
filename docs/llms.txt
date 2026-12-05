@@ -61,7 +61,10 @@ Web Read, Package Check and Domain Check credit-mode are verified live. No per-c
 Fastest human setup: https://inferrail-cost-gateway.onrender.com/hosted/v1/start (Create my key, save it once, complete
 card checkout yourself). GET alone creates no key and initiates no payment.
 1. POST https://inferrail-cost-gateway.onrender.com/hosted/v1/workspaces (free) returns an
-   api_key beginning irw_, presented once. Store it in a secret manager.
+   api_key beginning irw_, presented once. Store it in a secret manager. A new key may include
+   free trial credits (trial_credits and trial_note in the response; one trial per network
+   address per 24 hours, within a daily allowance), so the first calls work before any payment.
+   Trial credits don't pay for Robust Read or Web Search.
 2. A person requests POST https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/checkout?packs=1
    with Authorization: Bearer <key>, opens checkout_url and completes Stripe Checkout.
    One $10 pack = 10,000 credits; one credit = $0.001; 5,000 delivered Web Read results.
