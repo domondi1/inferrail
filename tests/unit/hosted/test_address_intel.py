@@ -310,6 +310,28 @@ def test_free_usage_is_counted_without_addresses(tmp_path):
     assert NOBODY not in json.dumps(rows)
 
 
+def test_paid_route_outcomes_are_counted_by_status_without_addresses(tmp_path):
+    c, _ = _loaded(tmp_path)
+    ua = {"user-agent": "python-httpx/0.27"}
+    assert c.post("/intel/v1/address", json={"address": NOBODY}, headers=ua).status_code == 404
+    assert c.post("/intel/v1/address", json={"address": BUYER}, headers=ua).status_code == 402
+    assert _buy(c, {"address": BUYER}).status_code == 200
+    c.get(f"/intel/v1/address/{NOBODY}", headers=ua)  # the path form is the same route
+    c.get("/intel/v1/index", headers=ua)
+    rows = c.get("/intel/ops/v1/usage", headers={"authorization": "Bearer op"}).json()["usage"]
+    n = {(r["route"], r["client"]): r["n"] for r in rows}
+    assert n[("address:404", "programmatic")] == 2
+    assert n[("address:402", "programmatic")] == 1
+    assert sum(v for (route, _), v in n.items() if route == "address:200") == 1
+    assert sum(v for (route, _), v in n.items() if route == "address:402") == 2  # _buy's offer
+    assert n[("index", "programmatic")] == 1
+    c.post("/intel/v1/address", json={"address": NOBODY}, headers={"user-agent": "inferrail-probe"})
+    rows = c.get("/intel/ops/v1/usage", headers={"authorization": "Bearer op"}).json()["usage"]
+    assert {(r["route"], r["client"]): r["n"] for r in rows}[("address:404", "internal")] == 1
+    text = json.dumps(rows).lower()
+    assert NOBODY.lower() not in text and BUYER.lower() not in text
+
+
 def test_the_guide_explains_price_free_answers_and_the_index(tmp_path):
     c, _ = _loaded(tmp_path)
     text = c.get("/intel/llms.txt").text
