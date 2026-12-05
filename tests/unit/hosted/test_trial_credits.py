@@ -76,7 +76,7 @@ def test_trial_is_never_a_purchase_or_revenue(mods, tmp_path):
     ledger = c.app.state.ledger
     assert ledger.revenue() == {}
     report = sys.modules["report"].build(ledger)
-    assert report["trials"] == {"keys_granted": 1, "credits_granted": 40,
+    assert report["trials"] == {"keys_granted": 1, "credits_granted": 40, "keys_used": 0,
                                 "credits_spent_from_trial": 0, "paid_credits_spent": 0,
                                 "keys_that_later_bought": 0}  # fmt: skip
     assert report["purchases"]["settled_purchases"] == 0
@@ -113,3 +113,23 @@ def test_daily_cap_is_read_from_the_ledger_so_a_restart_cannot_reopen_it(mods, t
     # A grant made today by an earlier process: only the ledger knows about it.
     app.state.ledger.grant("trial", "trial:ws_earlier", "ws_earlier", 40, 0)
     assert "trial_credits" not in c.post("/v1/workspaces").json()
+
+
+def test_trial_report_leaves_out_internal_workspaces_and_counts_used_keys(mods, tmp_path):
+    c = _client(mods, tmp_path, BG_TRIAL_CREDITS="40", BG_CLIENT_IP_HEADER="x-forwarded-for")
+    ledger = c.app.state.ledger
+
+    def trial_key(ip):
+        return ledger.authenticate(
+            c.post("/v1/workspaces", headers={"x-forwarded-for": ip}).json()["api_key"]
+        )
+
+    used, idle, ours = trial_key("10.0.0.1"), trial_key("10.0.0.2"), trial_key("10.0.0.3")
+    for ws, ref in ((used, "u1"), (ours, "o1")):
+        assert ledger.hold_spend(ws, ref, 2)[0] == "held"
+        ledger.finish_spend(ref, True)
+    ledger.grant("stripe", "cs_1", used, 10_000, 1000)  # the used trial key buys
+    ledger.grant("stripe", "cs_2", ours, 10_000, 1000)  # our own test: excluded
+    t = sys.modules["report"].build(ledger, exclude_workspaces={ours: "verification"})["trials"]
+    assert (t["keys_granted"], t["credits_granted"], t["keys_used"]) == (2, 80, 1)
+    assert t["keys_that_later_bought"] == 1 and idle != used

@@ -225,8 +225,10 @@ def build(
         "scope": "external traffic only, unless a field says otherwise",
         "accounting_rule": __doc__.split("**Accounting rule.**")[1].strip(),
         "trials": {
-            "keys_granted": len(trial_grants),
-            "credits_granted": sum(int(g[3]) for g in trial_grants),
+            "keys_granted": len(trial_by),
+            "credits_granted": sum(trial_by.values()),
+            # Trial keys that spent at least one credit: they got a result, so the trial was used.
+            "keys_used": sum(1 for w in trial_by if spent_by.get(w, 0) > 0),
             # A workspace's first credits spent are counted as its trial's (conservative: paid
             # usage is only what it spent beyond its trial), so trial use never reads as paid.
             "credits_spent_from_trial": sum(min(spent_by.get(w, 0), n)
@@ -234,8 +236,7 @@ def build(
             "paid_credits_spent": sum(max(0, n - trial_by.get(w, 0))
                                       for w, n in spent_by.items()
                                       if w not in ex_ws),  # fmt: skip
-            "keys_that_later_bought": len({g[2] for g in trial_grants}
-                                          & {g[2] for g in ext_grants}),
+            "keys_that_later_bought": len(set(trial_by) & {g[2] for g in ext_grants}),
         },
         "excluded": {
             "workspaces_by_label": dict(excluded_labels),
