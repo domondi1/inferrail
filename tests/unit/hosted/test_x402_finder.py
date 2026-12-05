@@ -480,6 +480,17 @@ def test_a_failing_catalog_is_retried_after_a_wait_not_on_every_request(monkeypa
     asyncio.run(scenario())
 
 
+def test_a_pick_returns_the_listed_example_unchanged():
+    example = {"url": "https://x.test/é", "opts": {"n": 2, "f": 0.5, "on": True, "tags": ["a"]}}
+    item = _item("https://q.test/", "web page", 9)
+    item["extensions"]["bazaar"]["info"]["input"] = {"method": "GET", "queryParams": example}
+    bare = {**_item("https://r.test/", "web page", 8), "extensions": {}}
+    entry, bare = _catalog([item, bare]).entries
+    assert isinstance(entry.input_example, str)  # stored compactly, decoded per answer
+    assert finder._pick(entry)["input_example"] == example
+    assert finder._pick(bare)["input_example"] is None
+
+
 def test_a_catalog_over_the_entry_limit_keeps_the_most_paid(monkeypatch):
     monkeypatch.setattr(finder, "MAX_ENTRIES", 3)
     items = [_item(f"https://x{p}.test/", "web page", p) for p in (5, 2, 90, 7, 40, 3)]

@@ -36,8 +36,10 @@ from pydantic import BaseModel, Field, WithJsonSchema, field_validator
 
 BAZAAR_RESOURCES = "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources"
 PAGE = 1000
-MAX_PAGES = 200  # bound on one refresh (the catalog held ~93k resources in Dec 2026)
-MAX_ENTRIES = 60_000  # bound on what stays in memory (~19k in Dec 2026); see _trim
+MAX_PAGES = 150  # bound on one refresh (the catalog held ~94k resources in Dec 2026)
+# Bound on what stays in memory (~18k listed of ~94k resources in Dec 2026); see _trim. Sized for
+# the 512 MB instance: measured with a 200k-resource catalog where every resource qualifies.
+MAX_ENTRIES = 20_000
 REFRESH_S = 6 * 3600
 RETRY_EMPTY_S = 60  # wait after a failed refresh, nothing loaded (callers are told a minute)
 RETRY_STALE_S = 900  # wait after a failed refresh while an older catalog is still served
@@ -148,7 +150,7 @@ class Entry:
     asset: str
     pay_to: str
     amount: int  # base units of `asset`
-    input_example: Any
+    input_example: str | None  # compact JSON: a parsed example takes several times the memory
     calls: int | None
     payers: int | None
     last_called_at: str | None
@@ -175,6 +177,7 @@ def entries_from_item(item: dict[str, Any]) -> list[Entry]:
     inp = info.get("input") if isinstance(info.get("input"), dict) else {}
     method = sys.intern(inp["method"]) if isinstance(inp.get("method"), str) else None
     example = inp.get("body", inp.get("queryParams"))
+    example = None if example is None else json.dumps(example, separators=(",", ":"))
     desc = str(item.get("description") or "")[:DESC_CHARS]
     tags = " ".join(t for t in item.get("tags") or [] if isinstance(t, str))
     text = f"{desc} {tags} {item.get('serviceName') or ''} {url}"
@@ -242,7 +245,7 @@ class Catalog:
             for item in items:
                 entries.extend(entries_from_item(item))
             del items  # the parsed page (~3 MB of JSON) is garbage from here on
-            if len(entries) > MAX_ENTRIES * 5 // 4:  # in batches: sorting on every page is slow
+            if len(entries) > MAX_ENTRIES + PAGE:  # about once a page (measured: no slower overall)
                 _trim(entries)
             if count < PAGE:
                 break
@@ -355,9 +358,10 @@ def rank(entries: list[Entry], body: FindRequest) -> list[Entry]:
 
 
 def _pick(e: Entry) -> dict[str, Any]:
+    example = None if e.input_example is None else json.loads(e.input_example)
     return {"url": e.url, "method": e.method, "description": e.description,
             "price_usd": e.price_usd(), "network": e.network, "asset": e.asset, "pay_to": e.pay_to,
-            "input_example": e.input_example, "paid_calls_30d": e.calls,
+            "input_example": example, "paid_calls_30d": e.calls,
             "unique_payers_30d": e.payers, "last_called_at": e.last_called_at}  # fmt: skip
 
 
