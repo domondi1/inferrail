@@ -67,6 +67,12 @@ KEEP_STORES = 2  # profile stores kept on disk (current + previous); every index
 LOOKUP_SQL = "SELECT chain, body FROM profiles WHERE chain IN ('base') AND address = ?"
 _ADDR = re.compile(r"^0x[0-9a-f]{40}$")
 _SNAPSHOT = re.compile(r"^\d{4}-\d{2}-\d{2}(?:\.\d{1,3})?$")
+# Paid routes whose outcome (the response status) is counted: `address:402` is an offer,
+# `address:404` a free answer, 401/422 refusals, `address:200` a delivered response. A 200 is not
+# revenue: it includes recoveries of an already paid result and prepaid-credit answers.
+# Settlements, revenue and MCP tool calls are in the paid task's ledger (/v1/operator/stats).
+# Status and client class only; never the address.
+_COUNTED = {"/v1/address": "address", "/credits/v1/address": "address_credits"}
 _PATH_FORM = re.compile(r"^(?P<prefix>.*)/v1/address/(?P<addr>0x[0-9a-fA-F]{40})/?$")
 
 DESCRIPTION = (
@@ -550,8 +556,9 @@ def intel_task(service: Any, secret: bytes, store: Store) -> Any:
 
 
 class _Usage:
-    """Counts of free requests by route, client class and UTC day. No IPs, no addresses, no
-    payloads: enough to see whether machines use the free index."""
+    """Counts of requests by route, client class and UTC day. No IPs, no addresses, no
+    payloads: enough to see whether machines use the free index, and how paid-route requests end
+    (offer, free answer, refusal or delivery)."""
 
     def __init__(self, path: Path) -> None:
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -584,6 +591,8 @@ def client_class(user_agent: str | None) -> str:
     ua = (user_agent or "").lower()
     if not ua:
         return "none"
+    if "inferrail-probe" in ua:
+        return "internal"  # our own checks (client packages like langchain-inferrail differ)
     if any(k in ua for k in ("googlebot", "bingbot", "gptbot", "claudebot", "perplexitybot",
                              "ccbot", "bytespider", "applebot", "duckduckbot", "crawler",
                              "spider", "bot/")):  # fmt: skip
@@ -715,7 +724,23 @@ def intel_app(task_app: Any | None, store: Store, upload_secret: bytes | None,
             new_path = f"{m['prefix']}/v1/address"
             scope = {**scope, "path": new_path, "raw_path": new_path.encode(),
                      "query_string": query.encode()}  # fmt: skip
-        await task_app(scope, receive, send)
+        sp: str = scope["path"]
+        counted = _COUNTED.get(sp[len(mount_prefix):] if sp.startswith(mount_prefix) else sp)
+        if counted is None:
+            await task_app(scope, receive, send)
+            return
+        status = 0
+
+        async def watch(message: Any) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        try:
+            await task_app(scope, receive, watch)
+        finally:
+            usage.count(f"{counted}:{status or 'error'}", client)
 
     from types import SimpleNamespace
 
