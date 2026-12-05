@@ -118,6 +118,19 @@ def build(
             event("credits", "bad_key")
             return need_key("This workspace key is not valid.")
         units = (task.units(body) if task.units else 1) * per_result
+        ever_paid = getattr(credits, "paid", None)
+        trial_ok = getattr(task, "trial_ok", True)
+        if not trial_ok and ever_paid is not None and not ever_paid(workspace):
+            # Free trial credits don't cover a result with a supplier cost; nothing is held.
+            event("credits", "trial_excluded")
+            return JSONResponse(
+                {"error": "insufficient_credits", "charged": False, "credits_needed": units,
+                 "paid_credits_remaining": 0,
+                 "detail": f"free trial credits don't cover a {noun}; add credits by card, "
+                           "then retry",
+                 "top_up": credits.top_up},
+                status_code=402,
+            )  # fmt: skip
         idem = task.idem(body)
         prefix = getattr(task, "credits_ref", "web-read")
         ref = f"{prefix}:" + hashlib.sha256(f"{workspace}\n{idem}".encode()).hexdigest()[:40]

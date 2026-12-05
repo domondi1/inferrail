@@ -313,3 +313,33 @@ def test_a_workspace_with_only_trial_credits_has_no_paid_grant(tmp_path):
     assert ledger.has_paid_grant(workspace) is False
     ledger.grant("stripe", "cs_1", workspace, 10_000, 1000)
     assert ledger.has_paid_grant(workspace) is True
+
+
+
+def test_trial_credits_never_pay_for_a_result_with_a_supplier_cost(tmp_path):
+    """A task with a per-result supplier cost (Web Search, Robust Read) sets trial_ok=False: a
+    trial-only workspace is refused free with the card top-up and nothing is held; once it has
+    bought credits, it is served."""
+    import dataclasses
+
+    ledger = ws.WorkspaceLedger(tmp_path / "w.sqlite3", free_runs_per_month=1000)
+    workspace, key = ledger.create_workspace()
+    ledger.grant("trial", f"trial:{workspace}", workspace, 10, 0)
+    settings = svc.Settings(pay_to=PAY_TO, resource_url="http://testserver/v1/page",
+                            data_dir=tmp_path / "read", operator_token="op")  # fmt: skip
+    reader = fetch.Fetcher(settings.user_agent, transport=_site(), resolve=_dns)
+    task = dataclasses.replace(svc.page_task(reader), trial_ok=False)
+
+    class Paying(Credits):
+        def paid(self, ws_id):
+            return self.ledger.has_paid_grant(ws_id)
+
+    c = TestClient(svc.create_app(settings, fetcher=reader, task=task, credits=Paying(ledger)))
+    auth = {"authorization": f"Bearer {key}"}
+    r = c.post("/credits/v1/page", json={"url": "https://news.test/a"}, headers=auth)
+    assert r.status_code == 402 and r.json()["error"] == "insufficient_credits"
+    assert r.json()["charged"] is False and "trial" in r.json()["detail"]
+    assert ledger.balance(workspace) == 10  # nothing held or spent
+    ledger.grant("card", "cs_1", workspace, 10, 1000)
+    r = c.post("/credits/v1/page", json={"url": "https://news.test/b"}, headers=auth)
+    assert r.status_code == 200

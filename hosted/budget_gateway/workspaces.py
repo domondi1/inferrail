@@ -229,6 +229,14 @@ class WorkspaceLedger:
         )
         return bool(rows)
 
+    def grants_since(self, source: str, since: int) -> int:
+        """How many `source` grants were made at or after `since` (unix seconds). Read from the
+        ledger, so a count such as today's trial grants survives a restart or redeploy."""
+        rows = self._read(
+            "SELECT COUNT(*) FROM credit_grants WHERE source=? AND granted_at>=?", (source, since)
+        )
+        return int(rows[0][0]) if rows else 0
+
     def hold_spend(self, workspace_id: str, ref: str, units: int) -> tuple[str, int]:
         """Reserve `units` credits for one result identified by `ref` (unique per workspace
         and request). Returns (state, balance after):
