@@ -313,7 +313,7 @@ export INFERRAIL_API_KEY</code></pre>
     <p>
      Published
      <code>
-      @inferrail/ai-sdk-tools@0.3.2
+      @inferrail/ai-sdk-tools@0.4.0
      </code>
      supports both payment paths. Use Node.js 22+ with current AI SDK releases (the tools package itself supports Node.js 18+). AI SDK 5+ and Zod 3.25+ are supported peers.
     </p>
@@ -326,7 +326,7 @@ export INFERRAIL_API_KEY</code></pre>
        Copy
       </button>
      </div>
-     <pre><code>npm install @inferrail/ai-sdk-tools@0.3.2 ai zod @x402/fetch @x402/evm viem</code></pre>
+     <pre><code>npm install @inferrail/ai-sdk-tools@0.4.0 ai zod @x402/fetch @x402/evm viem</code></pre>
     </div>
     <h3>
      Prepaid Web Read
@@ -376,7 +376,7 @@ const tools = inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) });
      <code>
       readPages
      </code>
-     uses individual reads: successful pages are charged even if others fail. Direct wallet batches are all-or-nothing. Published 0.3.2 distinguishes whole-batch authentication or credit refusals from partial delivery failures; inspect each failed item.
+     uses individual reads: successful pages are charged even if others fail. Direct wallet batches are all-or-nothing. Published 0.4.0 distinguishes whole-batch authentication or credit refusals from partial delivery failures; inspect each failed item.
     </p>
     <p>
      <a href="https://github.com/domondi1/inferrail/tree/main/packages/ai-sdk-tools#use">
@@ -399,8 +399,8 @@ const tools = inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) });
        Claude Desktop
       </h3>
       <p>
-       <a href="https://github.com/domondi1/inferrail/releases/download/web-read-desktop-v0.3.2/inferrail-web-read-0.3.2.mcpb">
-        Download Web Read extension 0.3.2
+       <a href="https://github.com/domondi1/inferrail/releases/download/web-read-desktop-v0.4.0/inferrail-web-read-0.4.0.mcpb">
+        Download Web Read extension 0.4.0
        </a>
        . Configure your API key or funded wallet and daily spending limit. The extension uses secure client configuration for secrets.
       </p>
@@ -429,7 +429,7 @@ const tools = inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) });
   "mcpServers": {
     "inferrail-paid-tools": {
       "command": "npx",
-      "args": ["-y", "@inferrail/ai-sdk-tools@0.3.2"],
+      "args": ["-y", "@inferrail/ai-sdk-tools@0.4.0"],
       "env": {
         "INFERRAIL_API_KEY": "YOUR_WORKSPACE_KEY",
         "INFERRAIL_MAX_USD_PER_DAY": "0.10"
