@@ -115,7 +115,7 @@ OUTPUT_SCHEMA: dict[str, Any] = {
 # facilitator's schema (500 characters, x402_contract.py; a 501-character one refused every
 # verify on 2026-11-23) and within OFFER_DESCRIPTION_MAX, the longest one that settled sales.
 # It is also what the CDP Bazaar's task search ranks, so it opens with the task phrase agents
-# search for ("web page to Markdown", "URL"). Richer wording lives in OpenAPI and the guides.
+# search for ("read a web page", "URL"). Richer wording lives in OpenAPI and the guides.
 DESCRIPTION = (
     "Read a web page: any public URL or text-layer PDF as clean Markdown, with source "
     "metadata and a content hash. Use it to quote, cite or check for changes. $0.002 per "
