@@ -216,6 +216,8 @@ concurrent new runs can't overspend. The hold is released if no call is answered
 | `BG_MAX_OUTSTANDING_CREDITS_USD` | `100` | Refuses new credit purchases (503) while the value of all unspent prepaid credits plus pending purchases would exceed this. Separate from the daily cap |
 | `BG_RATE_LIMIT_PER_MINUTE` | `600` | Per-workspace authenticated request limit (429) |
 | `BG_OPERATOR_TOKEN` | unset (report endpoint off) | Bearer token for `GET /v1/operator/report` |
+| `BG_TRIAL_CREDITS` | `0` (off) | Free credits for a new workspace key, once per client address per 24 hours. Recorded at $0, never revenue. They don't pay for results with a per-result supplier cost (Web Search, Robust Read) |
+| `BG_TRIAL_GRANTS_PER_DAY` | `100` | Most trial grants per UTC day across all addresses, counted from the ledger, so a restart can't reopen the day's budget |
 | `BG_MOUNT_PREFIX` | empty (`/hosted` when cohosted) | Path prefix when mounted inside another app |
 
 ## Known limits (before real money)

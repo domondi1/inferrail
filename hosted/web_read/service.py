@@ -187,6 +187,9 @@ class Task:
     # Credits one delivered result costs on the API-key rail. None means the host's default
     # (Web Read's page price); a task priced differently (Web Search) sets its own.
     credits_per_result: int | None = None
+    # Whether free trial credits may pay for it. False for a task with a per-result supplier cost
+    # (Web Search's search supplier, Robust Read's renderer), so a trial never costs us money.
+    trial_ok: bool = True
     # A free check before any offer: (status, error row) when a paid request would certainly be
     # refused without doing the work (Web Read: an unsupported or non-public URL, or robots.txt
     # disallows it), else None. The buyer gets the refusal instead of a 402, so no payment is

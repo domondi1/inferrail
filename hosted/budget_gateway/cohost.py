@@ -631,7 +631,7 @@ def web_search_from_env(
             per = Decimal(settings.price_usd) * 1000
             if per != per.to_integral_value():
                 raise RuntimeError("WEB_SEARCH_PRICE_USD must be whole $0.001 credits")
-            task = dataclasses.replace(task, credits_per_result=int(per))
+            task = dataclasses.replace(task, credits_per_result=int(per), trial_ok=False)
         return mod.create_app(settings, task=task, credits=credits), settings
     except Exception:
         log.exception("Web Search not mounted: configuration error")
@@ -1020,7 +1020,7 @@ def robust_read_from_env(
             per = Decimal(settings.price_usd) * 1000
             if per != per.to_integral_value():
                 raise RuntimeError("ROBUST_PRICE_USD must be whole $0.001 credits")
-            task = dataclasses.replace(task, credits_per_result=int(per))
+            task = dataclasses.replace(task, credits_per_result=int(per), trial_ok=False)
         return mod.create_app(settings, task=task, credits=credits), settings
     except Exception:
         log.exception("Robust Read not mounted: configuration error")

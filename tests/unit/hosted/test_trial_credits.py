@@ -102,3 +102,14 @@ def test_trial_spend_never_reads_as_paid_usage(mods, tmp_path):
     ledger.finish_spend("b1", True)
     t = sys.modules["report"].build(ledger)["trials"]
     assert t["credits_spent_from_trial"] == 6 and t["paid_credits_spent"] == 2
+
+
+
+def test_daily_cap_is_read_from_the_ledger_so_a_restart_cannot_reopen_it(mods, tmp_path):
+    settings = mods.Settings.from_env({"BG_DATA_DIR": str(tmp_path / "data"),
+                                       "BG_TRIAL_CREDITS": "40", "BG_TRIAL_GRANTS_PER_DAY": "1"})
+    app = mods.create_app(settings)
+    c = TestClient(app)
+    # A grant made today by an earlier process: only the ledger knows about it.
+    app.state.ledger.grant("trial", "trial:ws_earlier", "ws_earlier", 40, 0)
+    assert "trial_credits" not in c.post("/v1/workspaces").json()

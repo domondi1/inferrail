@@ -511,7 +511,6 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
     stores = _Stores(settings.data_dir, pricing_resolver, settings.per_work_max_usd)
     creations: dict[str, list[float]] = {}
     trials: dict[str, float] = {}  # client address -> when it last received trial credits
-    trial_days: dict[str, int] = {}  # UTC day -> trial grants made that day
     checker = authorization_checker(settings) if settings.x402_pay_to else None
 
     def _within_daily_sales_cap(cents: int) -> None:
@@ -652,8 +651,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
         hours, or today's trial budget is spent."""
         if settings.trial_credits <= 0:
             return 0
-        day = time.strftime("%Y-%m-%d", time.gmtime(now))
-        if trial_days.get(day, 0) >= settings.trial_grants_per_day:
+        midnight = int(now) - int(now) % 86_400
+        # Counted from the ledger, so a restart or redeploy can't reopen today's budget.
+        if ledger.grants_since("trial", midnight) >= settings.trial_grants_per_day:
             return 0
         if now - trials.get(ip, 0.0) < 86_400:
             return 0
@@ -661,9 +661,6 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                             settings.trial_credits, 0):  # fmt: skip
             return 0
         trials[ip] = now
-        for old in [d for d in trial_days if d != day]:
-            del trial_days[old]
-        trial_days[day] = trial_days.get(day, 0) + 1
         if len(trials) > 50_000:
             for key in [k for k, t in trials.items() if now - t >= 86_400]:
                 del trials[key]
