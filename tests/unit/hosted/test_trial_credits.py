@@ -56,7 +56,7 @@ def test_off_by_default(mods, tmp_path):
 def test_granted_once_per_address_per_day(mods, tmp_path):
     c = _client(mods, tmp_path, BG_TRIAL_CREDITS="40")
     first = c.post("/v1/workspaces").json()
-    assert first["trial_credits"] == 40 and "free credits" in first["trial_note"]
+    assert first["trial_credits"] == 40 and "free trial credits" in first["trial_note"]
     assert _balance(c, first["api_key"]) == 40
     second = c.post("/v1/workspaces").json()  # same address, same day
     assert "trial_credits" not in second and _balance(c, second["api_key"]) == 0
@@ -86,7 +86,8 @@ def test_trial_is_never_a_purchase_or_revenue(mods, tmp_path):
 def test_start_page_shows_the_trial(mods, tmp_path):
     c = _client(mods, tmp_path, BG_TRIAL_CREDITS="40")
     page = c.post("/v1/start").text
-    assert "40 free credits" in page and "20 pages or lookups" in page
+    assert "40 free trial credits" in page and "20 Web Read pages" in page
+    assert "Robust Read" in page  # the restriction is stated where the key is shown
 
 
 def test_trial_spend_never_reads_as_paid_usage(mods, tmp_path):
@@ -138,6 +139,7 @@ def test_trial_report_leaves_out_internal_workspaces_and_counts_used_keys(mods, 
 def test_landing_page_offers_the_trial_only_while_it_is_on(mods, tmp_path):
     on = _client(mods, tmp_path / "on", BG_TRIAL_CREDITS="40").get("/v1/start").text
     assert "Try it free" in on and "40 free credits" in on and "20 Web Read pages" in on
+    assert "One trial per network address per 24 hours" in on and "Robust Read" in on
     off = _client(mods, tmp_path / "off").get("/v1/start").text
     assert "Try it free" not in off and "free credits" not in off
 

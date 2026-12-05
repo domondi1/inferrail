@@ -67,7 +67,8 @@ Published SDK 0.4.0 and paid MCP also support these two with the same prepaid ke
 **Fastest:** [Create and fund a key in your browser](https://inferrail-cost-gateway.onrender.com/hosted/v1/start). The hosted page presents the key once, then offers card checkout. No terminal is needed for those steps. Or use the commands below.
 
 1. Create a workspace key for free; the API shows it once. Save it securely. A new key may include
-   free trial credits (`trial_credits` in the response), so the first Web Read calls work before you pay.
+   free trial credits (`trial_credits` in the response; one per network address per 24 hours, within a daily
+   allowance; not for Robust Read or Web Search), so the first Web Read calls work before you pay.
 2. Obtain a Stripe Checkout link and **complete it yourself**: one $10 pack is 10,000 credits,
    enough for 5,000 delivered reads. No subscription or automatic replenishment.
 3. Call Web Read with the key. A delivered page or PDF costs 2 credits ($0.002).
