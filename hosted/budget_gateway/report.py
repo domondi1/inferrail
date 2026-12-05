@@ -253,6 +253,7 @@ def build(
             "time_to_first_answered_run_hours": _hours(to_first),
         },
         "funnel": _funnel(ev, activated),
+        "funnel_by_source": _by_source(ev, buyers, net_cents),
         "usage": {
             "answered_runs": sum(len(v) for v in billed_seen.values()),
             "paid_answered_runs": sum(paid_billed.values()),
@@ -311,6 +312,33 @@ def build(
         "contribution_margin_cents": (recognized_cents - sum(costs.values())) if costs else None,
         "limitations": LIMITATIONS,
     }
+
+
+def _by_source(
+    ev: dict[str, dict[str, int]], buyers: dict[str, int], net_cents: dict[str, int]
+) -> dict[str, Any]:
+    """Per labelled integration (`source:<label>:<step>` marks), distinct external workspaces at
+    each step, which of them bought credits (trial excluded), and their net cash. A workspace
+    seen through two integrations is counted under both."""
+    out: dict[str, Any] = {}
+    for label in sorted({k.split(":")[1] for k in ev if k.startswith("source:")}):
+        steps = {step: set(ev.get(f"source:{label}:{step}", {}))
+                 for step in ("key_check", "no_credits", "delivered")}  # fmt: skip
+        seen = set().union(*steps.values())
+        funded = {w for w in seen if w in buyers}
+        delivered = ev.get(f"source:{label}:delivered", {})
+        out[label] = {
+            "workspaces_seen": len(seen),
+            "key_checked": len(steps["key_check"]),
+            "hit_no_credits": len(steps["no_credits"]),
+            "funded": len(funded),
+            "with_a_delivery": len(steps["delivered"]),
+            "funded_with_a_delivery": len(funded & steps["delivered"]),
+            "funded_with_2_plus_deliveries": sum(1 for w in funded if delivered.get(w, 0) >= 2),
+            "repeat_purchasers": sum(1 for w in funded if buyers[w] >= 2),
+            "net_cash_cents": sum(net_cents.get(w, 0) for w in funded),
+        }
+    return out
 
 
 def _funnel(ev: dict[str, dict[str, int]], activated: Any) -> dict[str, Any]:
