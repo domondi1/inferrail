@@ -36,8 +36,13 @@ from pydantic import BaseModel, Field, WithJsonSchema, field_validator
 
 BAZAAR_RESOURCES = "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources"
 PAGE = 1000
-MAX_PAGES = 100  # bound on one refresh (the catalog held ~40k resources in Nov 2026)
+MAX_PAGES = 150  # bound on one refresh (the catalog held ~94k resources in Dec 2026)
+# Bound on what stays in memory (~18k listed of ~94k resources in Dec 2026); see _trim. Sized for
+# the 512 MB instance: measured with a 200k-resource catalog where every resource qualifies.
+MAX_ENTRIES = 20_000
 REFRESH_S = 6 * 3600
+RETRY_EMPTY_S = 60  # wait after a failed refresh, nothing loaded (callers are told a minute)
+RETRY_STALE_S = 900  # wait after a failed refresh while an older catalog is still served
 DESC_CHARS = 400
 # Listed only when at least this many distinct wallets paid it in 30 days: one payer is often the
 # seller's own test, and it keeps the in-memory catalog small (~10k of ~40k resources, Nov 2026).
@@ -145,7 +150,7 @@ class Entry:
     asset: str
     pay_to: str
     amount: int  # base units of `asset`
-    input_example: Any
+    input_example: str | None  # compact JSON: a parsed example takes several times the memory
     calls: int | None
     payers: int | None
     last_called_at: str | None
@@ -172,6 +177,7 @@ def entries_from_item(item: dict[str, Any]) -> list[Entry]:
     inp = info.get("input") if isinstance(info.get("input"), dict) else {}
     method = sys.intern(inp["method"]) if isinstance(inp.get("method"), str) else None
     example = inp.get("body", inp.get("queryParams"))
+    example = None if example is None else json.dumps(example, separators=(",", ":"))
     desc = str(item.get("description") or "")[:DESC_CHARS]
     tags = " ".join(t for t in item.get("tags") or [] if isinstance(t, str))
     text = f"{desc} {tags} {item.get('serviceName') or ''} {url}"
@@ -193,6 +199,22 @@ def entries_from_item(item: dict[str, Any]) -> list[Entry]:
     return out
 
 
+def _trim(entries: list[Entry]) -> None:
+    """Trim the list in place to MAX_ENTRIES: every host's most paid listing first, then every
+    host's second, and so on, so a small or new provider isn't dropped for a big one's long tail."""
+    if len(entries) <= MAX_ENTRIES:
+        return
+    entries.sort(key=lambda e: e.payers or 0, reverse=True)
+    seen: dict[str, int] = {}
+    order = []
+    for i, e in enumerate(entries):
+        host = e.url.split("/", 3)[2].lower()
+        order.append((seen.get(host, 0), i))
+        seen[host] = seen.get(host, 0) + 1
+    order.sort()
+    entries[:] = [entries[i] for _, i in order[:MAX_ENTRIES]]
+
+
 class Catalog:
     """The Bazaar catalog in memory, refreshed in the background. `source(offset)` returns one
     page of items (the default reads the public discovery API)."""
@@ -204,6 +226,7 @@ class Catalog:
         self.entries: list[Entry] = []
         self.as_of: float | None = None
         self._task: asyncio.Task[None] | None = None
+        self._failed_at: float | None = None
 
     async def load(self) -> None:
         if self._source is _bazaar_page:  # one connection pool for the whole refresh
@@ -222,24 +245,34 @@ class Catalog:
             for item in items:
                 entries.extend(entries_from_item(item))
             del items  # the parsed page (~3 MB of JSON) is garbage from here on
+            if len(entries) > MAX_ENTRIES + PAGE:  # about once a page (measured: no slower overall)
+                _trim(entries)
             if count < PAGE:
                 break
+        _trim(entries)
         if entries:  # a failed or empty refresh keeps the previous catalog
             self.entries, self.as_of = entries, time.time()
         del entries
         release_memory()  # the previous catalog and the parsed pages
 
     def ensure_fresh(self) -> None:
-        """Start a background refresh if the catalog is missing or stale (never blocks)."""
-        stale = self.as_of is None or time.time() - self.as_of > self._refresh_s
+        """Start a background refresh if the catalog is missing or stale (never blocks). After a
+        failed one, wait before trying again: each attempt can be ~90 pages."""
+        now = time.time()
+        stale = self.as_of is None or now - self.as_of > self._refresh_s
+        wait = RETRY_EMPTY_S if self.as_of is None else RETRY_STALE_S
+        if self._failed_at is not None and now - self._failed_at < wait:
+            return
         if stale and (self._task is None or self._task.done()):
             self._task = asyncio.get_running_loop().create_task(self._refresh())
 
     async def _refresh(self) -> None:
+        before = self.as_of
         try:
             await self.load()
         except Exception:  # noqa: BLE001 - keep serving the previous catalog
             pass
+        self._failed_at = time.time() if self.as_of == before else None
 
 
 async def _bazaar_page(offset: int, client: Any = None) -> list[dict[str, Any]]:
@@ -325,9 +358,10 @@ def rank(entries: list[Entry], body: FindRequest) -> list[Entry]:
 
 
 def _pick(e: Entry) -> dict[str, Any]:
+    example = None if e.input_example is None else json.loads(e.input_example)
     return {"url": e.url, "method": e.method, "description": e.description,
             "price_usd": e.price_usd(), "network": e.network, "asset": e.asset, "pay_to": e.pay_to,
-            "input_example": e.input_example, "paid_calls_30d": e.calls,
+            "input_example": example, "paid_calls_30d": e.calls,
             "unique_payers_30d": e.payers, "last_called_at": e.last_called_at}  # fmt: skip
 
 

@@ -438,6 +438,76 @@ def test_catalog_memory_per_entry_stays_small():
     assert held / len(cat.entries) < BUDGET, f"{held / len(cat.entries):.0f} bytes per entry"
 
 
+def test_a_failing_catalog_is_retried_after_a_wait_not_on_every_request(monkeypatch):
+    now, calls, up = [1_000_000.0], [], []
+    monkeypatch.setattr(finder.time, "time", lambda: now[0])
+
+    async def source(offset):
+        calls.append(offset)
+        if not up:
+            raise RuntimeError("down")
+        return ITEMS if offset == 0 else []
+
+    async def requests(cat, n=20):
+        for _ in range(n):
+            cat.ensure_fresh()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+    async def scenario():
+        cat = finder.Catalog(source)
+        await requests(cat)
+        assert len(calls) == 1 and cat.as_of is None
+        now[0] += finder.RETRY_EMPTY_S  # nothing loaded: a minute later it tries again
+        await requests(cat)
+        assert len(calls) == 2
+        up.append(1)
+        now[0] += finder.RETRY_EMPTY_S
+        await requests(cat)
+        assert cat.entries and cat.as_of == now[0]
+        loaded = len(calls)
+        up.clear()
+        now[0] += finder.REFRESH_S + 1  # stale and failing: the old catalog is kept, longer wait
+        await requests(cat)
+        assert len(calls) == loaded + 1 and cat.entries
+        now[0] += finder.RETRY_EMPTY_S
+        await requests(cat)
+        assert len(calls) == loaded + 1
+        now[0] += finder.RETRY_STALE_S
+        await requests(cat)
+        assert len(calls) == loaded + 2
+
+    asyncio.run(scenario())
+
+
+def test_a_pick_returns_the_listed_example_unchanged():
+    example = {"url": "https://x.test/é", "opts": {"n": 2, "f": 0.5, "on": True, "tags": ["a"]}}
+    item = _item("https://q.test/", "web page", 9)
+    item["extensions"]["bazaar"]["info"]["input"] = {"method": "GET", "queryParams": example}
+    bare = {**_item("https://r.test/", "web page", 8), "extensions": {}}
+    entry, bare = _catalog([item, bare]).entries
+    assert isinstance(entry.input_example, str)  # stored compactly, decoded per answer
+    assert finder._pick(entry)["input_example"] == example
+    assert finder._pick(bare)["input_example"] is None
+
+
+def test_a_catalog_over_the_entry_limit_keeps_the_most_paid(monkeypatch):
+    monkeypatch.setattr(finder, "MAX_ENTRIES", 3)
+    items = [_item(f"https://x{p}.test/", "web page", p) for p in (5, 2, 90, 7, 40, 3)]
+    assert sorted(e.payers for e in _catalog(items).entries) == [7, 40, 90]
+    monkeypatch.setattr(finder, "MAX_ENTRIES", 100)
+    assert len(_catalog(items).entries) == 6  # below the limit nothing is dropped
+
+
+def test_the_entry_limit_keeps_every_host_before_a_big_hosts_long_tail(monkeypatch):
+    big = [_item(f"https://big.test/{p}", "web page", p) for p in range(50, 90)]
+    small = [_item(f"https://new{i}.test/", "web page", 2) for i in range(5)]
+    monkeypatch.setattr(finder, "MAX_ENTRIES", 8)
+    kept = _catalog(big + small).entries
+    assert sum("new" in e.url for e in kept) == 5  # no small provider is dropped
+    assert sorted(e.payers for e in kept if "big" in e.url) == [87, 88, 89]
+
+
 def test_a_refresh_from_the_bazaar_uses_one_client_and_releases_memory(monkeypatch):
     import httpx
 
