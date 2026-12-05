@@ -35,9 +35,9 @@ The optional live mode sends no credentials and cannot authorize a purchase.
 - Package Check, Domain Check, Finder: live wallet 402s, $0.002/result.
 - Package/Domain credits: merged in #260; fresh probes after the concurrent deployment
   return 401 workspace_key_required, 2 credits/$0.002. Both native HTTP paths are live.
-  Published npm 0.4.0 pays all four (and Address Intelligence) in credit mode.
-- npm 0.4.0, PyPI 0.4.18, MCP Registry entries 1.2.2 and Desktop 0.4.0 are published.
-  Registry source 1.2.3 is not a publication claim. The Desktop asset contains SDK 0.4.0.
+  Published npm 0.4.0 pays Web Read, Package Check, Domain Check and Address Intelligence in credit mode.
+- npm 0.4.0, PyPI 0.4.18, MCP Registry entries 1.2.3 and Desktop 0.4.0 are published.
+  The Desktop asset contains SDK 0.4.0.
 - Ten public Apify listings expose pay-per-event prices. No Actor run was purchased.
 - AWS route 404; extra networks, Dify marketplace release and current third-party directory
   indexing are unverified. Browser start page #262 merged and its GET page is live.

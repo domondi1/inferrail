@@ -516,7 +516,7 @@
     },
     {
       "name": "MCP Web Read, Robust Read and Address Intelligence entries",
-      "published": "1.2.2",
+      "published": "1.2.3",
       "source": "1.2.3",
       "evidence": "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.domondi1"
     },
@@ -535,10 +535,10 @@
       "observation": "Both routes return 401 workspace_key_required with 2 credits/$0.002. Published SDK/Desktop 0.4.0 also support both with prepaid credits."
     },
     {
-      "name": "SDK/Desktop 0.4.0, MCP metadata 1.2.2",
+      "name": "SDK/Desktop 0.4.0, MCP metadata 1.2.3",
       "availability": "published_open_source",
       "evidence": "https://registry.npmjs.org/@inferrail%2fai-sdk-tools/0.4.0",
-      "observation": "Published npm/Desktop 0.4.0 (2026-12-04, npm provenance and signatures verified; Desktop asset SHA-256 cf64a370...a509c) and MCP Registry entries 1.2.2 verified against public registries and release assets. Credit mode supports Web Read, Package Check, Domain Check and Address Intelligence."
+      "observation": "Published npm/Desktop 0.4.0 (2026-12-04, npm provenance and signatures verified; Desktop asset SHA-256 cf64a370...a509c) and MCP Registry entries 1.2.3 (2026-12-05, all three latest and active) verified against public registries and release assets. Credit mode supports Web Read, Package Check, Domain Check and Address Intelligence."
     },
     {
       "name": "Browser onboarding",

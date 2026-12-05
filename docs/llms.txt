@@ -120,7 +120,7 @@ Do not put keys in URLs, source control, browser application code or analytics.
   This is a local server boundary, not an account-wide limit across separate processes.
 - Claude Desktop extension 0.4.0:
   https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.4.0
-  MCP Registry entries 1.2.2 are published for Web Read, Robust Read and Address Intelligence.
+  MCP Registry entries 1.2.3 are published for Web Read, Robust Read and Address Intelligence.
   Read-only gateway entry is separate.
 - Agent skills: npx skills add domondi1/inferrail. Claude Code plugin:
   /plugin install inferrail --marketplace domondi1/inferrail. Skills describe authorized
