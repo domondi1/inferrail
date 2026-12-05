@@ -1,7 +1,8 @@
 /**
  * Inferrail's pay-per-call tools for the Vercel AI SDK: read web pages, check package
- * versions for known vulnerabilities, look up a domain's DNS and registration, and find a
- * paid API for a task. $0.002 USDC per delivered result, paid over x402 by the fetch you pass.
+ * versions for known vulnerabilities, look up a domain's DNS and registration, find a paid API
+ * for a task ($0.002 USDC per delivered result), and profile a Base address's x402 payments
+ * ($0.01). Paid over x402 by the fetch you pass.
  *
  * Bring your own payment-enabled fetch (for example `wrapFetchWithPayment` from @x402/fetch):
  * this package never sees a key or signs anything. What it adds:
@@ -27,6 +28,17 @@ const ECOSYSTEMS = [
   "Hackage", "CRAN", "SwiftURL",
 ] as const;
 const RECORDS = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"] as const;
+const ADDRESS = z.object({
+  address: z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("A Base address, 0x and 40 hex digits"),
+  chain: z.enum(["base"]).optional(),
+});
+const PROFILE =
+  "Look up a Base address's historical x402 payment profile: its role (mostly receives, pays, " +
+  "or both), payments and amounts, distinct counterparties, repeat buying, concentration and " +
+  "measured transaction patterns, with evidence. Use before paying, selling to or relying on " +
+  "a wallet you don't know. Data is 7 to 14 days behind; an address with too few observed " +
+  "payments is answered free. Not a credit, security or sanctions verdict, and a matched " +
+  "pattern is not proof of anything.";
 
 export interface InferrailToolsOptions {
   /** A fetch that pays x402 offers. Unpaid fetch works too: every call then returns a 402 result. */
@@ -100,6 +112,11 @@ export function inferrailTools({ fetch: paidFetch, origin = ORIGIN }: InferrailT
       }),
       execute: run("/find/v1/find"),
     }),
+    profileAddress: tool({
+      description: `${PROFILE} $0.01 USDC per delivered profile.`,
+      inputSchema: ADDRESS,
+      execute: run("/intel/v1/address"),
+    }),
   };
 }
 
@@ -112,10 +129,9 @@ export interface InferrailCreditToolsOptions {
 }
 
 /**
- * Web Read, Package Check and Domain Check tools paid from prepaid Inferrail credits with an
- * API key: no wallet and no
- * per-request signing. A delivered page costs 2 credits ($0.002); a page that can't be read
- * costs nothing. A person funds the workspace once (card checkout or USDC); the agent then
+ * Web Read, Package Check, Domain Check and Address Intelligence tools paid from prepaid
+ * Inferrail credits with an API key: no wallet and no per-request signing. A delivered page
+ * costs 2 credits ($0.002), an address profile 10 ($0.01); what isn't delivered costs nothing. A person funds the workspace once (card checkout or USDC); the agent then
  * spends the balance on its own.
  */
 export function inferrailCreditTools({ apiKey, fetch: base = fetch, origin = ORIGIN }: InferrailCreditToolsOptions) {
@@ -169,6 +185,11 @@ export function inferrailCreditTools({ apiKey, fetch: base = fetch, origin = ORI
         registration: z.boolean().optional(),
       }),
       execute: run("/domain/v1/lookup"),
+    }),
+    profileAddress: tool({
+      description: `${PROFILE} $0.01 from prepaid credits per delivered profile.`,
+      inputSchema: ADDRESS,
+      execute: run("/intel/v1/address"),
     }),
   };
 }

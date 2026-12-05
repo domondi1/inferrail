@@ -5,21 +5,25 @@
 export const ORIGIN = "https://inferrail-cost-gateway.onrender.com";
 /** $0.002 in USDC base units (6 decimals): the price of one page, check, lookup or answer. */
 export const PRICE_ATOMIC = 2000n;
+/** $0.01 in USDC base units: the price of one address profile. */
+export const ADDRESS_PRICE_ATOMIC = 10000n;
 /** Each service's receiving address on Base, as its 402 names it. */
 export const PAY_TO = {
   read: "0xA45140E99E9482a50BC3fA5F6000c02FAAB6F65E",
   find: "0x54BF9C490112CD6a54Cb8f22D6bf83621ABe77CF",
   packages: "0xe9c1249648257C1C1D70F8b7682851C377bb8f53",
   domains: "0xb95D56f169324A0B23B82bd3975635Cf0187ce07",
+  addresses: "0xC5141Ac1370C96937746E1ea7913e2788B4D6b80",
 } as const;
 
-/** Path -> (receiving address, most units one request can buy). */
-export const ROUTES: Record<string, { payTo: string; maxUnits: bigint }> = {
-  "/read/v1/page": { payTo: PAY_TO.read, maxUnits: 1n },
-  "/read/v1/pages": { payTo: PAY_TO.read, maxUnits: 10n },
-  "/find/v1/find": { payTo: PAY_TO.find, maxUnits: 1n },
-  "/pkg/v1/check": { payTo: PAY_TO.packages, maxUnits: 1n },
-  "/domain/v1/lookup": { payTo: PAY_TO.domains, maxUnits: 1n },
+/** Path -> (receiving address, most units one request can buy, price of one unit). */
+export const ROUTES: Record<string, { payTo: string; maxUnits: bigint; unitPrice: bigint }> = {
+  "/read/v1/page": { payTo: PAY_TO.read, maxUnits: 1n, unitPrice: PRICE_ATOMIC },
+  "/read/v1/pages": { payTo: PAY_TO.read, maxUnits: 10n, unitPrice: PRICE_ATOMIC },
+  "/find/v1/find": { payTo: PAY_TO.find, maxUnits: 1n, unitPrice: PRICE_ATOMIC },
+  "/pkg/v1/check": { payTo: PAY_TO.packages, maxUnits: 1n, unitPrice: PRICE_ATOMIC },
+  "/domain/v1/lookup": { payTo: PAY_TO.domains, maxUnits: 1n, unitPrice: PRICE_ATOMIC },
+  "/intel/v1/address": { payTo: PAY_TO.addresses, maxUnits: 1n, unitPrice: ADDRESS_PRICE_ATOMIC },
 };
 
 /** Sent with every call so the services can count this channel; nothing about you. */
@@ -146,8 +150,9 @@ export function checkOffer(
   } catch {
     return { abort: true, reason: "inferrail: unreadable amount" };
   }
-  if (amount <= 0n || amount > PRICE_ATOMIC * route.maxUnits) {
-    return { abort: true, reason: `inferrail: ${path} costs at most ${PRICE_ATOMIC * route.maxUnits}` };
+  const most = route.unitPrice * route.maxUnits;
+  if (amount <= 0n || amount > most) {
+    return { abort: true, reason: `inferrail: ${path} costs at most ${most}` };
   }
 }
 
@@ -162,18 +167,20 @@ export function guardInferrailPrices<T extends HookableClient>(client: T, origin
 /** Web Read's API-key route: pages paid from prepaid workspace credits (2 credits = $0.002). */
 export const CREDITS_PAGE_PATH = "/read/credits/v1/page";
 
-/** The other services' API-key routes, by their x402 route (2 credits = $0.002 per result). */
+/** The other services' API-key routes, by their x402 route (2 credits = $0.002 per result;
+ * an address profile is 10 credits, $0.01). */
 export const CREDIT_ROUTES: Record<string, string> = {
   "/pkg/v1/check": "/pkg/credits/v1/check",
   "/domain/v1/lookup": "/domain/credits/v1/lookup",
+  "/intel/v1/address": "/intel/credits/v1/address",
 };
 
 /**
  * A fetch that pays Web Read from prepaid Inferrail credits with a workspace key (`irw_...`)
  * instead of signing a payment per request. Page reads go to the credits route; a batch
  * (`/read/v1/pages`) is read page by page, so each delivered page is charged and failures are
- * listed. Package Check and Domain Check go to their own credits routes. Anything else (the x402
- * Finder) has no credits route and passes through unpaid (402).
+ * listed. Package Check, Domain Check and Address Intelligence go to their own credits routes.
+ * Anything else (the x402 Finder) has no credits route and passes through unpaid (402).
  */
 export function creditsFetch(apiKey: string, base: Fetch = fetch, origin: string = ORIGIN): Fetch {
   if (!apiKey.startsWith("irw_")) throw new Error("an Inferrail workspace key starts with irw_");

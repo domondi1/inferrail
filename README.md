@@ -58,7 +58,7 @@ a developer preview on sale at **$0.01 per delivered profile** (x402 on Base or 
 
 Package/Domain credit routes are live: `POST /pkg/credits/v1/check` and
 `POST /domain/credits/v1/lookup`, the same workspace key and 2 credits per delivery.
-Published SDK 0.3.2 and paid MCP also support these two with the same prepaid key.
+Published SDK 0.4.0 and paid MCP also support these two with the same prepaid key.
 
 ## Web Read quickstart
 
@@ -173,37 +173,37 @@ labelled a miss. This small sample is not a completeness or workflow-savings gua
 
 ## SDK and paid execution MCP
 
-Published npm **0.3.2** supports prepaid Web Read, Package Check and Domain Check,
-wallet-based tools, and explicit credit-batch failure reporting. Pin the verified release
+Published npm **0.4.0** supports prepaid Web Read, Package Check, Domain Check and Address
+Intelligence ($0.01 per profile), wallet-based tools, and explicit credit-batch failure reporting. Pin the verified release
 when reproducing these examples.
 
 Use Node.js 22+ with the current AI SDK releases. The tools package itself supports Node.js 18+.
 
 ```bash
-npm install @inferrail/ai-sdk-tools@0.3.2 ai zod @x402/fetch @x402/evm viem
+npm install @inferrail/ai-sdk-tools@0.4.0 ai zod @x402/fetch @x402/evm viem
 ```
 
 ```ts
 import { inferrailCreditTools } from "@inferrail/ai-sdk-tools";
 
 const tools = inferrailCreditTools({ apiKey: process.env.INFERRAIL_API_KEY! });
-// Pass to AI SDK generateText: readPage, readPages, checkPackages and lookupDomain.
-// All four tools use your prepaid credit balance.
+// Pass to AI SDK generateText: readPage, readPages, checkPackages, lookupDomain and profileAddress.
+// All five tools use your prepaid credit balance.
 ```
 
 Wallet mode uses `inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) })`: `readPage`,
-`readPages`, `checkPackages`, `lookupDomain`, `findPaidApi`. You supply the funded, authorized
+`readPages`, `checkPackages`, `lookupDomain`, `findPaidApi`, `profileAddress`. You supply the funded, authorized
 x402 client. `guardInferrailPrices(client)` checks Inferrail offer prices/recipients;
 `creditsFetch(apiKey)` is the API-key HTTP helper.
 [Complete setup](packages/ai-sdk-tools/README.md) · [working agents](examples/ai_sdk/).
 
-**Paid local MCP:** run `npx -y @inferrail/ai-sdk-tools@0.3.2` in your MCP client with
+**Paid local MCP:** run `npx -y @inferrail/ai-sdk-tools@0.4.0` in your MCP client with
 `INFERRAIL_API_KEY` (prepaid credits), or `INFERRAIL_WALLET_KEY` (USDC on Base).
-Both modes offer `read_page`, `read_pages`, `check_packages` and `lookup_domain`. Set `INFERRAIL_MAX_USD_PER_DAY`
+Both modes offer `read_page`, `read_pages`, `check_packages`, `lookup_domain` and `profile_address`. Set `INFERRAIL_MAX_USD_PER_DAY`
 (default $0.10). It enforces that server's daily spending record, persisted locally across
 restarts; it is not an account-wide cap across independent clients. Treat client config as
-secret. Published **[Desktop extension 0.3.2](https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.3.2)**
-offers secure client configuration. MCP Registry entries **1.2.2** are published for Web Read,
+secret. Published **[Desktop extension 0.4.0](https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.4.0)**
+offers secure client configuration. MCP Registry entries **1.2.3** are published for Web Read,
 Robust Read and Address Intelligence.
 
 **Read-only gateway MCP is separate:** `inferrail mcp` provides `get_spend` and `get_health`;

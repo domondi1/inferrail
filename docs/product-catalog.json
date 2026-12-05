@@ -22,7 +22,7 @@
         "mpp_tempo"
       ],
       "guarantees": "Charged on successful delivery; structured refusals are uncharged.",
-      "limitations": "Public URLs only; robots.txt respected; no JavaScript, login, paywall bypass or OCR. HTML 2 MB; PDF 5 MB, first 50 pages. Recovery requires matching URL, request_id and payer/workspace within 10 minutes.",
+      "limitations": "Public URLs only; robots.txt respected; no JavaScript, login, paywall bypass or OCR. HTML 2 MB; PDF 5 MB, first 50 pages; a page over 2 MB of drawing instructions is skipped, with a note. Recovery requires matching URL, request_id and payer/workspace within 10 minutes.",
       "evidence": [
         "https://inferrail-cost-gateway.onrender.com/read/v1/page",
         "https://inferrail-cost-gateway.onrender.com/read/llms.txt"
@@ -510,21 +510,21 @@
     },
     {
       "name": "@inferrail/ai-sdk-tools",
-      "published": "0.3.2",
-      "source": "0.3.2",
+      "published": "0.4.0",
+      "source": "0.4.0",
       "evidence": "https://registry.npmjs.org/@inferrail%2fai-sdk-tools"
     },
     {
       "name": "MCP Web Read, Robust Read and Address Intelligence entries",
-      "published": "1.2.2",
-      "source": "1.2.2",
+      "published": "1.2.3",
+      "source": "1.2.3",
       "evidence": "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.domondi1"
     },
     {
       "name": "Claude Desktop extension",
-      "published": "0.3.2",
-      "source": "0.3.2",
-      "evidence": "https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.3.2"
+      "published": "0.4.0",
+      "source": "0.4.0",
+      "evidence": "https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.4.0"
     }
   ],
   "other_capabilities": [
@@ -532,13 +532,13 @@
       "name": "Package/Domain API-key credit routes",
       "availability": "live_commercial",
       "evidence": "https://github.com/domondi1/inferrail/pull/260",
-      "observation": "Both routes return 401 workspace_key_required with 2 credits/$0.002. Published SDK/Desktop 0.3.2 also support both with prepaid credits."
+      "observation": "Both routes return 401 workspace_key_required with 2 credits/$0.002. Published SDK/Desktop 0.4.0 also support both with prepaid credits."
     },
     {
-      "name": "SDK/Desktop 0.3.2, MCP metadata 1.2.2",
+      "name": "SDK/Desktop 0.4.0, MCP metadata 1.2.3",
       "availability": "published_open_source",
-      "evidence": "https://registry.npmjs.org/@inferrail%2fai-sdk-tools/0.3.2",
-      "observation": "Published npm/Desktop 0.3.2 and MCP Registry entry 1.2.2 verified against public registries and release assets. Credit mode supports Web Read, Package Check and Domain Check."
+      "evidence": "https://registry.npmjs.org/@inferrail%2fai-sdk-tools/0.4.0",
+      "observation": "Published npm/Desktop 0.4.0 (2026-12-04, npm provenance and signatures verified; Desktop asset SHA-256 cf64a370...a509c) and MCP Registry entries 1.2.3 (2026-12-05, all three latest and active) verified against public registries and release assets. Credit mode supports Web Read, Package Check, Domain Check and Address Intelligence."
     },
     {
       "name": "Browser onboarding",

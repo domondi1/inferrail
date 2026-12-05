@@ -140,14 +140,19 @@ def build(
                  "detail": f"this {noun} is still in progress; retry shortly"},
                 status_code=409,
             )  # fmt: skip
+        source = _source(request)
+        # Per-workspace channel marks for the operator report (payload-free: a workspace id, a
+        # day and a kind), so a channel's keys can be followed to funding and repeat use.
+        mark = getattr(credits, "mark", None) if source else None
         if state == "insufficient":
             event("credits", "insufficient")
+            if mark is not None:
+                mark(workspace, f"source:{source}:no_credits")
             return JSONResponse(
                 {"error": "insufficient_credits", "charged": False, "credits_needed": units,
                  "credits_remaining": balance, "top_up": credits.top_up},
                 status_code=402,
             )  # fmt: skip
-        source = _source(request)
         event("credits", "attempt")
         delivered = False
         try:
@@ -170,6 +175,8 @@ def build(
         event("credits", "delivered" if bought else "trial_delivered")
         if source:
             event("channel", f"{source}:{'credits' if bought else 'trial'}_delivered")
+        if mark is not None:
+            mark(workspace, f"source:{source}:delivered")
         return JSONResponse(row)
 
     async def page_post(body: Any, request: Request) -> JSONResponse:

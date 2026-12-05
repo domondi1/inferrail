@@ -77,7 +77,7 @@ card checkout yourself). GET alone creates no key and initiates no payment.
 
 Package/Domain credit routes are live: POST /pkg/credits/v1/check and
 POST /domain/credits/v1/lookup with the same workspace key, 2 credits per delivered result.
-Published SDK 0.3.2 and paid MCP also offer Package Check and Domain Check with prepaid credits. Finder is wallet-only. AWS is inactive (route 404); do not select it.
+Published SDK 0.4.0 and paid MCP also offer Package Check, Domain Check and Address Intelligence with prepaid credits. Finder is wallet-only. AWS is inactive (route 404); do not select it.
 Do not put keys in URLs, source control, browser application code or analytics.
 
 ## Delivery, recovery, limits and retention
@@ -93,7 +93,7 @@ Do not put keys in URLs, source control, browser application code or analytics.
   charge and lists failures. API-key SDK readPages instead reads pages individually and
   charges delivered ones even if others fail. Do not treat these as the same contract.
 - Web Read accepts public HTTP(S), ports 80/443, honoring robots.txt on every fetch. HTML/text
-  max 2 MB; PDF max 5 MB, first 50 pages. PDF text layer only, no OCR. No JavaScript execution,
+  max 2 MB; PDF max 5 MB, first 50 pages (a page with over 2 MB of drawing instructions is skipped, with a note). PDF text layer only, no OCR. No JavaScript execution,
   bot-wall bypass, login or paywall bypass. Three redirects; 15-second fetch timeout per request.
   Inspect extracted content: a JavaScript page can return a thin shell.
 - Web Read 422: unsupported/private URL, robots refusal, missing source, unreadable/oversized
@@ -105,21 +105,22 @@ Do not put keys in URLs, source control, browser application code or analytics.
 
 ## Published integrations
 
-- npm @inferrail/ai-sdk-tools@0.3.2 (Node 18+): inferrailCreditTools({ apiKey }) exposes
-  readPage/readPages/checkPackages/lookupDomain; creditsFetch(apiKey) wraps server fetch.
+- npm @inferrail/ai-sdk-tools@0.4.0 (Node 18+): inferrailCreditTools({ apiKey }) exposes
+  readPage/readPages/checkPackages/lookupDomain/profileAddress; creditsFetch(apiKey) wraps server fetch.
   inferrailTools({ fetch }) uses
-  your configured x402-paying fetch for readPage/readPages/checkPackages/lookupDomain/findPaidApi.
-  Install: npm install @inferrail/ai-sdk-tools@0.3.2 ai zod @x402/fetch @x402/evm viem.
+  your configured x402-paying fetch for readPage/readPages/checkPackages/lookupDomain/findPaidApi/profileAddress.
+  profileAddress costs $0.01 per delivered profile; the others $0.002.
+  Install: npm install @inferrail/ai-sdk-tools@0.4.0 ai zod @x402/fetch @x402/evm viem.
   Credit batches charge delivered pages individually and report failures; whole-call
   authentication or credit refusals are distinguished from partial delivery.
-- Paid local MCP: npx -y @inferrail/ai-sdk-tools@0.3.2. INFERRAIL_API_KEY enables prepaid
-  read_page/read_pages/check_packages/lookup_domain. INFERRAIL_WALLET_KEY enables the same
+- Paid local MCP: npx -y @inferrail/ai-sdk-tools@0.4.0. INFERRAIL_API_KEY enables prepaid
+  read_page/read_pages/check_packages/lookup_domain/profile_address. INFERRAIL_WALLET_KEY enables the same
   tools with wallet payments.
   INFERRAIL_MAX_USD_PER_DAY defaults to 0.10 per UTC day, persisted locally across restarts.
   This is a local server boundary, not an account-wide limit across separate processes.
-- Claude Desktop extension 0.3.2:
-  https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.3.2
-  MCP Registry entries 1.2.2 are published for Web Read, Robust Read and Address Intelligence.
+- Claude Desktop extension 0.4.0:
+  https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.4.0
+  MCP Registry entries 1.2.3 are published for Web Read, Robust Read and Address Intelligence.
   Read-only gateway entry is separate.
 - Agent skills: npx skills add domondi1/inferrail. Claude Code plugin:
   /plugin install inferrail --marketplace domondi1/inferrail. Skills describe authorized

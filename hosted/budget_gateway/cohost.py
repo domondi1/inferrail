@@ -346,6 +346,10 @@ class HostedCredits:
     def paid(self, workspace_id: str) -> bool:
         return self._ledger.has_paid_grant(workspace_id)
 
+    def mark(self, workspace_id: str, kind: str) -> None:
+        """Count one payload-free per-workspace event (a channel mark) for the operator report."""
+        self._ledger.count_event(workspace_id, kind)
+
 
 def read_credits_from_env(
     hosted_app: Any, hosted_settings: Any, env: dict[str, str] | None = None
