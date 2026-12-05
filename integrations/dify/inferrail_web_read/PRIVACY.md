@@ -10,6 +10,9 @@ user identifiers.
 - The workspace key is stored only as a SHA-256 hash.
 - Billing records (credits held and billed per request, as a hashed reference) and aggregate
   counters (deliveries, refusals) carry no URL or page content.
+- Per workspace key, a daily count of three plugin events, labelled `dify`: the key was checked,
+  a read found too few credits, a page was delivered. These counts show whether keys used from
+  Dify go on to buy credits and come back; they carry no URL, page content or Dify user data.
 - A delivered result is kept for up to the recovery window (at least 10 minutes), so a retry
   with the same request id is answered without a second charge, and then deleted.
 

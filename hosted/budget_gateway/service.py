@@ -107,6 +107,13 @@ from inferrail.receipts.sqlite_store import ReceiptsStore  # noqa: E402
 from inferrail.routing.router import Router  # noqa: E402
 from inferrail.telemetry.sinks import NullTelemetrySink  # noqa: E402
 
+# Integrations that label their requests (`x-inferrail-source`). A fixed set, so no caller-chosen
+# text reaches the ledger. Same set as hosted/web_read/credits_rail.py SOURCES (a test keeps them
+# equal; the two services don't import each other).
+INTEGRATION_SOURCES = frozenset(
+    {"dify", "mcp-local", "ai-sdk", "n8n", "langchain", "skill", "plugin"}
+)
+
 log = logging.getLogger("inferrail.hosted")
 PROVIDER_KEY_HEADER = "x-provider-api-key"
 
@@ -718,7 +725,12 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
     require_workspace = Depends(_workspace)
 
     @app.get("/v1/workspace")
-    async def workspace_status(workspace_id: str = require_workspace) -> dict[str, Any]:
+    async def workspace_status(
+        request: Request, workspace_id: str = require_workspace
+    ) -> dict[str, Any]:
+        label = request.headers.get("x-inferrail-source", "").strip().lower()
+        if label in INTEGRATION_SOURCES:  # e.g. Dify checks a key when it is saved
+            ledger.count_event(workspace_id, f"source:{label}:key_check")
         u = ledger.usage(workspace_id)
         return {
             "workspace_id": workspace_id,
