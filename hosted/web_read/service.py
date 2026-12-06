@@ -115,9 +115,9 @@ OUTPUT_SCHEMA: dict[str, Any] = {
 # facilitator's schema (500 characters, x402_contract.py; a 501-character one refused every
 # verify on 2026-11-23) and within OFFER_DESCRIPTION_MAX, the longest one that settled sales.
 # It is also what the CDP Bazaar's task search ranks, so it opens with the task phrase agents
-# search for ("web page to Markdown", "URL"). Richer wording lives in OpenAPI and the guides.
+# search for ("read a web page", "URL"). Richer wording lives in OpenAPI and the guides.
 DESCRIPTION = (
-    "Web page to Markdown: read public URLs and text-layer PDFs as clean Markdown with source "
+    "Read a web page: any public URL or text-layer PDF as clean Markdown, with source "
     "metadata and a content hash. Use it to quote, cite or check for changes. $0.002 per "
     "delivered page. Robots refusals, bot checks and upstream failures (403, 404, 5xx) are "
     "free. Recover a "
@@ -1203,7 +1203,7 @@ def page_task(reader: Any) -> Task:
         # Phrases agents search the Bazaar with (each at most 32 characters, at most 5).
         # Two task phrases for semantic search, plus the exact single-word tags page readers use
         # most in the Bazaar: Wallet MCP's `search_x402_services` tag filter is exact match.
-        tags=["markdown", "web-scraping", "web", "web page to markdown", "url to markdown"],
+        tags=["web-read", "read web page", "url to markdown", "markdown", "web-scraping"],
         listing_name="Web Page to Markdown (Inferrail)",
         input_example={"url": "https://example.com/"},
         output_example=example,

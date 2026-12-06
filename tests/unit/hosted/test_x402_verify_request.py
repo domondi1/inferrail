@@ -97,8 +97,9 @@ def test_web_reads_echoed_fields_are_the_ones_the_facilitator_accepted(tmp_path)
     payload = captured["body"]["paymentPayload"]
     resource = payload["resource"]
     historical = KNOWN_GOOD["resource"]
-    assert {k: v for k, v in resource.items() if k != "description"} == {
-        k: v for k, v in historical.items() if k != "description"
+    # Tags may change (they did in #250, then settled): checked against the SDK's caps below.
+    assert {k: v for k, v in resource.items() if k not in ("description", "tags")} == {
+        k: v for k, v in historical.items() if k not in ("description", "tags")
     }
     assert resource["description"] == svc.DESCRIPTION
     assert len(resource["description"]) <= len(historical["description"])
@@ -108,6 +109,7 @@ def test_web_reads_echoed_fields_are_the_ones_the_facilitator_accepted(tmp_path)
     task = svc.page_task(None)
     assert payload["resource"]["serviceName"] == task.listing_name
     assert payload["resource"]["tags"] == task.tags
+    assert len(task.tags) <= 5 and all(isinstance(t, str) and 0 < len(t) <= 32 for t in task.tags)
 
 
 def _no_type_lists_or_nulls(value, path="") -> list[str]:

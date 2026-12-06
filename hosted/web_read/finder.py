@@ -451,7 +451,7 @@ def finder_task(service: Any, catalog: Catalog, secret: bytes) -> Any:
         service_name="Inferrail x402 Finder",
         description=DESCRIPTION,
         mpp_description=MPP_DESCRIPTION,
-        tags=["find-api", "api-discovery", "x402", "tool-selection"],
+        tags=["find-api", "find paid api", "which api to call", "api-discovery", "x402"],
         input_example={"need": "read a web page as markdown"},
         output_example=example,
         output_schema=OUTPUT_SCHEMA,
