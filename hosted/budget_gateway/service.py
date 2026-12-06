@@ -675,9 +675,10 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
             "workspace_id": workspace_id,
             "api_key": api_key,
             **({"trial_credits": trial,
-                "trial_note": f"{trial} free credits to try the credit-paid tools (2 credits "
-                              "per delivered page or lookup); top up by card at "
-                              f"POST {settings.public_base_url}/v1/credits/checkout."}
+                "trial_note": f"{trial} free trial credits: {trial // 2} Web Read pages at 2 "
+                              "credits each; other tools use their own credit price. Trial "
+                              "credits don't pay for Robust Read or Web Search. Top up by card "
+                              f"at POST {settings.public_base_url}/v1/credits/checkout."}
                if trial else {}),  # fmt: skip
             "api_key_notice": "Shown once. Inferrail stores only its hash.",
             "base_url": settings.public_base_url + "/v1",
@@ -978,7 +979,8 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
     async def start() -> HTMLResponse:
         cfg = settings.stripe
         cents, credits = (cfg.pack_price_cents, cfg.pack_runs) if cfg else (1000, 10_000)
-        return _html(start_page.start(settings.public_base_url, cents, credits, cfg is not None))
+        return _html(start_page.start(settings.public_base_url, cents, credits, cfg is not None,
+                                      settings.trial_credits))  # fmt: skip
 
     @app.post("/v1/start", response_class=HTMLResponse)
     async def start_create(request: Request) -> HTMLResponse:

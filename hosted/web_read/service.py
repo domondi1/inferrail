@@ -203,6 +203,15 @@ class Task:
     mcp_description: str | None = None
 
 
+def _trial_note(task: Any, credits: Any) -> str:
+    """", which includes N free trial credits" when the host grants a trial on new keys and the
+    trial can pay for this task; else ""."""
+    trial = int(getattr(credits, "trial_credits", 0) or 0)
+    if not trial or not getattr(task, "trial_ok", True):
+        return ""
+    return f", which includes {trial} free trial credits"
+
+
 def credits_for(task: Any, credits: Any) -> int:
     """Credits one delivered result of `task` costs (one credit is $0.001). `credits` is the
     host's Credits, or just a flag where only the wording is needed (Web Read's default: 2)."""
@@ -260,7 +269,8 @@ def unpaid_guide(settings: Any, task: Any, units: int = 1, credits: bool = False
             "mcp_client": "npx -y @inferrail/ai-sdk-tools (a local MCP server for Claude Code, "
             "Claude Desktop or Cursor; set INFERRAIL_WALLET_KEY and INFERRAIL_MAX_USD_PER_DAY)",
             "wallet": "Each pays from a wallet you control and fund; none creates or funds one.",
-            **({"api_key": f"No wallet: POST {origin}/hosted/v1/workspaces for a key; fund it via "
+            **({"api_key": f"No wallet: POST {origin}/hosted/v1/workspaces for a key"
+                f"{_trial_note(task, credits)}; fund it via "
                 f"the methods listed in GET {origin}/hosted/pricing, then POST "
                 f"{origin}{settings.mount_prefix}/credits{task.path} with 'Authorization: Bearer "
                 f"irw_...' ({credits_for(task, credits)} credits = "

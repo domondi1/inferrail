@@ -39,9 +39,25 @@ def pack_line(pack_cents: int, pack_credits: int) -> str:
     )
 
 
-def start(base: str, pack_cents: int, pack_credits: int, card: bool) -> str:
+def trial_terms(trial: int) -> str:
+    """The trial's terms, in one place for every surface that offers it (plain text)."""
+    return (
+        f"A new key includes {trial} free credits (${trial / 1000:.2f} at list price: "
+        f"{trial // 2} Web Read pages at 2 credits each; other tools use their own credit price). "
+        "One trial per network address per 24 hours, while the day's trial allowance lasts. "
+        "Trial credits don't pay for Robust Read or Web Search; add credits by card for those. "
+        "No card needed to try it."
+    )
+
+
+def start(base: str, pack_cents: int, pack_credits: int, card: bool, trial: int = 0) -> str:
     """The landing page: what credits buy and a button that creates a key."""
-    pay = (
+    free = (
+        f"<p><strong>Try it free.</strong> {escape(trial_terms(trial))}</p>"
+        if trial
+        else ""
+    )
+    pay = free + (
         f"<p>{escape(pack_line(pack_cents, pack_credits))}. You pay by card on Stripe's checkout "
         "page. You create and configure the key and complete checkout yourself; your agents, "
         "workflows and scripts can then spend the available balance programmatically.</p>"
@@ -78,9 +94,9 @@ def created(
 ) -> str:
     """The page that shows a new key once, with the card checkout link and how to use it."""
     free = (
-        f"<p><strong>It includes {trial} free credits</strong> ({trial // 2} pages or "
-        "lookups), so the example below works right away. Add credits by card when you need "
-        "more.</p>"
+        f"<p><strong>This key includes {trial} free trial credits</strong>, so the example "
+        f"below works right away ({trial // 2} Web Read pages; trial credits don't pay for "
+        "Robust Read or Web Search). Add credits by card when you need more.</p>"
         if trial
         else ""
     )
