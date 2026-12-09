@@ -31,7 +31,7 @@ failure. Recovery content is temporarily retained; lazy cleanup is not an exact 
 guarantee. Source hashes and metadata are not independent fact certification.
 
 Prepaid credits are $0.001 each; Web Read costs two credits. The live card pack is $10/10,000
-credits, human checkout; USDC pack $1/1,000 credits. No subscription, automatic replenishment
+credits, human checkout; USDC pack $1/1,000 credits; optional USDC bundle $2/2,000 credits. No subscription, automatic replenishment
 or free page allowance. Hosted free runs cover inference governance only. Production purchase
 caps may temporarily refuse top-ups without charging. These are experimental prices; existing
 purchased credits retain their terms.
