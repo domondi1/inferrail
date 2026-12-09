@@ -8,7 +8,7 @@
     {
       "name": "inferrail",
       "source": "./",
-      "description": "Read web pages as markdown, check dependencies for known vulnerabilities and look up domains ($0.002 per delivered result), and profile a Base address's x402 payments ($0.01), paid from an Inferrail API key (card-funded credits) or your agent's wallet."
+      "description": "Read web pages as markdown, check dependencies for known vulnerabilities and look up domains ($0.002 per delivered result), and profile a Base address's x402 payments ($0.01), paid from your agent's wallet or an Inferrail API key with prepaid credits (card, or $2 of USDC for 1,000 Web Read pages)."
     }
   ]
 }
