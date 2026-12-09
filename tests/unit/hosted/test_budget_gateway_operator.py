@@ -412,3 +412,38 @@ def test_the_report_shows_where_workspaces_stop_before_a_first_answer(mods, tmp_
     assert f["workspaces_that_called_but_never_got_an_answer"] == 1
     assert report["usage"]["budget_refused_calls"] == 1
     assert "hi" not in json.dumps(f) and "sk-test" not in json.dumps(report)
+
+
+def test_report_tells_bundles_from_packs_and_counts_bundle_intent(mods, ledger):
+    """Bundles and packs are both x402 grants; the report separates them by amount, gives the
+    average settled purchase, and counts bundle challenges apart from pack challenges. An
+    unspent bundle is deferred revenue, never earned revenue."""
+    report = sys.modules["report"]
+    a, _ = ledger.create_workspace()
+    test_ws, _ = ledger.create_workspace()
+    ledger.grant("x402", f"{PAYER}:0x1", a, 1000, 100)  # $1 pack
+    ledger.grant("x402", f"{PAYER}:0x2", a, 2000, 200)  # $2 bundle
+    ledger.grant("x402", f"{PAYER}:0x3", test_ws, 2000, 200)  # our own test: excluded
+    ledger.count_event("", "x402_bundle_challenge", now=T0)
+    ledger.count_event(a, "x402_bundle_challenge", now=T0)
+    ledger.count_event(a, "x402_bundle_challenge", now=T0)
+    ledger.count_event(test_ws, "x402_bundle_challenge", now=T0)
+    ledger.count_event("", "x402_challenge", now=T0)
+
+    r = report.build(ledger, exclude_workspaces=report.parse_labels(f"{test_ws}:test"),
+                     now=T0 + DAY)  # fmt: skip
+    p = r["purchases"]
+    assert p["settled_purchases_by_amount_cents"] == {"100": 1, "200": 1}
+    assert p["average_settled_purchase_cents"] == 150
+    assert p["bundle_challenges_served"] == 2  # the excluded workspace's is not counted
+    assert p["bundle_challenges_without_a_workspace_key"] == 1
+    assert p["payment_challenges_without_a_workspace_key"] == 1  # pack intent unchanged
+    m = r["money_cents"]
+    assert m["gross_sales"] == 300 and m["recognized_revenue"] == 0
+    assert m["deferred_revenue_unspent_credits"] == 300
+
+
+def test_report_has_no_average_purchase_before_any_sale(mods, ledger):
+    r = sys.modules["report"].build(ledger, now=T0)
+    assert r["purchases"]["average_settled_purchase_cents"] is None
+    assert r["purchases"]["settled_purchases_by_amount_cents"] == {}
