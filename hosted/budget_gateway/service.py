@@ -229,6 +229,11 @@ class Settings:
     x402_pay_to: str | None = None
     x402_pack_price_usd: str = "1.00"
     x402_pack_runs: int = 1000
+    # Optional prepaid bundle sold at its own route (BG_X402_BUNDLE_PRICE_USD; unset = off).
+    # Same credits, same unit price ($0.001 a credit): a larger authorized purchase, never a
+    # discount and never a change to any per-request price.
+    x402_bundle_price_usd: str | None = None
+    x402_bundle_credits: int = 2000
     rpc_url: str | None = None
     reconcile_seconds: int = 60
     stripe: stripe_checkout.StripeConfig | None = None
@@ -254,6 +259,19 @@ class Settings:
             # could stay uncredited. Refuse rather than risk it.
             raise RuntimeError("mainnet credit sales require BG_BASE_RPC_URL for reconciliation")
         base = e.get("BG_PUBLIC_BASE_URL", "http://localhost:8424")
+        bundle_price = e.get("BG_X402_BUNDLE_PRICE_USD", "").strip() or None
+        bundle_credits = int(e.get("BG_X402_BUNDLE_CREDITS", "2000"))
+        if bundle_price is not None:
+            cents = Decimal(bundle_price) * 100
+            if cents <= 0 or cents != cents.to_integral_value():
+                raise ValueError("BG_X402_BUNDLE_PRICE_USD must be a positive whole-cent amount")
+            if int(cents) * 10 != bundle_credits:
+                # One credit is $0.001 on every rail; a bundle that changed it would reprice
+                # every credits route. Refuse rather than sell a silent discount or markup.
+                raise ValueError(
+                    "a bundle must sell credits at $0.001 each: "
+                    "BG_X402_BUNDLE_CREDITS = BG_X402_BUNDLE_PRICE_USD x 1000"
+                )
         stripe = None
         if e.get("STRIPE_SECRET_KEY") and e.get("STRIPE_WEBHOOK_SECRET"):
             live = stripe_checkout.key_livemode(e["STRIPE_SECRET_KEY"])
@@ -284,6 +302,8 @@ class Settings:
             x402_pay_to=pay_to,
             x402_pack_price_usd=e.get("BG_X402_PACK_PRICE_USD", "1.00"),
             x402_pack_runs=int(e.get("BG_X402_PACK_RUNS", "1000")),
+            x402_bundle_price_usd=bundle_price,
+            x402_bundle_credits=bundle_credits,
             rpc_url=e.get("BG_BASE_RPC_URL") or None,
             reconcile_seconds=int(e.get("BG_RECONCILE_SECONDS", "60")),
             stripe=stripe,
@@ -426,6 +446,16 @@ def _agent_guide(p: dict[str, Any], settings: Settings) -> str:
         )
     else:
         buy = "- Credit purchases are not open on this deployment yet.\n"
+    bundle = p["credits"].get("x402_bundle")
+    if bundle:
+        buy += (
+            f"- Optional bundle: POST {bundle['url']} with your workspace key, the same way: "
+            f"${bundle['price_usd']} in one payment for {bundle['credits']:,} credits "
+            f"({bundle['credits'] // 2:,} Web Read pages at 2 credits each). Same $0.001 a "
+            "credit, same outcomes and payment_ref as above. Every per-request price is "
+            "unchanged; buy a bundle only if your spending policy allows a "
+            f"${bundle['price_usd']} payment.\n"
+        )
     if card:
         buy += (
             f"- Card: {card['endpoint']} returns a Stripe Checkout URL. "
@@ -574,6 +604,20 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 "governed_runs": settings.x402_pack_runs,
                 "account_needed": False,
             }
+            if settings.x402_bundle_price_usd:
+                rails["x402_bundle"] = {
+                    "endpoint": f"POST {settings.mount_prefix}/v1/credits/x402/bundle",
+                    "url": settings.public_base_url + "/v1/credits/x402/bundle",
+                    "pay_to": settings.x402_pay_to,
+                    "network": settings.x402_network,
+                    "asset": "USDC",
+                    "price_usd": settings.x402_bundle_price_usd,
+                    "credits": settings.x402_bundle_credits,
+                    "credit_price_usd": "0.001",
+                    "account_needed": False,
+                    "note": "Optional. Every per-request price is unchanged; a bundle only "
+                    "prepays the same credits in one payment.",
+                }
         if settings.stripe:
             rails["card"] = {
                 "endpoint": f"POST {settings.mount_prefix}/v1/credits/checkout",
@@ -1143,14 +1187,63 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 ),
             )
         }
+        bundle_cents = 0
+        if settings.x402_bundle_price_usd:
+            bundle_cents = int(Decimal(settings.x402_bundle_price_usd) * 100)
+            routes[f"POST {settings.mount_prefix}/v1/credits/x402/bundle"] = RouteConfig(
+                accepts=PaymentOption(
+                    scheme="exact",
+                    pay_to=settings.x402_pay_to,
+                    price=f"${settings.x402_bundle_price_usd}",
+                    network=settings.x402_network,
+                ),
+                resource=settings.public_base_url + "/v1/credits/x402/bundle",
+                description=(
+                    f"Prepaid bundle: {settings.x402_bundle_credits:,} Inferrail credits "
+                    f"(${settings.x402_bundle_price_usd}), {settings.x402_bundle_credits // 2:,} "
+                    "Web Read pages at 2 credits each, or any credits route at its own price. "
+                    "Single reads stay $0.002 per page. Send your workspace key as a Bearer "
+                    "token."
+                ),
+                mime_type="application/json",
+                service_name="Inferrail credit bundle",
+                tags=["prepaid-credits", "web-read", "bundle"],
+                extensions=declare_discovery_extension(
+                    input={},
+                    input_schema={"type": "object", "properties": {}},
+                    body_type="json",
+                    output=OutputConfig(
+                        example={
+                            "workspace_id": "ws_0123456789abcdef0123",
+                            "credits": settings.x402_bundle_credits,
+                            "payment_ref": "0xpayer:0xnonce",
+                            "status": "settled",
+                            "next": f"Credits are in GET {settings.public_base_url}/v1/workspace.",
+                        },
+                        schema={
+                            "type": "object",
+                            "properties": {
+                                "workspace_id": {"type": "string"},
+                                "credits": {"type": "integer"},
+                                "payment_ref": {"type": "string"},
+                                "status": {"type": "string", "enum": ["settled"]},
+                                "next": {"type": "string"},
+                            },
+                            "required": ["workspace_id", "credits", "status"],
+                        },
+                    ),
+                ),
+            )
         x402_gate = payment_middleware(routes, server)
 
         @app.middleware("http")
         async def _x402(request: Request, call_next: Any) -> Any:
             response = await x402_gate(request, call_next)
+            path = request.url.path
+            bundle = path.endswith("/v1/credits/x402/bundle")
             if (
                 response.status_code == 402
-                and request.url.path.endswith("/v1/credits/x402")
+                and (path.endswith("/v1/credits/x402") or bundle)
                 and not request.headers.get("payment-signature")
             ):
                 # Purchase intent: a payment challenge was served. Counted per workspace when
@@ -1158,31 +1251,38 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 header = request.headers.get("authorization", "")
                 token = header[7:].strip() if header.lower().startswith("bearer ") else ""
                 ledger.count_event(
-                    (ledger.authenticate(token) if token else None) or "", "x402_challenge"
+                    (ledger.authenticate(token) if token else None) or "",
+                    "x402_bundle_challenge" if bundle else "x402_challenge",
                 )
             return response
 
-        @app.post("/v1/credits/x402")
-        async def buy_credits_x402(
-            request: Request, workspace_id: str = require_workspace
-        ) -> dict[str, Any]:
+        def _record_purchase(request: Request, workspace_id: str, runs: int, cents: int) -> str:
+            """Record the signed payment as pending before settlement (see the module doc):
+            the settle hook or chain reconciliation turns it into credits exactly once."""
             header = request.headers.get("payment-signature")
             payload = decode_payment_signature_header(header) if header else None
             ref = _payment_ref(payload) if payload else None
             auth = _authorization(payload)
             if ref is None or not auth.get("validBefore"):
                 raise HTTPException(400, "missing x402 payment")
-            _within_daily_sales_cap(pack_cents)
+            _within_daily_sales_cap(cents)
             ledger.record_pending(
                 "x402",
                 ref,
                 workspace_id,
-                settings.x402_pack_runs,
-                pack_cents,
+                runs,
+                cents,
                 authorizer=str(auth["from"]),
                 nonce=str(auth["nonce"]),
                 valid_before=int(auth["validBefore"]),
             )
+            return ref
+
+        @app.post("/v1/credits/x402")
+        async def buy_credits_x402(
+            request: Request, workspace_id: str = require_workspace
+        ) -> dict[str, Any]:
+            ref = _record_purchase(request, workspace_id, settings.x402_pack_runs, pack_cents)
             # The payment middleware delivers this body only after the payment settled (a
             # failed settlement replaces it with a 402), and the settle hook has granted the
             # credits by then.
@@ -1195,6 +1295,29 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 "are not there yet, they "
                 "arrive within a minute from on-chain reconciliation; do not pay again.",
             }
+
+        if settings.x402_bundle_price_usd:
+
+            @app.post("/v1/credits/x402/bundle")
+            async def buy_credit_bundle_x402(
+                request: Request, workspace_id: str = require_workspace
+            ) -> dict[str, Any]:
+                credits = settings.x402_bundle_credits
+                ref = _record_purchase(request, workspace_id, credits, bundle_cents)
+                ledger.count_event(workspace_id, "x402_bundle_recorded")
+                return {
+                    "workspace_id": workspace_id,
+                    "credits": credits,
+                    "price_usd": settings.x402_bundle_price_usd,
+                    "payment_ref": ref,
+                    "status": "settled",
+                    "uses": f"{credits:,} credits: {credits // 2:,} Web Read pages at 2 credits "
+                    "each, or any credits route at its own published price. Charged only "
+                    "on delivery; a failed read costs nothing.",
+                    "next": f"Credits are in GET {settings.public_base_url}/v1/workspace. If "
+                    "they are not there yet, they arrive within a minute from on-chain "
+                    "reconciliation; do not pay again.",
+                }
 
     return app
 

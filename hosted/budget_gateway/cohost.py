@@ -324,7 +324,14 @@ class HostedCredits:
     hold and finish a spend. Nothing else of the ledger is reachable from Web Read."""
 
     def __init__(
-        self, ledger: Any, origin: str, *, units_per_result: int, card: bool, trial: int = 0
+        self,
+        ledger: Any,
+        origin: str,
+        *,
+        units_per_result: int,
+        card: bool,
+        trial: int = 0,
+        bundle: tuple[str, int] | None = None,
     ) -> None:
         self._ledger = ledger
         self.units_per_result = units_per_result
@@ -337,6 +344,12 @@ class HostedCredits:
         }
         if card:
             self.top_up["card"] = f"POST {origin}{PREFIX}/v1/credits/checkout"
+        if bundle:
+            price, n = bundle
+            self.top_up["x402_bundle"] = (
+                f"POST {origin}{PREFIX}/v1/credits/x402/bundle (USDC on Base, {n:,} credits "
+                f"= ${price} in one payment)"
+            )
 
     def authenticate(self, api_key: str) -> str | None:
         return self._ledger.authenticate(api_key)
@@ -373,7 +386,13 @@ def read_credits_from_env(
         raise RuntimeError("READ_CREDITS_PER_PAGE must be at least 1")
     card = getattr(hosted_settings, "stripe", None) is not None
     trial = int(getattr(hosted_settings, "trial_credits", 0) or 0)
-    return HostedCredits(ledger, origin, units_per_result=per_page, card=card, trial=trial)
+    price = getattr(hosted_settings, "x402_bundle_price_usd", None)
+    bundle: tuple[str, int] | None = None
+    if price and getattr(hosted_settings, "x402_pay_to", None):
+        bundle = (str(price), int(hosted_settings.x402_bundle_credits))
+    return HostedCredits(
+        ledger, origin, units_per_result=per_page, card=card, trial=trial, bundle=bundle
+    )
 
 
 def market_from_env(env: dict[str, str] | None = None) -> Any:
@@ -2493,6 +2512,59 @@ def _hosted_paths(settings: Any) -> dict[str, Any]:
             },
         }
     }
+    if getattr(settings, "x402_bundle_price_usd", None):
+        n = settings.x402_bundle_credits
+        paths[f"{PREFIX}/v1/credits/x402/bundle"] = {
+            "post": {
+                "summary": f"Buy a prepaid bundle of {n:,} credits ({n // 2:,} Web Read pages)",
+                "description": "Optional. One USDC payment over x402 for the same $0.001 "
+                "credits the per-request routes charge: a Web Read page is 2 credits, other "
+                "tools use their own published credit price, and a failed result costs "
+                "nothing. Every per-request price is unchanged ($0.002 a Web Read page). The "
+                "402 challenge needs no key; the paid request must carry the workspace key "
+                "the credits go to (POST /hosted/v1/workspaces creates one, no account).",
+                "security": [{"WorkspaceKey": []}],
+                "x-payment-info": {
+                    "price": {
+                        "mode": "fixed",
+                        "currency": "USD",
+                        "amount": settings.x402_bundle_price_usd,
+                    },
+                    "protocols": [{"x402": {}}],
+                },
+                "requestBody": {
+                    "required": False,
+                    "content": {
+                        "application/json": {"schema": {"type": "object", "properties": {}}}
+                    },
+                },
+                "responses": {
+                    "200": {
+                        "description": "Payment settled; credits added",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "workspace_id": {"type": "string"},
+                                        "credits": {"type": "integer"},
+                                        "price_usd": {"type": "string"},
+                                        "payment_ref": {"type": "string"},
+                                        "status": {"type": "string", "enum": ["settled"]},
+                                        "uses": {"type": "string"},
+                                        "next": {"type": "string"},
+                                    },
+                                    "required": ["workspace_id", "credits", "status"],
+                                }
+                            }
+                        },
+                    },
+                    "401": {"description": "Missing or invalid workspace key"},
+                    "402": {"description": "Payment Required"},
+                    "503": {"description": "A sales limit is reached; nothing is charged"},
+                },
+            }
+        }
     return paths
 
 
