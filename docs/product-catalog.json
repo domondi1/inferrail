@@ -36,7 +36,20 @@
         "mcp_local"
       ],
       "credits_endpoint": "/read/credits/v1/page",
-      "credits_per_result": 2
+      "credits_per_result": 2,
+      "prepaid_bundle": {
+        "endpoint": "/hosted/v1/credits/x402/bundle",
+        "price_usd": "2.00",
+        "credits": 2000,
+        "results": 1000,
+        "payment_methods": [
+          "x402_base_usdc"
+        ],
+        "requires": "workspace key (POST /hosted/v1/workspaces)",
+        "note": "Optional. Same $0.001 credits; individual reads remain $0.002. Charged per delivered page from the credits.",
+        "verification": "Unpaid HTTP 402: one x402 offer of 2000000 on Base; listed in /hosted/pricing as credits.x402_bundle. No purchase made.",
+        "verified_at": "2026-12-09"
+      }
     },
     {
       "id": "package-check",

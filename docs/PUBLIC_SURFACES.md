@@ -27,6 +27,16 @@ canonical URLs, inventory evidence and essential payment/discovery consistency. 
 does not depend on live services or assert that static documentation proves deployment.
 The optional live mode sends no credentials and cannot authorize a purchase.
 
+## Verification: 2026-12-09
+
+- Optional USDC bundle live: `POST /hosted/v1/credits/x402/bundle` answers 402 with one x402
+  offer of $2.00 (2,000 credits) on Base, its own resource URL and Bazaar metadata. Listed in
+  live Hosted pricing (`credits.x402_bundle`). No bundle purchase was made.
+- Unchanged in the same probe: the $1/1,000 USDC pack; Web Read page $0.002 and batch
+  $0.002/page (x402 plus two Tempo MPP challenges of 2000); Robust Read $0.009; Package Check,
+  Domain Check, Finder $0.002; Address Intelligence $0.01; Web Read credits route 401 with
+  2 credits/page; MCP servers 1.2.3.
+
 ## Verification baseline: 2026-11-28
 
 - Web Read: live 402 Base/Tempo challenge and 401 API-key route, 2 credits/$0.002.
