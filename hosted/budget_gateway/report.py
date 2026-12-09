@@ -152,9 +152,12 @@ def build(
 
     ev: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     anonymous_challenges = 0
+    anonymous_bundle_challenges = 0
     for ws, kind, count in events:
         if ws == "" and kind == "x402_challenge":
             anonymous_challenges += int(count)
+        elif ws == "" and kind == "x402_bundle_challenge":
+            anonymous_bundle_challenges += int(count)
         elif ws in external:
             ev[kind][ws] += int(count)
 
@@ -284,6 +287,16 @@ def build(
                 s: sum(1 for g in ext_grants if g[0] == s)
                 for s in sorted({g[0] for g in ext_grants})
             },
+            # Purchase size, so a bundle is told apart from a pack (both are source "x402").
+            "settled_purchases_by_amount_cents": {
+                str(c): sum(1 for g in ext_grants if int(g[4]) == c)
+                for c in sorted({int(g[4]) for g in ext_grants})
+            },
+            "average_settled_purchase_cents": (
+                gross // len(ext_grants) if ext_grants else None
+            ),  # rounded down
+            "bundle_challenges_served": sum(ev["x402_bundle_challenge"].values()),
+            "bundle_challenges_without_a_workspace_key": anonymous_bundle_challenges,
             "distinct_paying_wallets": len(wallets),
             "distinct_paying_workspaces": len(buyers),
             "repeat_paying_wallets": sum(1 for n in wallets.values() if n >= 2),
