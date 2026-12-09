@@ -103,6 +103,10 @@ def check_local() -> list[str]:
             errors.append(f"{product['id']}: missing machine discovery endpoint")
         if "$" + product["price_usd"] not in pricing:
             errors.append(f"{product['id']}: pricing page differs from inventory")
+        bundle = product.get("prepaid_bundle")
+        if bundle and (bundle["endpoint"] not in website or bundle["endpoint"] not in repo
+                       or "$" + bundle["price_usd"].removesuffix(".00") not in pricing):
+            errors.append(f"{product['id']}: prepaid bundle missing from discovery or pricing")
     if "read/credits/v1/page" not in readme or "inferrailCreditTools" not in readme:
         errors.append("README: missing no-wallet purchase path")
     sdk_release = next(r["published"] for r in catalog["releases"]
@@ -164,6 +168,21 @@ def check_live() -> list[str]:
         errors.append("Hosted allowance changed")
     if terms.get("credits", {}).get("card", {}).get("price_usd") != "10.00":
         errors.append("Card offer unavailable or changed")
+    pack = terms.get("credits", {}).get("x402", {})
+    if pack.get("price_usd") != "1.00" or pack.get("governed_runs") != 1000:
+        errors.append("USDC pack unavailable or changed")
+    for product in catalog["products"]:
+        bundle = product.get("prepaid_bundle")
+        if not bundle:
+            continue
+        live = terms.get("credits", {}).get("x402_bundle", {})
+        status, result = probe(origin, bundle["endpoint"], {})
+        offers = result.get("_offer", {}).get("accepts", [])
+        expected = int(Decimal(bundle["price_usd"]) * 1_000_000)
+        if (status != 402 or [int(x["amount"]) for x in offers] != [expected]
+                or live.get("credits") != bundle["credits"]):
+            errors.append(f"{product['name']}: prepaid bundle unavailable or changed")
+        print(f"{product['name']} bundle: unsigned HTTP {status}")
     return errors
 
 
