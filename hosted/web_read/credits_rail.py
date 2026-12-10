@@ -197,6 +197,7 @@ def build(
         row.pop("bytes", None)
         if balance < per_result:  # this key can't pay for another result
             row["credits_used_up"] = used_up
+            event("credits", "used_up_shown")
         results.put(ref, row, recovery)
         # A workspace that has only ever had free trial credits is not a paying customer yet:
         # its deliveries are counted apart, so trial use never reads as paid conversion.
