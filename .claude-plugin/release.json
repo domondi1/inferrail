@@ -1,5 +1,5 @@
 {
-  "version": "1.4.2",
-  "skills_sha256": "073a5940a8aaf52897d8867019ba2ad1331b32446f0e6558c8ccadf0bc7d9c2c",
+  "version": "1.4.3",
+  "skills_sha256": "4de011b67ac4675181f2574812267100fbdc71dca3b944377f48e485eaac4d7c",
   "note": "Bump plugin.json version and update this file whenever a skill changes: Claude Code updates a cached plugin only when its version changes."
 }
