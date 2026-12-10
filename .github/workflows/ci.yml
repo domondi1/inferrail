@@ -156,6 +156,8 @@ jobs:
           tests/unit/hosted/test_budget_gateway_cohost.py
           tests/unit/hosted/test_budget_gateway_activation.py
           tests/unit/hosted/test_budget_gateway_operator.py
+          tests/unit/hosted/test_budget_gateway_keyless.py
+          tests/unit/hosted/test_budget_gateway_bundle.py
           tests/unit/hosted/test_budget_gateway_purchase_outcomes.py
           tests/unit/hosted/test_budget_gateway_cap_concurrency.py
           tests/unit/hosted/test_budget_gateway_preflight.py
@@ -168,6 +170,8 @@ jobs:
             tests/unit/hosted/test_budget_gateway_cohost.py \
             tests/unit/hosted/test_budget_gateway_activation.py \
             tests/unit/hosted/test_budget_gateway_operator.py \
+            tests/unit/hosted/test_budget_gateway_keyless.py \
+            tests/unit/hosted/test_budget_gateway_bundle.py \
             tests/unit/hosted/test_budget_gateway_purchase_outcomes.py \
             tests/unit/hosted/test_budget_gateway_cap_concurrency.py \
             tests/unit/hosted/test_budget_gateway_preflight.py \
