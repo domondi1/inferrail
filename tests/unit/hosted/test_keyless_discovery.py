@@ -49,7 +49,13 @@ def build(monkeypatch, tmp_path):
     cohost = _load("budget_gateway_cohost", COHOST)
     trial_mod, hosted_mod = cohost.load_modules()
 
-    def make(name: str, **env: str):
+    def make(name: str, keyless_buyer: bool = False, **env: str):
+        if keyless_buyer:  # a wallet that already bought with no key, before this start
+            (tmp_path / name).mkdir(parents=True, exist_ok=True)
+            ledger = sys.modules["workspaces"].WorkspaceLedger(
+                tmp_path / name / "workspaces.sqlite3", free_runs_per_month=1
+            )
+            ledger.wallet_workspace_for_purchase("0x" + "a" * 40)
         settings = hosted_mod.Settings.from_env(
             {
                 "BG_DATA_DIR": str(tmp_path / name),
@@ -166,3 +172,27 @@ def test_pricing_and_llms_say_no_key_only_while_keyless_sales_are_on(build):
             assert not {"key_needed", "key_needed_note", "key_recovery"} & set(sheet)
             assert "/credits/x402/bundle with your workspace key, the same way" in guide
             assert "wallet/key" not in guide
+
+
+@pytest.mark.parametrize("env", [BUNDLE, {}], ids=["keyless-sales-paused", "bundle-off"])
+def test_after_keyless_sales_stop_existing_buyers_still_find_and_reach_the_sign_in(build, env):
+    _, app, _ = build("paused-" + str(len(env)), keyless_buyer=True, **env)
+    with TestClient(app) as c:  # one client per app: the app's lifespan runs once
+        doc = c.get("/openapi.json").json()
+        r = c.post(KEY_OP)
+    assert doc["paths"][KEY_OP]["post"]["security"] == [{"siwx": []}]
+    assert "siwx" in doc["components"]["securitySchemes"]
+    assert r.status_code == 402 and json.loads(base64.b64decode(r.headers["payment-required"]))[
+        "accepts"
+    ] == []
+    if env:  # new sales are keyed again: the bundle declares the key, as before keyless
+        op = doc["paths"][BUNDLE_OP]["post"]
+        assert op["security"] == [{"WorkspaceKey": []}] and "api_key" not in json.dumps(op)
+
+
+def test_the_emergency_stop_unlists_the_sign_in_it_closes(build):
+    _, app, _ = build("stopped", keyless_buyer=True, BG_WALLET_KEY_RECOVERY="off", **KEYLESS)
+    with TestClient(app) as c:
+        doc = c.get("/openapi.json").json()
+        assert c.post(KEY_OP).status_code == 404
+    assert KEY_OP not in doc["paths"] and "siwx" not in doc["components"]["securitySchemes"]

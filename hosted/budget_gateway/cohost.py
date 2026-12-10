@@ -273,6 +273,7 @@ def create_combined_app(
     app = Starlette(routes=[*routes, Mount("/", app=trial_app)], lifespan=lifespan)
     app.state.trial_app, app.state.hosted_app = trial_app, hosted_app
     app.state.hosted_settings = hosted_settings
+    app.state.wallet_key_recovery = bool(getattr(hosted_app.state, "wallet_key_recovery", False))
     app.state.web_read_settings = web_read[1] if web_read is not None else None
     app.state.read_credits = web_read is not None and read_credits is not None
     app.state.market = market is not None
@@ -2224,7 +2225,10 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
         },
         "paths": _hosted_paths(settings),
     }
-    if getattr(settings, "x402_bundle_keyless", False):
+    if getattr(app.state, "wallet_key_recovery", False):
+        # Listed whenever it's served, not only while keyless sales are on: a buyer who paid
+        # with no key must still find how to recover its key after new keyless sales stop.
+        doc["paths"][f"{PREFIX}/v1/wallet/key"] = _wallet_key_path()
         doc["components"]["securitySchemes"]["siwx"] = {
             "type": "apiKey",
             "in": "header",
@@ -2619,8 +2623,6 @@ def _hosted_paths(settings: Any) -> dict[str, Any]:
                 },
             }
         }
-        if keyless:
-            paths[f"{PREFIX}/v1/wallet/key"] = _wallet_key_path()
     return paths
 
 

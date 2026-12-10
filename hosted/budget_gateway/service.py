@@ -1480,9 +1480,11 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "reconciliation; do not pay again.",
                 }
 
-    if not settings.wallet_key_recovery_off and (
+    # Whether POST /v1/wallet/key is served: catalogs list it exactly when it is (cohost).
+    app.state.wallet_key_recovery = not settings.wallet_key_recovery_off and (
         settings.x402_bundle_keyless or ledger.count_wallet_workspaces() > 0
-    ):
+    )
+    if app.state.wallet_key_recovery:
         # Recovery serves buyers who already paid: it stays while any wallet-bound workspace
         # exists, whether or not keyless sales, the bundle or x402 itself are still on sale.
         from x402.extensions.sign_in_with_x import (
