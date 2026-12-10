@@ -329,3 +329,58 @@ def test_per_page_routes_and_offers_are_untouched(mods, tmp_path):
         a = decode_payment_required(on.post(path)).accepts
         b = decode_payment_required(off.post(path)).accepts
         assert [x.model_dump() for x in a] == [x.model_dump() for x in b]
+
+
+# -- rollback and concurrency ----------------------------------------------------------------
+def test_a_rollback_keeps_every_entitlement(mods, tmp_path):
+    """Keyless buying (or the whole bundle) switched off after a sale: the key still works and
+    every credit is still there. Entitlements live in the ledger, not in the feature."""
+    app, c = _app(mods, tmp_path, FakeFacilitator())
+    key = _buy(c, Account.create()).json()["api_key"]
+    app.state.release_instance_lock()
+    for env in (
+        {"BG_X402_BUNDLE_KEYLESS": ""},
+        {"BG_X402_BUNDLE_KEYLESS": "", "BG_X402_BUNDLE_PRICE_USD": ""},
+    ):
+        settings = mods.Settings.from_env(
+            {"BG_DATA_DIR": str(tmp_path / "data"), "BG_X402_PAY_TO": PAY_TO, **KEYLESS, **env}
+        )
+        rolled = mods.create_app(settings, facilitator=FakeFacilitator())
+        assert _credits(TestClient(rolled), key) == 2000
+        rolled.state.release_instance_lock()
+
+
+def test_two_keyless_purchases_at_once_never_hand_out_a_dead_key(mods, tmp_path):
+    """One wallet, two authorizations in flight together (a client retrying during a slow
+    settlement). Whatever the guards decide about the second payment, exactly one answer
+    carries a key, that key works, and every settled payment is credited to it."""
+    import httpx
+
+    class Slow(FakeFacilitator):
+        async def verify(self, payload, requirements):  # type: ignore[no-untyped-def]
+            await asyncio.sleep(0.01)
+            return await super().verify(payload, requirements)
+
+        async def settle(self, payload, requirements):  # type: ignore[no-untyped-def]
+            await asyncio.sleep(0.05)
+            return await super().settle(payload, requirements)
+
+    fac = Slow()
+    app, c = _app(mods, tmp_path, fac)
+    wallet = Account.create()
+    first, second = _signed(c, wallet), _signed(c, wallet)
+
+    async def race():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://hosted") as ac:
+            return await asyncio.gather(
+                *(ac.post(BUNDLE, headers={"PAYMENT-SIGNATURE": s.header}) for s in (first, second))
+            )
+
+    answers = asyncio.run(race())
+    assert {a.status_code for a in answers} <= {200, 409}
+    keys = [a.json()["api_key"] for a in answers if a.status_code == 200 and "api_key" in a.json()]
+    assert len(keys) == 1
+    paid = sum(a.status_code == 200 for a in answers)
+    assert len(fac.calls_to("settle")) == paid
+    assert _credits(c, keys[0]) == 2000 * paid
