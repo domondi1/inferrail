@@ -38,8 +38,9 @@ Go down this list and take the first that fits:
    and `GET https://inferrail-cost-gateway.onrender.com/hosted/v1/workspace` shows
    `credits_remaining` of 2 or more, read on the credits route ("Paying with an API key").
    Buy nothing.
-2. **A purchase that may still settle.** If a prepaid purchase's answer was lost, timed out or
-   came back 402 after you paid, read the key's ledger before buying anything else (below).
+2. **A purchase that may still settle, or a key you lost.** If a prepaid purchase's answer was
+   lost, timed out or came back 402 after you paid, or you bought with no key and lost the key,
+   recover it before buying anything else (below): your wallet's credits are still there.
 3. **The $2 bundle: 2,000 credits, 1,000 pages.** It's the preferred purchase when *all* of
    these hold:
    - you may prepay at least $2: your user or the policy you run under gave you a prepaid
@@ -64,7 +65,34 @@ Go down this list and take the first that fits:
    authorized $0.002 payment works; a bundle you couldn't buy is never a reason not to read.
 
 **Buying credits** (USDC on Base, from an AgentCash wallet your user already approved: see
-the first step of the next section):
+the first step of the next section). If you already hold a key, send it ("With a key" below):
+the credits go on it. Otherwise buy with no key:
+
+```bash
+# 1. Check the offer: exact, 2000000 units ($2) of USDC on Base, to
+#    0xe6177736853CED6E958ae4F6d1B885098D46a7fb. Refuse anything else.
+npx agentcash@0.17.1 check https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/x402/bundle
+# 2. Pay once, with no Authorization header.
+npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/x402/bundle \
+  -m POST -H "Content-Type: application/json" -b '{}' --max-amount 2
+```
+
+- `status: settled`, `credits: 2000` and `api_key`: done. The key is shown once: store it
+  where your user can find it, tell them where, and never print it in logs, commit it or put it
+  in a URL. Read on the credits route with it. Paying again from the same wallet with no key
+  adds to the same credits and returns no new key: keep using the one you have.
+- Lost the key, or the answer (a timeout, or a 402 after you paid)? **Don't pay again.** Sign
+  in with the same wallet for a new key, with no payment (AgentCash signs the challenge itself):
+  `npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1/wallet/key -m POST`.
+  The answer has a new key (any earlier one stops working) and `credits_remaining`; then check
+  the purchase in the ledger as below. `404 no_wallet_credits` means nothing was recorded for
+  this wallet, so nothing was charged.
+- `409` with `keyless_needs_a_wallet_that_signs_for_itself`: your wallet is a smart-contract
+  wallet, which can't sign in later to recover a key. Nothing was charged: buy with a key.
+- Refused before paying (`amount_exceeds_max_amount`, `insufficient_balance`, 503 at a daily
+  sales limit): nothing was charged. Pay per page.
+
+**With a key** (you hold one, or your wallet is a smart-contract wallet):
 
 ```bash
 # 1. A key, free (skip if you have one). Shown once: store it, never print it in logs,
@@ -73,9 +101,8 @@ curl -sS -X POST https://inferrail-cost-gateway.onrender.com/hosted/v1/workspace
 # 2. Check the key (HTTP 200) and that no purchase is pending.
 curl -sS https://inferrail-cost-gateway.onrender.com/hosted/v1/workspace/ledger \
   -H "Authorization: Bearer $INFERRAIL_API_KEY"
-# 3. Check the offer: exact, 2000000 units ($2) of USDC on Base, to
-#    0xe6177736853CED6E958ae4F6d1B885098D46a7fb (the $1 pack: 1000000 to the same address,
-#    at /hosted/v1/credits/x402). Refuse anything else.
+# 3. Check the offer as above (the $1 pack: 1000000 to the same address, at
+#    /hosted/v1/credits/x402, which always needs a key). Refuse anything else.
 npx agentcash@0.17.1 check https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/x402/bundle
 # 4. Pay once.
 npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/x402/bundle \
@@ -86,13 +113,13 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1
 - `status: settled` and `credits: 2000`: done. Read on the credits route.
 - Refused before paying (`amount_exceeds_max_amount`, `insufficient_balance`, HTTP 401 for a
   bad key, 503 at a daily sales limit): nothing was charged. Pay per page.
-- Lost, timed out, or a 402 after you paid: **don't pay again.** In
+- Lost, timed out, or a 402 after you paid (either way of buying): **don't pay again.** In
   `GET /hosted/v1/workspace/ledger`, the newest `purchases` entry is `settled` (the credits are
   there), `pending` (wait: credits arrive within about a minute from on-chain reconciliation;
   pay per page meanwhile if the task can't wait) or `failed` (not charged; you may buy again).
 
-The same order as code, with a tested buyer that checks the key and the offer before signing
-and settles a lost answer from the ledger: `examples/web_read/prepaid.py` in
+The same order as code, buying with a key, with a tested buyer that checks the key and the offer
+before signing and settles a lost answer from the ledger: `examples/web_read/prepaid.py` in
 https://github.com/domondi1/inferrail (`python examples/web_read/prepaid.py choose --help`).
 
 ## Paying from your agent (AgentCash wallet)
