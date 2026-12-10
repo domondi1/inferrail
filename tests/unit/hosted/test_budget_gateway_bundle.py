@@ -304,3 +304,57 @@ def test_cohost_advertises_the_bundle_only_when_it_is_on(mods, tmp_path):
     assert "2,000 credits = $2.00" in cohost.read_credits_from_env(
         App, on, env={"READ_CREDITS": "1"}
     ).top_up["x402_bundle"]
+
+
+def test_a_new_purchase_waits_while_one_is_pending_and_is_never_charged(mods, tmp_path):
+    """An ambiguous outcome (a lost answer, a settle that failed but may still land on chain)
+    can't become a second payment: while a key holds a pending purchase, a new signature on
+    either credit route is refused before settlement. Once chain truth says the first can
+    never settle, buying again works."""
+    fac = FakeFacilitator(settle_outcomes=[settle_failure()])
+    app, c, auth = _setup(mods, tmp_path, fac, **BUNDLE)
+    first = _authorized(_offer(c, BUNDLE_PATH))
+    assert _pay(c, BUNDLE_PATH, auth, first).status_code == 402  # settle failed: pending
+    for path in (BUNDLE_PATH, PACK_PATH):
+        again = _pay(c, path, auth, _authorized(_offer(c, path)))
+        assert again.status_code == 409 and "purchase_pending" in again.text
+    assert len(fac.calls_to("settle")) == 1  # the refusals never reached settlement
+    assert list(_purchases(c, auth)) == [_ref(first)] and _credits(c, auth) == 0
+    # The first authorization expired unused: failed, never chargeable, so buying is open.
+    later = int(first.payload.payload["authorization"]["validBefore"]) + 600
+    assert app.state.ledger.reconcile_pending(lambda a, n: False, now=later)["failed"] == 1
+    assert _pay(c, BUNDLE_PATH, auth, _authorized(_offer(c, BUNDLE_PATH))).status_code == 200
+    assert _credits(c, auth) == 2000
+
+
+def test_a_pending_purchase_that_lands_is_credited_once_then_buying_is_open(mods, tmp_path):
+    fac = FakeFacilitator(settle_outcomes=[settle_failure()])
+    app, c, auth = _setup(mods, tmp_path, fac, **BUNDLE)
+    assert _pay(c, BUNDLE_PATH, auth, _authorized(_offer(c, BUNDLE_PATH))).status_code == 402
+    assert _pay(c, BUNDLE_PATH, auth, _authorized(_offer(c, BUNDLE_PATH))).status_code == 409
+    app.state.ledger.reconcile_pending(lambda a, n: True)  # it landed on chain after all
+    assert _credits(c, auth) == 2000  # one purchase, one grant
+    assert _pay(c, PACK_PATH, auth, sign_payment(_offer(c, PACK_PATH))).status_code == 200
+    assert _credits(c, auth) == 3000
+
+
+def test_one_keys_pending_purchase_never_blocks_another_key(mods, tmp_path):
+    fac = FakeFacilitator(settle_outcomes=[settle_failure()])
+    _, c, auth = _setup(mods, tmp_path, fac, **BUNDLE)
+    other = {"Authorization": f"Bearer {c.post('/v1/workspaces').json()['api_key']}"}
+    assert _pay(c, BUNDLE_PATH, auth, _authorized(_offer(c, BUNDLE_PATH))).status_code == 402
+    assert _pay(c, BUNDLE_PATH, other, _authorized(_offer(c, BUNDLE_PATH))).status_code == 200
+    assert _credits(c, other) == 2000
+
+
+def test_after_a_restart_an_unresolved_purchase_still_blocks_a_second_one(mods, tmp_path):
+    """Nothing is in flight after a restart, so a pending purchase found in the ledger counts as
+    unresolved: the new process refuses a second purchase on that key until chain truth."""
+    fac = FakeFacilitator(settle_outcomes=[settle_failure()])
+    app, c, auth = _setup(mods, tmp_path, fac, **BUNDLE)
+    assert _pay(c, BUNDLE_PATH, auth, _authorized(_offer(c, BUNDLE_PATH))).status_code == 402
+    app.state.release_instance_lock()  # the process exits
+    restarted = mods.create_app(_settings(mods, tmp_path, **BUNDLE), facilitator=fac)
+    c2 = TestClient(restarted, raise_server_exceptions=False)
+    again = _pay(c2, BUNDLE_PATH, auth, _authorized(_offer(c2, BUNDLE_PATH)))
+    assert again.status_code == 409 and len(fac.calls_to("settle")) == 1

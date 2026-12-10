@@ -39,7 +39,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -443,8 +443,23 @@ class WorkspaceLedger:
         authorizer: str,
         nonce: str,
         valid_before: int,
-    ) -> None:
+        unless_pending_except: Collection[str] | None = None,
+    ) -> bool:
+        """Record a signed purchase as pending. With `unless_pending_except`, refuse (False,
+        nothing written) while the workspace holds another pending purchase that isn't in that
+        collection (the caller's purchases still in flight), so an ambiguous outcome can't turn
+        into a second payment for the same intent. The check and the write share one
+        transaction."""
         with self._tx():
+            if unless_pending_except is not None:
+                allowed = set(unless_pending_except) | {ref}
+                for (other,) in self._db.execute(
+                    "SELECT ref FROM pending_purchases WHERE workspace_id=? AND source=? "
+                    "AND state='pending'",
+                    (workspace_id, source),
+                ).fetchall():
+                    if other not in allowed:
+                        return False
             self._db.execute(
                 "INSERT OR IGNORE INTO pending_purchases VALUES (?,?,?,?,?,?,?,?,?,'pending')",
                 (
@@ -459,6 +474,7 @@ class WorkspaceLedger:
                     int(time.time()),
                 ),
             )
+        return True
 
     def settle_pending(self, source: str, ref: str) -> bool:
         """Turn a pending purchase into credits after confirmed settlement. Idempotent: True only
