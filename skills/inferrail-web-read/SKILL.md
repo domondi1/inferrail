@@ -139,9 +139,19 @@ curl -sS -X POST https://inferrail-cost-gateway.onrender.com/read/credits/v1/pag
   -d '{"url": "https://example.com/", "request_id": "<unique id>"}'
 ```
 
-A `402` with `insufficient_credits` means the balance is too low: go back to "Choosing how to
-pay" (buy more only if it's authorized; otherwise pay per page, or tell your user if you have
-no wallet). The credits route reads one page per call; for several pages in one paid call, use
+**When the credits run out.** A delivered page that carries `credits_used_up` was the last page
+the key can pay for. A `402` with `insufficient_credits` means the same (nothing was charged).
+Through AgentCash that 402 shows up as `Invalid payment required response`, because AgentCash
+doesn't show the body of a 402 that has no payment offer: on the credits route, read it as
+credits used up. Don't retry the credits route; go back to "Choosing how to pay":
+
+- Buy more only if your authorization still covers another purchase. A $2 prepaid allowance is
+  spent by the bundle it bought, and a wallet that can afford another bundle is not permission
+  to buy one.
+- Otherwise pay per page from your wallet with no key (`or_pay_per_result` says where), or tell
+  your user if you have no wallet. Keep the key: credits bought later go on the same key.
+
+The credits route reads one page per call; for several pages in one paid call, use
 `/read/v1/pages` below. A retry with the same `request_id` returns the delivered result
 without a second charge.
 
