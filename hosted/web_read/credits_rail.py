@@ -91,12 +91,22 @@ def build(
     recovery_s: float,
     allow_get: bool,
     event: Callable[[str, str], None],
+    per_result_elsewhere: str | None = None,
 ) -> FastAPI:
-    """The credits sub-app (mount it at "/credits"). `event` is Web Read's funnel counter."""
+    """The credits sub-app (mount it at "/credits"). `event` is Web Read's funnel counter.
+    `per_result_elsewhere` is how to buy one result with no key (the per-result paid route), said
+    next to the ways to add credits once a key can't pay for another result."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     noun = getattr(task, "result_noun", "page")
     per_result = getattr(task, "credits_per_result", None) or credits.units_per_result
     again = "read the page again" if noun == "page" else f"get a new {noun}"
+    # When a key can't pay for another result: both ways on, so a buyer is never left without
+    # one. Some x402 clients don't show the body of a 402 that has no payment offer, so the last
+    # result a key can pay for says it too.
+    used_up = {
+        "add_credits": credits.top_up,
+        **({"or_pay_per_result": per_result_elsewhere} if per_result_elsewhere else {}),
+    }
     results = ResultStore(data_dir / "credit_results.sqlite3")
     recovery = max(recovery_s, 600.0)
 
@@ -163,7 +173,8 @@ def build(
                 mark(workspace, f"source:{source}:no_credits")
             return JSONResponse(
                 {"error": "insufficient_credits", "charged": False, "credits_needed": units,
-                 "credits_remaining": balance, "top_up": credits.top_up},
+                 "credits_remaining": balance, "top_up": credits.top_up,
+                 **({"or_pay_per_result": per_result_elsewhere} if per_result_elsewhere else {})},
                 status_code=402,
             )  # fmt: skip
         event("credits", "attempt")
@@ -180,6 +191,8 @@ def build(
                                   "credits_remaining": balance, "price_usd": price_usd,
                                   "request_id": getattr(body, "request_id", None)}}  # fmt: skip
         row.pop("bytes", None)
+        if balance < per_result:  # this key can't pay for another result
+            row["credits_used_up"] = used_up
         results.put(ref, row, recovery)
         # A workspace that has only ever had free trial credits is not a paying customer yet:
         # its deliveries are counted apart, so trial use never reads as paid conversion.

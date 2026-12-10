@@ -335,6 +335,7 @@ class HostedCredits:
     ) -> None:
         self._ledger = ledger
         self.units_per_result = units_per_result
+        self.bundle = bundle  # (price_usd, credits) of the prepaid bundle, when one is sold
         self.trial_credits = trial  # BG_TRIAL_CREDITS: free credits on a new key (0 = none)
         free = f" (a new key includes {trial} free trial credits)" if trial else ""
         self.top_up = {
