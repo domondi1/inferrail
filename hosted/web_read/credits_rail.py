@@ -34,7 +34,9 @@ class Credits(Protocol):
     top_up: dict[str, str]  # how to buy credits: {"x402": url, "card": url?, "create_key": url}
 
     def authenticate(self, api_key: str) -> str | None: ...
-    def hold(self, workspace_id: str, ref: str, units: int) -> tuple[str, int]: ...
+    def hold(
+        self, workspace_id: str, ref: str, units: int, fresh_after_s: float | None = None
+    ) -> tuple[str, int]: ...
     def finish(self, ref: str, delivered: bool) -> None: ...
 
 
@@ -144,17 +146,19 @@ def build(
         idem = task.idem(body)
         prefix = getattr(task, "credits_ref", "web-read")
         ref = f"{prefix}:" + hashlib.sha256(f"{workspace}\n{idem}".encode()).hexdigest()[:40]
-        state, balance = credits.hold(workspace, ref, units)
-        if state == "billed":
-            stored = results.get(ref, recovery)
-            if stored is not None:
-                event("credits", "recovered")
-                stored["receipt"] = {**stored.get("receipt", {}), "recovered": True}
-                return JSONResponse(stored, headers={"x-inferrail-recovered": "1"})
+        stored = results.get(ref, recovery)
+        if stored is not None:  # a retry within the recovery window: the same result, free
+            event("credits", "recovered")
+            stored["receipt"] = {**stored.get("receipt", {}), "recovered": True}
+            return JSONResponse(stored, headers={"x-inferrail-recovered": "1"})
+        # Past the window the same request is a new read (as on the per-page route), so
+        # re-reading a page never strands credits.
+        state, balance = credits.hold(workspace, ref, units, fresh_after_s=recovery)
+        if state == "billed":  # delivered within the window, but its stored result is gone
             return JSONResponse(
                 {"error": "already_paid", "charged": False,
-                 "detail": "this request_id was already delivered and paid; use a new "
-                           f"request_id to {again}"},
+                 "detail": "this request was already delivered and paid in the last "
+                           f"{int(recovery)}s; send a new request_id to {again} now"},
                 status_code=409,
             )  # fmt: skip
         if state == "busy":
