@@ -443,22 +443,23 @@ class WorkspaceLedger:
         authorizer: str,
         nonce: str,
         valid_before: int,
-        unless_pending_except: Collection[str] | None = None,
+        in_flight: Collection[str] | None = None,
     ) -> bool:
-        """Record a signed purchase as pending. With `unless_pending_except`, refuse (False,
-        nothing written) while the workspace holds another pending purchase that isn't in that
-        collection (the caller's purchases still in flight), so an ambiguous outcome can't turn
-        into a second payment for the same intent. The check and the write share one
-        transaction."""
+        """Record a signed purchase as pending. With `in_flight` (the caller's purchases whose
+        settle call hasn't finished), refuse (False, nothing written) while the workspace holds
+        another pending purchase that is either unresolved (not in flight: its settle call
+        ended without success) or in flight from the same payer (a retry signed while the first
+        is still settling). Either way a second payment for the same intent can't happen.
+        Different payers' purchases still in flight don't block each other. The check and the
+        write share one transaction."""
         with self._tx():
-            if unless_pending_except is not None:
-                allowed = set(unless_pending_except) | {ref}
-                for (other,) in self._db.execute(
-                    "SELECT ref FROM pending_purchases WHERE workspace_id=? AND source=? "
-                    "AND state='pending'",
-                    (workspace_id, source),
+            if in_flight is not None:
+                for other, other_payer in self._db.execute(
+                    "SELECT ref, authorizer FROM pending_purchases WHERE workspace_id=? "
+                    "AND source=? AND state='pending' AND ref<>?",
+                    (workspace_id, source, ref),
                 ).fetchall():
-                    if other not in allowed:
+                    if other not in in_flight or str(other_payer).lower() == authorizer.lower():
                         return False
             self._db.execute(
                 "INSERT OR IGNORE INTO pending_purchases VALUES (?,?,?,?,?,?,?,?,?,'pending')",

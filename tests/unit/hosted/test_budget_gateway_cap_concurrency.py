@@ -95,3 +95,36 @@ def test_a_burst_of_purchases_cannot_exceed_the_launch_caps(mods, tmp_path):
     assert ledger.sales_cents_since(0) == 2500
     assert ledger.outstanding_liability_cents() == 2500
     assert ledger.pending() == []
+
+
+def test_a_payer_retrying_while_its_first_purchase_settles_is_charged_once(mods, tmp_path):
+    """A client that times out during a slow settlement and signs again sends a second, valid
+    authorization while the first is still in flight. Both would settle without a per-payer
+    check: the same payer, the same key and an unfinished first purchase mean a retry, so the
+    second is refused before settlement. Different payers still buy concurrently (above)."""
+    from eth_account import Account
+
+    fac = SlowFacilitator()
+    settings = mods.Settings.from_env(
+        {"BG_DATA_DIR": str(tmp_path / "data"), "BG_X402_PAY_TO": PAY_TO}
+    )
+    app = mods.create_app(settings, facilitator=fac)
+    payer = Account.create()
+
+    async def retry_race() -> list[int]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://hosted") as c:
+            auth = {"Authorization": f"Bearer {(await c.post('/v1/workspaces')).json()['api_key']}"}
+            required = decode_payment_required(await c.post("/v1/credits/x402", headers=auth))
+            first, retry = sign_payment(required, payer), sign_payment(required, payer)
+            assert first.nonce != retry.nonce  # two valid, distinct authorizations
+
+            async def pay(signed) -> int:  # type: ignore[no-untyped-def]
+                headers = {**auth, "PAYMENT-SIGNATURE": signed.header}
+                return (await c.post("/v1/credits/x402", headers=headers)).status_code
+
+            return list(await asyncio.gather(pay(first), pay(retry)))
+
+    codes = asyncio.run(retry_race())
+    assert sorted(codes) == [200, 409]
+    assert len(fac.calls_to("settle")) == 1  # charged once
