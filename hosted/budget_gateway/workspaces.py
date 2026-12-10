@@ -83,6 +83,15 @@ CREATE TABLE IF NOT EXISTS credit_reversals (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (source, ref)
 );
+CREATE TABLE IF NOT EXISTS wallet_workspaces (
+  address TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS siwx_nonces (
+  nonce TEXT PRIMARY KEY,
+  used_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS pending_purchases (
   source TEXT NOT NULL,
   ref TEXT NOT NULL,
@@ -190,6 +199,76 @@ class WorkspaceLedger:
             (hash_key(api_key),),
         )
         return str(rows[0][0]) if rows else None
+
+    # -- wallet-bound workspaces (keyless credit purchases) -----------------------------------
+
+    def wallet_workspace(self, address: str) -> str | None:
+        """The workspace a wallet bought credits into without a key, if any. Only workspaces
+        created that way are bound: credits a wallet paid into someone's keyed workspace never
+        make that workspace the wallet's."""
+        rows = self._read(
+            "SELECT workspace_id FROM wallet_workspaces WHERE address=?", (address.lower(),)
+        )
+        return str(rows[0][0]) if rows else None
+
+    def wallet_workspace_for_purchase(self, address: str) -> tuple[str, str | None]:
+        """(workspace, key to hand over or None) for a keyless purchase by `address`, whose
+        signature the facilitator has verified. Atomic get-or-create. A key is issued when the
+        workspace is new, or when it has no credits and no purchase still pending (its only
+        purchases failed, so no answer ever showed a working key). Otherwise the key isn't
+        changed here, so a key already handed over (or about to be, by a purchase still
+        settling) keeps working: the owner recovers a lost one by signing in with the
+        wallet."""
+        addr = address.lower()
+        with self._tx():
+            row = self._db.execute(
+                "SELECT workspace_id FROM wallet_workspaces WHERE address=?", (addr,)
+            ).fetchone()
+            if row is None:
+                workspace_id = "ws_" + secrets.token_hex(10)
+                api_key = KEY_PREFIX + secrets.token_urlsafe(32)
+                now = int(time.time())
+                self._db.execute(
+                    "INSERT INTO workspaces VALUES (?,?,?,0)",
+                    (workspace_id, hash_key(api_key), now),
+                )
+                self._db.execute(
+                    "INSERT INTO wallet_workspaces VALUES (?,?,?)", (addr, workspace_id, now)
+                )
+                return workspace_id, api_key
+            workspace_id = str(row[0])
+            keyed = self._db.execute(
+                "SELECT 1 FROM credit_grants WHERE workspace_id=? UNION ALL "
+                "SELECT 1 FROM pending_purchases WHERE workspace_id=? AND state='pending' LIMIT 1",
+                (workspace_id, workspace_id),
+            ).fetchone()
+            if keyed:
+                return workspace_id, None
+            api_key = KEY_PREFIX + secrets.token_urlsafe(32)
+            self._db.execute(
+                "UPDATE workspaces SET key_hash=? WHERE workspace_id=?",
+                (hash_key(api_key), workspace_id),
+            )
+            return workspace_id, api_key
+
+    def rotate_key(self, workspace_id: str) -> str:
+        """A new key for the workspace; the old one stops working. Shown once."""
+        api_key = KEY_PREFIX + secrets.token_urlsafe(32)
+        with self._tx():
+            self._db.execute(
+                "UPDATE workspaces SET key_hash=? WHERE workspace_id=?",
+                (hash_key(api_key), workspace_id),
+            )
+        return api_key
+
+    def use_nonce(self, nonce: str, now: float | None = None) -> bool:
+        """Mark a sign-in nonce used. False if it was used before (a replay). Nonces older than
+        a day are forgotten: sign-in messages expire long before that."""
+        t = int(time.time() if now is None else now)
+        with self._tx():
+            self._db.execute("DELETE FROM siwx_nonces WHERE used_at < ?", (t - 86_400,))
+            cur = self._db.execute("INSERT OR IGNORE INTO siwx_nonces VALUES (?,?)", (nonce, t))
+            return cur.rowcount == 1
 
     def count_workspaces(self) -> int:
         return int(self._read("SELECT COUNT(*) FROM workspaces")[0][0])  # type: ignore[call-overload]

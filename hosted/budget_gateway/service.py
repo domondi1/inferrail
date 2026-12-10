@@ -45,8 +45,10 @@ import asyncio
 import contextlib
 import fcntl
 import hmac
+import json
 import logging
 import os
+import secrets
 import sys
 import threading
 import time
@@ -57,6 +59,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -234,6 +237,10 @@ class Settings:
     # discount and never a change to any per-request price.
     x402_bundle_price_usd: str | None = None
     x402_bundle_credits: int = 2000
+    # Keyless bundle (BG_X402_BUNDLE_KEYLESS=1): a buyer with no workspace key pays from its
+    # wallet and the answer carries a key for a workspace bound to that wallet, recoverable by
+    # signing in with the same wallet (POST /v1/wallet/key). Off by default.
+    x402_bundle_keyless: bool = False
     rpc_url: str | None = None
     reconcile_seconds: int = 60
     stripe: stripe_checkout.StripeConfig | None = None
@@ -304,6 +311,8 @@ class Settings:
             x402_pack_runs=int(e.get("BG_X402_PACK_RUNS", "1000")),
             x402_bundle_price_usd=bundle_price,
             x402_bundle_credits=bundle_credits,
+            x402_bundle_keyless=e.get("BG_X402_BUNDLE_KEYLESS", "").strip().lower()
+            in ("1", "true", "yes"),
             rpc_url=e.get("BG_BASE_RPC_URL") or None,
             reconcile_seconds=int(e.get("BG_RECONCILE_SECONDS", "60")),
             stripe=stripe,
@@ -1211,8 +1220,15 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     f"Prepaid bundle: {settings.x402_bundle_credits:,} Inferrail credits "
                     f"(${settings.x402_bundle_price_usd}), {settings.x402_bundle_credits // 2:,} "
                     "Web Read pages at 2 credits each, or any credits route at its own price. "
-                    "Single reads stay $0.002 per page. Send your workspace key as a Bearer "
-                    "token."
+                    "Single reads stay $0.002 per page. "
+                    + (
+                        "No key needed: pay from your wallet and the answer includes an API key "
+                        "for these credits (lost it? sign in with the same wallet at POST "
+                        f"{settings.public_base_url}/v1/wallet/key). Or send a workspace key as "
+                        "a Bearer token to add the credits to it."
+                        if settings.x402_bundle_keyless
+                        else "Send your workspace key as a Bearer token."
+                    )
                 ),
                 mime_type="application/json",
                 service_name="Inferrail credit bundle",
@@ -1322,14 +1338,57 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
 
         if settings.x402_bundle_price_usd:
 
+            def _presents_key(request: Request) -> bool:
+                header = request.headers.get("authorization", "").strip()
+                return bool(header or request.headers.get("x-api-key", "").strip())
+
+            def _keyless_workspace(request: Request) -> tuple[str, str | None, str]:
+                """The paying wallet's own workspace. The payer is the `from` of the EIP-3009
+                authorization, whose signature the facilitator verified before this handler
+                runs; settlement then proves the funds moved from it."""
+                header = request.headers.get("payment-signature")
+                payload = decode_payment_signature_header(header) if header else None
+                payer = str(_authorization(payload).get("from") or "")
+                if not payer:
+                    raise HTTPException(400, "missing x402 payment")
+                _within_daily_sales_cap(bundle_cents)  # refuse before creating anything
+                if ledger.wallet_workspace(payer) is None:
+                    if not settings.creation_enabled:
+                        raise HTTPException(503, "workspace creation is paused")
+                    if ledger.count_workspaces() >= settings.max_workspaces:
+                        raise HTTPException(503, "workspace capacity reached")
+                workspace_id, api_key = ledger.wallet_workspace_for_purchase(payer)
+                return workspace_id, api_key, payer
+
             @app.post("/v1/credits/x402/bundle")
-            async def buy_credit_bundle_x402(
-                request: Request, workspace_id: str = require_workspace
-            ) -> dict[str, Any]:
+            async def buy_credit_bundle_x402(request: Request) -> dict[str, Any]:
+                api_key: str | None = None
+                payer: str | None = None
+                if settings.x402_bundle_keyless and not _presents_key(request):
+                    workspace_id, api_key, payer = _keyless_workspace(request)
+                else:
+                    workspace_id = _workspace(request)  # a key sent must be valid (401)
                 credits = settings.x402_bundle_credits
                 ref = _record_purchase(request, workspace_id, credits, bundle_cents)
-                ledger.count_event(workspace_id, "x402_bundle_recorded")
+                kind = "x402_bundle_keyless_recorded" if payer else "x402_bundle_recorded"
+                ledger.count_event(workspace_id, kind)
+                key_fields: dict[str, Any] = {}
+                if payer:
+                    recover = f"POST {settings.public_base_url}/v1/wallet/key"
+                    key_fields = (
+                        {"api_key": api_key,
+                         "api_key_notice": "Shown once; Inferrail stores only its hash. Lost "
+                                           f"it? Sign in with the paying wallet at {recover}.",
+                         "wallet": payer.lower()}
+                        if api_key
+                        else {"wallet": payer.lower(),
+                              "api_key_notice": "Credits added to this wallet's workspace. Use "
+                                                "its key, or get a new one by signing in with "
+                                                f"this wallet at {recover} (the old key then "
+                                                "stops working)."}
+                    )  # fmt: skip
                 return {
+                    **key_fields,
                     "workspace_id": workspace_id,
                     "credits": credits,
                     "price_usd": settings.x402_bundle_price_usd,
@@ -1342,6 +1401,106 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "they are not there yet, they arrive within a minute from on-chain "
                     "reconciliation; do not pay again.",
                 }
+
+            if settings.x402_bundle_keyless:
+                from x402.extensions.sign_in_with_x import (
+                    parse_siwx_header,
+                    validate_siwx_message,
+                    verify_siwx_signature,
+                )
+                from x402.extensions.sign_in_with_x.schema import build_siwx_schema
+                from x402.http.utils import safe_base64_encode
+
+                key_url = settings.public_base_url + "/v1/wallet/key"
+                parts = urlsplit(settings.public_base_url)
+                origin = f"{parts.scheme}://{parts.netloc}"
+
+                def _sign_in_challenge() -> JSONResponse:
+                    """A 402 that offers no payment, only Sign-In-With-X: x402 clients that sign
+                    in automatically (AgentCash) answer it with no charge possible."""
+                    now = time.time()
+                    stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
+                    required = {
+                        "x402Version": 2,
+                        "error": "Sign in with the wallet that bought the credits",
+                        "resource": {
+                            "url": key_url,
+                            "description": "A new API key for the credits your wallet bought "
+                            "without a key. No payment: sign in with the same wallet. Any "
+                            "earlier key for those credits stops working.",
+                            "mimeType": "application/json",
+                        },
+                        "accepts": [],
+                        "extensions": {
+                            "sign-in-with-x": {
+                                "info": {
+                                    "domain": parts.netloc,
+                                    "uri": key_url,
+                                    "version": "1",
+                                    "nonce": secrets.token_hex(16),
+                                    "issuedAt": stamp(now),
+                                    "expirationTime": stamp(now + 300),
+                                    "statement": "Get a new Inferrail API key for the credits "
+                                    "this wallet bought.",
+                                    "resources": [key_url],
+                                },
+                                "supportedChains": [
+                                    {"chainId": settings.x402_network, "type": "eip191"}
+                                ],
+                                "schema": build_siwx_schema(),
+                            }
+                        },
+                    }
+                    header = safe_base64_encode(json.dumps(required, separators=(",", ":")))
+                    return JSONResponse(
+                        {"error": "sign_in_required", "charged": False,
+                         "detail": "Answer this response's PAYMENT-REQUIRED sign-in-with-x "
+                                   "challenge with the wallet that bought the credits (AgentCash "
+                                   "does it automatically). Nothing is ever charged here."},
+                        status_code=402,
+                        headers={"PAYMENT-REQUIRED": header, "Cache-Control": "no-store"},
+                    )  # fmt: skip
+
+                def _refused(status: int, error: str, detail: str) -> JSONResponse:
+                    log.info("wallet key refused: %s", error)  # no workspace to count it on
+                    return JSONResponse(
+                        {"error": error, "charged": False, "detail": detail}, status_code=status
+                    )
+
+                @app.post("/v1/wallet/key")
+                async def wallet_key(request: Request) -> Any:
+                    header = request.headers.get("sign-in-with-x", "").strip()
+                    if not header:
+                        return _sign_in_challenge()
+                    try:
+                        signed = parse_siwx_header(header)
+                    except Exception:  # noqa: BLE001 -- any malformed header is just refused
+                        return _refused(400, "invalid_sign_in", "unreadable SIGN-IN-WITH-X")
+                    valid = await validate_siwx_message(signed, origin)
+                    if not valid.is_valid:
+                        return _refused(401, "invalid_sign_in", str(valid.invalid_reason))
+                    if signed.uri != key_url or not signed.chain_id.startswith("eip155:"):
+                        return _refused(401, "invalid_sign_in", "wrong resource or chain")
+                    verified = await verify_siwx_signature(signed)
+                    if not verified.is_valid or not verified.payer:
+                        return _refused(401, "invalid_sign_in", str(verified.invalid_reason))
+                    if not ledger.use_nonce(signed.nonce):
+                        return _refused(401, "sign_in_replayed", "this sign-in was already used")
+                    workspace_id = ledger.wallet_workspace(verified.payer)
+                    if workspace_id is None:
+                        return _refused(
+                            404, "no_wallet_credits", "this wallet bought no credits without a key"
+                        )
+                    api_key = ledger.rotate_key(workspace_id)
+                    ledger.count_event(workspace_id, "wallet_key_recovered")
+                    return {
+                        "workspace_id": workspace_id,
+                        "wallet": verified.payer.lower(),
+                        "api_key": api_key,
+                        "api_key_notice": "Shown once; any earlier key for this workspace no "
+                        "longer works.",
+                        "credits_remaining": ledger.usage(workspace_id).credits_remaining,
+                    }
 
     return app
 
