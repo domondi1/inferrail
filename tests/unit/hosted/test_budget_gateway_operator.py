@@ -267,6 +267,8 @@ def test_report_reads_no_request_content(mods, ledger):
         "refund_proofs",
         "usage_events",
         "credit_spends",  # Web Read spends: a hashed ref, units, state, time (no URL, no content)
+        "wallet_workspaces",  # keyless bundle: paying wallet address, workspace id, time
+        "siwx_nonces",  # used sign-in nonces (random strings) and time; kept a day
     }
 
 
