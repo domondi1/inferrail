@@ -94,8 +94,8 @@ def test_credits_reads_mark_no_credits_and_delivery_for_labelled_traffic_only(tm
         def authenticate(self, k):
             return ledger.authenticate(k)
 
-        def hold(self, w, ref, units):
-            return ledger.hold_spend(w, ref, units)
+        def hold(self, w, ref, units, fresh_after_s=None):
+            return ledger.hold_spend(w, ref, units, fresh_after_s)
 
         def finish(self, ref, delivered):
             ledger.finish_spend(ref, delivered)
