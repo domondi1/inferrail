@@ -89,6 +89,8 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1
   this wallet, so nothing was charged.
 - `409` with `keyless_needs_a_wallet_that_signs_for_itself`: your wallet is a smart-contract
   wallet, which can't sign in later to recover a key. Nothing was charged: buy with a key.
+- `401` asking for a workspace key: buying with no key isn't on sale right now. Nothing was
+  charged: buy with a key. The live offer always decides; this page only describes it.
 - Refused before paying (`amount_exceeds_max_amount`, `insufficient_balance`, 503 at a daily
   sales limit): nothing was charged. Pay per page.
 

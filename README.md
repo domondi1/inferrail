@@ -101,7 +101,7 @@ keys in URLs, source control or browser application code. An insufficient balanc
 402 `insufficient_credits` before the read. The Hosted free-run allowance is not free page
 credit. USDC funding is also available: $1 for 1,000 credits via the
 [live funding contract](https://inferrail-cost-gateway.onrender.com/hosted/llms.txt). An optional
-$2 bundle (`POST /hosted/v1/credits/x402/bundle`) buys 2,000 credits in one payment. Retrieve up to 1,000 supported public webpages or documents for $2 in retrieval costs. Individual reads remain available at $0.002. A wallet that signs for itself can buy the bundle with no key: the answer includes a key for the credits, and a lost key is recovered by signing in with the same wallet at `POST /hosted/v1/wallet/key` (no payment). A smart-contract wallet sends a workspace key.
+$2 bundle (`POST /hosted/v1/credits/x402/bundle`) buys 2,000 credits in one payment. Retrieve up to 1,000 supported public webpages or documents for $2 in retrieval costs. Individual reads remain available at $0.002. While the live offer says "No key needed", a wallet that signs for itself can buy the bundle with no key: the answer includes a key for the credits, and a lost key is recovered by signing in with the same wallet at `POST /hosted/v1/wallet/key` (no payment). A smart-contract wallet sends a workspace key.
 
 ### Check packages or domains with the same key
 

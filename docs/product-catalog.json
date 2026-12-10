@@ -45,7 +45,7 @@
         "payment_methods": [
           "x402_base_usdc"
         ],
-        "requires": "nothing for a wallet that signs for itself (the answer carries a key; recovery by wallet sign-in at POST /hosted/v1/wallet/key, no payment); a smart-contract wallet sends a workspace key (POST /hosted/v1/workspaces)",
+        "requires": "while the live offer says No key needed: nothing for a wallet that signs for itself (the answer carries a key; recovery by wallet sign-in at POST /hosted/v1/wallet/key, no payment); a smart-contract wallet sends a workspace key (POST /hosted/v1/workspaces)",
         "note": "Optional. Same $0.001 credits; individual reads remain $0.002. Charged per delivered page from the credits.",
         "verification": "Unpaid HTTP 402: one x402 offer of 2000000 on Base, description says no key needed; POST /hosted/v1/wallet/key answers 402 with a sign-in-with-x challenge and no payment offer; a throwaway wallet's sign-in is refused 404 no_wallet_credits. No purchase made.",
         "verified_at": "2026-12-10"
