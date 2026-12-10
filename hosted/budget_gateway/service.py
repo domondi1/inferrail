@@ -428,6 +428,39 @@ def _authorization(payload: Any) -> dict[str, Any]:
     return auth if isinstance(auth, dict) else {}
 
 
+def _payer_signs_for_itself(payload: Any) -> bool:
+    """True only when the payment's EIP-3009 signature is a plain ECDSA signature by its `from`
+    address: an ordinary wallet (or an EIP-7702 account, which still signs with its own key).
+    Such a wallet can later sign the EIP-191 sign-in that recovers a lost key. A smart-contract
+    wallet (EIP-1271, or EIP-6492 before deployment) can't, so it must not buy without a key
+    until sign-in supports it. Offline (no RPC); anything unreadable is False."""
+    try:
+        from x402.mechanisms.evm.eip712 import build_typed_data_for_signing, hash_typed_data
+        from x402.mechanisms.evm.erc6492 import is_erc6492_signature
+        from x402.mechanisms.evm.types import ExactEIP3009Payload
+        from x402.mechanisms.evm.utils import get_evm_chain_id, hex_to_bytes
+        from x402.mechanisms.evm.verify import verify_eoa_signature
+
+        evm = ExactEIP3009Payload.from_dict(payload.payload)
+        signature = hex_to_bytes(evm.signature or "")
+        if len(signature) != 65 or is_erc6492_signature(signature):
+            return False
+        accepted = payload.accepted
+        extra = accepted.extra or {}
+        typed = build_typed_data_for_signing(
+            evm.authorization,
+            get_evm_chain_id(str(accepted.network)),
+            accepted.asset,
+            str(extra["name"]),
+            str(extra["version"]),
+        )
+        return verify_eoa_signature(
+            hash_typed_data(*typed), signature, evm.authorization.from_address
+        )
+    except Exception:  # noqa: BLE001 -- not provably the payer's own key: no keyless purchase
+        return False
+
+
 def _payment_ref(payload: Any) -> str | None:
     auth = _authorization(payload)
     nonce, payer = auth.get("nonce"), auth.get("from")
@@ -1229,7 +1262,8 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "Web Read pages at 2 credits each, or any credits route at its own price. "
                     "Single reads stay $0.002 per page. "
                     + (
-                        "No key needed: pay from your wallet and the answer includes an API key "
+                        "No key needed (a wallet that signs for itself; smart-contract wallets "
+                        "send a key): pay from your wallet and the answer includes an API key "
                         "for these credits (lost it? sign in with the same wallet at POST "
                         f"{settings.public_base_url}/v1/wallet/key). Or send a workspace key as "
                         "a Bearer token to add the credits to it."
@@ -1358,6 +1392,18 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 payer = str(_authorization(payload).get("from") or "")
                 if not payer:
                     raise HTTPException(400, "missing x402 payment")
+                if not _payer_signs_for_itself(payload):
+                    # Refused before settlement (an error response is never settled): a wallet
+                    # that can't sign in could never recover a lost key for what it paid.
+                    log.info("keyless purchase refused: payer can't sign in for recovery")
+                    raise HTTPException(
+                        409,
+                        "keyless_needs_a_wallet_that_signs_for_itself: this wallet (a "
+                        "smart-contract wallet) couldn't sign in later to recover a lost key, "
+                        "so it can't buy without one. Nothing was charged. Buy with a key "
+                        f"instead: POST {settings.public_base_url}/v1/workspaces, then pay this "
+                        "route with 'Authorization: Bearer <key>'.",
+                    )
                 _within_daily_sales_cap(bundle_cents)  # refuse before creating anything
                 if ledger.wallet_workspace(payer) is None:
                     if not settings.creation_enabled:
