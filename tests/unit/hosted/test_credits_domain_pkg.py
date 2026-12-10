@@ -48,9 +48,9 @@ class Credits:
     def authenticate(self, key):
         return self.ledger.authenticate(key)
 
-    def hold(self, workspace_id, ref, units):
+    def hold(self, workspace_id, ref, units, fresh_after_s=None):
         self.refs.append(ref)
-        return self.ledger.hold_spend(workspace_id, ref, units)
+        return self.ledger.hold_spend(workspace_id, ref, units, fresh_after_s)
 
     def finish(self, ref, delivered):
         self.ledger.finish_spend(ref, delivered)

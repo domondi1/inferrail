@@ -237,9 +237,13 @@ class WorkspaceLedger:
         )
         return int(rows[0][0]) if rows else 0
 
-    def hold_spend(self, workspace_id: str, ref: str, units: int) -> tuple[str, int]:
+    def hold_spend(
+        self, workspace_id: str, ref: str, units: int, fresh_after_s: float | None = None
+    ) -> tuple[str, int]:
         """Reserve `units` credits for one result identified by `ref` (unique per workspace
-        and request). Returns (state, balance after):
+        and request). With `fresh_after_s`, a delivered spend older than that is a past read,
+        not a retry: it is kept (renamed, still counted) and this is a new read. Returns
+        (state, balance after):
 
         - "held": reserved; call `finish_spend` exactly once.
         - "billed": this ref was already delivered and paid; serve it again, charge nothing.
@@ -251,13 +255,18 @@ class WorkspaceLedger:
             raise ValueError("units must be positive")
         with self._tx():
             row = self._db.execute(
-                "SELECT state, workspace_id FROM credit_spends WHERE ref=?", (ref,)
+                "SELECT state, workspace_id, at FROM credit_spends WHERE ref=?", (ref,)
             ).fetchone()
             balance = self._credits_remaining(workspace_id)
             if row is not None:
                 if row[1] != workspace_id:  # refs are namespaced by workspace; never cross them
                     raise ValueError("ref belongs to another workspace")
-                return ("billed" if row[0] == "billed" else "busy"), balance
+                past = fresh_after_s is not None and row[2] < time.time() - fresh_after_s
+                if not (row[0] == "billed" and past):
+                    return ("billed" if row[0] == "billed" else "busy"), balance
+                self._db.execute(  # the past read keeps its credits; its ref is free again
+                    "UPDATE credit_spends SET ref = ref || '@' || at WHERE ref=?", (ref,)
+                )
             if balance < units:
                 return "insufficient", balance
             self._db.execute(
