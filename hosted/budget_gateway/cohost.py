@@ -332,8 +332,13 @@ class HostedCredits:
         card: bool,
         trial: int = 0,
         bundle: tuple[str, int] | None = None,
+        keyless: bool = False,
     ) -> None:
         self._ledger = ledger
+        # Where a wallet that bought with no key gets a new key (keyless bundle sales on).
+        self.keyless_recover = (
+            f"POST {origin}{PREFIX}/v1/wallet/key" if keyless and bundle else None
+        )
         self.units_per_result = units_per_result
         self.bundle = bundle  # (price_usd, credits) of the prepaid bundle, when one is sold
         self.trial_credits = trial  # BG_TRIAL_CREDITS: free credits on a new key (0 = none)
@@ -393,8 +398,10 @@ def read_credits_from_env(
     bundle: tuple[str, int] | None = None
     if price and getattr(hosted_settings, "x402_pay_to", None):
         bundle = (str(price), int(hosted_settings.x402_bundle_credits))
+    keyless = bool(getattr(hosted_settings, "x402_bundle_keyless", False))
     return HostedCredits(
-        ledger, origin, units_per_result=per_page, card=card, trial=trial, bundle=bundle
+        ledger, origin, units_per_result=per_page, card=card, trial=trial, bundle=bundle,
+        keyless=keyless,
     )
 
 
@@ -2217,6 +2224,14 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
         },
         "paths": _hosted_paths(settings),
     }
+    if getattr(settings, "x402_bundle_keyless", False):
+        doc["components"]["securitySchemes"]["siwx"] = {
+            "type": "apiKey",
+            "in": "header",
+            "name": "SIGN-IN-WITH-X",
+            "description": "Sign-In-With-X (CAIP-122) answering the sign-in-with-x challenge "
+            "in the 402's PAYMENT-REQUIRED header, signed by the paying wallet. No payment.",
+        }
     for provider in app.state.discovery_paths:
         doc["paths"].update(provider())
     read_op = (doc["paths"].get(f"{READ_PREFIX}/v1/page") or {}).get("post")
@@ -2517,16 +2532,55 @@ def _hosted_paths(settings: Any) -> dict[str, Any]:
     }
     if getattr(settings, "x402_bundle_price_usd", None):
         n = settings.x402_bundle_credits
+        keyless = bool(getattr(settings, "x402_bundle_keyless", False))
+        about = (
+            "Optional. One USDC payment over x402 for the same $0.001 "
+            "credits the per-request routes charge: a Web Read page is 2 credits, other "
+            "tools use their own published credit price, and a failed result costs "
+            "nothing. Every per-request price is unchanged ($0.002 a Web Read page). "
+        )
+        bundle_ok: dict[str, Any] = {
+            "workspace_id": {"type": "string"},
+            "credits": {"type": "integer"},
+            "price_usd": {"type": "string"},
+            "payment_ref": {"type": "string"},
+            "status": {"type": "string", "enum": ["settled"]},
+            "uses": {"type": "string"},
+            "next": {"type": "string"},
+        }
+        refusals: dict[str, Any] = {}
+        if keyless:
+            # No key needed, so no key is declared: catalogs (AgentCash) read a declared key
+            # as required. A key sent anyway must be valid and gets the credits (401 if not).
+            about += (
+                "No key needed from a wallet that signs for itself: pay with no "
+                "Authorization header and the answer carries `api_key`, a key for these "
+                "credits, shown once (lost it? sign in with the same wallet at POST "
+                f"{PREFIX}/v1/wallet/key). Paying again from the same wallet adds to the same "
+                "credits. A smart-contract wallet sends a workspace key (POST "
+                f"{PREFIX}/v1/workspaces creates one, no account) as 'Authorization: Bearer "
+                "<key>'; a key sent always gets the credits."
+            )
+            bundle_ok.update(
+                api_key={"type": "string", "description": "Only on a purchase with no key "
+                         "sent, from a wallet with no keyless credits yet. Shown once."},
+                api_key_notice={"type": "string"},
+                wallet={"type": "string", "description": "The paying wallet (no key sent)."},
+            )  # fmt: skip
+            refusals["409"] = {
+                "description": "A smart-contract wallet paid with no key: refused before "
+                "settlement, nothing charged. Buy with a key."
+            }
+        else:
+            about += (
+                "The 402 challenge needs no key; the paid request must carry the workspace "
+                "key the credits go to (POST /hosted/v1/workspaces creates one, no account)."
+            )
         paths[f"{PREFIX}/v1/credits/x402/bundle"] = {
             "post": {
                 "summary": f"Buy a prepaid bundle of {n:,} credits ({n // 2:,} Web Read pages)",
-                "description": "Optional. One USDC payment over x402 for the same $0.001 "
-                "credits the per-request routes charge: a Web Read page is 2 credits, other "
-                "tools use their own published credit price, and a failed result costs "
-                "nothing. Every per-request price is unchanged ($0.002 a Web Read page). The "
-                "402 challenge needs no key; the paid request must carry the workspace key "
-                "the credits go to (POST /hosted/v1/workspaces creates one, no account).",
-                "security": [{"WorkspaceKey": []}],
+                "description": about,
+                "security": [] if keyless else [{"WorkspaceKey": []}],
                 "x-payment-info": {
                     "price": {
                         "mode": "fixed",
@@ -2548,27 +2602,66 @@ def _hosted_paths(settings: Any) -> dict[str, Any]:
                             "application/json": {
                                 "schema": {
                                     "type": "object",
-                                    "properties": {
-                                        "workspace_id": {"type": "string"},
-                                        "credits": {"type": "integer"},
-                                        "price_usd": {"type": "string"},
-                                        "payment_ref": {"type": "string"},
-                                        "status": {"type": "string", "enum": ["settled"]},
-                                        "uses": {"type": "string"},
-                                        "next": {"type": "string"},
-                                    },
+                                    "properties": bundle_ok,
                                     "required": ["workspace_id", "credits", "status"],
                                 }
                             }
                         },
                     },
-                    "401": {"description": "Missing or invalid workspace key"},
+                    "401": {
+                        "description": "Invalid workspace key"
+                        if keyless
+                        else "Missing or invalid workspace key"
+                    },
                     "402": {"description": "Payment Required"},
+                    **refusals,
                     "503": {"description": "A sales limit is reached; nothing is charged"},
                 },
             }
         }
+        if keyless:
+            paths[f"{PREFIX}/v1/wallet/key"] = _wallet_key_path()
     return paths
+
+
+def _wallet_key_path() -> dict[str, Any]:
+    """Key recovery for credits bought with no key: Sign-In-With-X, never a payment. Declared
+    with the `siwx` security scheme, which AgentCash reads as sign-in (it signs automatically)."""
+    return {
+        "post": {
+            "summary": "Get a new API key for the credits your wallet bought with no key",
+            "description": "No payment, ever. Without a SIGN-IN-WITH-X header the answer is "
+            "a 402 whose PAYMENT-REQUIRED offers no payment (`accepts: []`), only a "
+            "sign-in-with-x challenge valid for 5 minutes; sign it with the wallet that paid "
+            "and send it back. The answer is a new key for that wallet's credits (any earlier "
+            "key stops working). Each sign-in works once.",
+            "security": [{"siwx": []}],
+            "responses": {
+                "200": {
+                    "description": "A new key for the wallet's credits",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "workspace_id": {"type": "string"},
+                                    "wallet": {"type": "string"},
+                                    "api_key": {"type": "string"},
+                                    "api_key_notice": {"type": "string"},
+                                    "credits_remaining": {"type": "integer"},
+                                },
+                                "required": ["workspace_id", "api_key", "credits_remaining"],
+                            }
+                        }
+                    },
+                },
+                "400": {"description": "Unreadable sign-in"},
+                "401": {"description": "Invalid, expired or already used sign-in"},
+                "402": {"description": "Sign-in required (no payment is offered)"},
+                "404": {"description": "This wallet bought no credits without a key"},
+            },
+        }
+    }
 
 
 def settings_from_env(hosted_mod: ModuleType) -> Any:
