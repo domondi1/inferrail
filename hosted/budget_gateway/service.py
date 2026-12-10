@@ -1125,10 +1125,16 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
         register_exact_evm_server(server, networks=settings.x402_network)
         pack_cents = int(Decimal(settings.x402_pack_price_usd) * 100)
 
+        # Credit purchases between their pending record and the end of their settle call. One
+        # process (see the deployment constraint), so this set is the whole truth; after a
+        # restart nothing is in flight and every pending purchase counts as unresolved.
+        in_flight: set[str] = set()
+
         async def after_settle(context: Any) -> None:
             ref = _payment_ref(context.payment_payload)
             if ref is None:
                 return
+            in_flight.discard(ref)
             if getattr(context.result, "success", False):
                 ledger.settle_pending("x402", ref)
             else:
@@ -1137,6 +1143,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
         async def settle_failed(context: Any) -> None:
             # A failed settle call is not proof the transfer didn't happen (timeouts).
             # Reconciliation decides from the chain; nothing is granted here.
+            ref = _payment_ref(context.payment_payload)
+            if ref is not None:
+                in_flight.discard(ref)  # now unresolved: blocks a second purchase on the key
             log.warning("x402 settlement failed; left pending for reconciliation")
 
         server.on_after_settle(after_settle)
@@ -1258,7 +1267,11 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
 
         def _record_purchase(request: Request, workspace_id: str, runs: int, cents: int) -> str:
             """Record the signed payment as pending before settlement (see the module doc):
-            the settle hook or chain reconciliation turns it into credits exactly once."""
+            the settle hook or chain reconciliation turns it into credits exactly once. While the
+            key already holds a purchase whose settlement isn't known and is no longer in flight
+            (a failed settle that may still land on chain), a new one is refused before
+            settlement, so an ambiguous outcome can never become a second charge. Purchases still
+            in flight don't block each other."""
             header = request.headers.get("payment-signature")
             payload = decode_payment_signature_header(header) if header else None
             ref = _payment_ref(payload) if payload else None
@@ -1266,7 +1279,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
             if ref is None or not auth.get("validBefore"):
                 raise HTTPException(400, "missing x402 payment")
             _within_daily_sales_cap(cents)
-            ledger.record_pending(
+            if not ledger.record_pending(
                 "x402",
                 ref,
                 workspace_id,
@@ -1275,7 +1288,17 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 authorizer=str(auth["from"]),
                 nonce=str(auth["nonce"]),
                 valid_before=int(auth["validBefore"]),
-            )
+                unless_pending_except=in_flight,
+            ):
+                ledger.count_event(workspace_id, "x402_purchase_pending_refused")
+                raise HTTPException(
+                    409,
+                    "purchase_pending: this key has a credit purchase whose settlement is not "
+                    "known yet. Nothing was charged for this request. See GET "
+                    f"{settings.public_base_url}/v1/workspace/ledger: credits arrive within "
+                    "minutes if it settled; buy again only once it shows failed.",
+                )
+            in_flight.add(ref)
             return ref
 
         @app.post("/v1/credits/x402")
