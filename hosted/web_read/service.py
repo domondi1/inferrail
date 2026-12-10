@@ -201,6 +201,10 @@ class Task:
     mcp_title: str = "Inferrail Web Read"
     mcp_server_name: str = "inferrail-web-read"
     mcp_description: str | None = None
+    # Mention the prepaid credit bundle (when the host sells one) where a paying agent reads:
+    # the unpaid 402's JSON body and each paid result. Only for a task whose "up to N" claim the
+    # bundle supports: Web Read's standard page.
+    prepaid_offer: bool = False
 
 
 def _trial_note(task: Any, credits: Any) -> str:
@@ -216,6 +220,36 @@ def credits_for(task: Any, credits: Any) -> int:
     """Credits one delivered result of `task` costs (one credit is $0.001). `credits` is the
     host's Credits, or just a flag where only the wording is needed (Web Read's default: 2)."""
     return getattr(task, "credits_per_result", None) or getattr(credits, "units_per_result", 2)
+
+
+def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | None:
+    """The prepaid credit bundle, said where an agent paying per page already reads: the unpaid
+    402's JSON body and each paid result. Additive: the x402 offer (PAYMENT-REQUIRED header), the
+    MPP challenge and the price are untouched, and per-page buying stays exactly as it is. A
+    suggestion with its condition, never a default: a wallet balance is not authorization."""
+    bundle = getattr(credits, "bundle", None)
+    top_up = getattr(credits, "top_up", None) or {}
+    if not (getattr(task, "prepaid_offer", False) and bundle and "x402_bundle" in top_up):
+        return None
+    from urllib.parse import urlsplit
+
+    price, n = bundle
+    dollars = f"{Decimal(str(price)):f}".rstrip("0").rstrip(".")
+    per = credits_for(task, credits)
+    url = urlsplit(settings.resource_url)
+    reads = f"{url.scheme}://{url.netloc}{settings.mount_prefix}/credits{task.path}"
+    return {
+        "summary": f"Retrieve up to {n // per:,} supported public webpages or documents for "
+        f"${dollars} in retrieval costs. Individual reads remain available at "
+        f"${settings.price_usd}.",
+        "buy": f"{top_up['x402_bundle']}, with a workspace key as 'Authorization: Bearer "
+        f"irw_...' (a new key: {top_up.get('create_key', 'see the pricing page')})",
+        "then": f"POST {reads} with that key: {per} credits per delivered {task.result_noun}, "
+        f"nothing for a {task.result_noun} that isn't delivered",
+        "only_if": "your operator authorized a prepaid purchase of this size (a wallet balance "
+        "is not authorization) and you can keep the key. Otherwise keep paying per "
+        f"{task.result_noun} here: nothing changes.",
+    }
 
 
 def bazaar_safe(value: Any) -> Any:
@@ -236,7 +270,13 @@ def bazaar_safe(value: Any) -> Any:
     return value
 
 
-def unpaid_guide(settings: Any, task: Any, units: int = 1, credits: bool = False) -> dict[str, Any]:
+def unpaid_guide(
+    settings: Any,
+    task: Any,
+    units: int = 1,
+    credits: bool = False,
+    prepaid: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """The body of an unpaid 402, for callers that aren't x402 clients yet (an LLM with a plain
     HTTP tool, a developer with curl). x402 v2 puts the offer in the PAYMENT-REQUIRED header, so
     the default body is `{}`: a dead end for anyone who can't read it. This says what it costs,
@@ -282,6 +322,7 @@ def unpaid_guide(settings: Any, task: Any, units: int = 1, credits: bool = False
         "recovery": {"window_seconds": settings.recovery_s,
                      "requires": "Same request content, request_id and payer identity; "
                                  "use a new request_id for fresh evidence."},
+        **({"prepaid": prepaid} if prepaid else {}),
     }  # fmt: skip
 
 
@@ -1219,6 +1260,7 @@ def page_task(reader: Any) -> Task:
             row["content_sha256"],
         ),
         guide=_page_guide,
+        prepaid_offer=True,
     )
 
 
@@ -1245,6 +1287,15 @@ def create_app(
     ledger = Ledger(settings.data_dir / "web_read.sqlite3")
     reader = fetcher or fetch.Fetcher(settings.user_agent, pdf=settings.pdf)
     task = task or page_task(reader)
+    prepaid = prepaid_note(settings, task, credits)
+    # Where a key holder whose credits ran out can still buy one result, with no key.
+    per_result_elsewhere = (
+        f"POST {settings.resource_url} with no key: ${settings.price_usd} per "
+        f"{task.result_noun}, paid with x402 (USDC on Base)"
+        + (" or MPP (Tempo)" if settings.mpp else "")
+        if settings.x402 or settings.mpp
+        else None
+    )
     if not settings.x402 and settings.mpp is None and tempo_rail is None:
         raise ValueError("x402 is off and MPP isn't configured: nothing to sell")
     rail = tempo_rail or (
@@ -1408,6 +1459,7 @@ def create_app(
                     task,
                     units_var.get() if task.units else 1,
                     credits=credits is not None,
+                    prepaid=prepaid,
                 ),
             ),
         )
@@ -1682,6 +1734,8 @@ def create_app(
                     "request_id": body.request_id,
                     "rail": "mpp-tempo",
                 }
+                if prepaid:
+                    row["prepaid"] = prepaid
                 ledger.set_claim(key, "delivered", json.dumps(row))  # before the broadcast
                 if source := _source(request):
                     ledger.event("channel", f"{source}:delivered")
@@ -1860,6 +1914,7 @@ def create_app(
                 task=task, credits=credits, price_usd=settings.price_usd,
                 data_dir=settings.data_dir, recovery_s=settings.recovery_s,
                 allow_get=settings.allow_get, event=ledger.event,
+                per_result_elsewhere=per_result_elsewhere,
             ))  # fmt: skip
         except Exception:
             log.exception("Credits rail not mounted")
@@ -1959,6 +2014,8 @@ def create_app(
             "price_usd": price_for(settings.price_usd, units),
             "request_id": body.request_id,
         }
+        if prepaid:
+            row["prepaid"] = prepaid
         if ref:
             ledger.delivered(
                 ref[0], ref[1], task.ledger_fields(row), price_for(settings.price_usd, units),

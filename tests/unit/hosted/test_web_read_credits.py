@@ -21,6 +21,9 @@ ARTICLE = """<html><head><title>Agent payments</title></head><body>
 <main><h1>Paying per call</h1><p>Agents pay for results, not subscriptions.</p></main>
 </body></html>"""
 HTML = {"content-type": "text/html; charset=utf-8"}
+PER_PAGE_ELSEWHERE = (
+    "POST http://testserver/v1/page with no key: $0.002 per page, paid with x402 (USDC on Base)"
+)
 
 
 def _load(name: str, path: Path):
@@ -130,7 +133,8 @@ def test_too_few_credits_is_refused_before_reading(setup):
     r = _read(c, key)
     assert r.status_code == 402
     assert r.json() == {"error": "insufficient_credits", "charged": False, "credits_needed": 2,
-                        "credits_remaining": 0, "top_up": Credits.top_up}  # fmt: skip
+                        "credits_remaining": 0, "top_up": Credits.top_up,
+                        "or_pay_per_result": PER_PAGE_ELSEWHERE}  # fmt: skip
 
 
 def test_a_delivered_page_costs_its_credits_once_and_a_retry_is_free(setup):
