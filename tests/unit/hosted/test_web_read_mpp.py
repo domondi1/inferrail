@@ -487,3 +487,40 @@ def test_a_ledger_from_the_previous_release_opens_and_keeps_its_sales(tmp_path):
     assert stats["settled_reads"] == 1 and stats["revenue_usd"] == "0.002"
     ledger.set_claim("k", "delivering", idem="i")
     assert ledger.claim("k")["state"] == "delivering"
+
+
+def test_an_mpp_paid_page_carries_the_prepaid_note_and_counts_it(tmp_path):
+    """When the host sells the bundle, an MPP-paid page says so (as an x402-paid one does) and
+    the operator funnel counts it: a count only, nothing about the payer or the URL."""
+
+    class Bundle:  # cohost.HostedCredits' shape, selling the $2 bundle
+        units_per_result = 2
+        bundle = ("2.00", 2000)
+        top_up = {
+            "create_key": "POST https://h.test/hosted/v1/workspaces",
+            "x402_bundle": "POST https://h.test/hosted/v1/credits/x402/bundle",
+        }
+
+        def authenticate(self, key):
+            return None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return httpx.Response(200, text=PAGE, headers=HTML)
+
+    async def dns(host: str, port: int):
+        return ["93.184.216.34"]
+
+    settings = svc.Settings(pay_to=PAY_TO, resource_url="http://testserver/v1/page",
+                            data_dir=tmp_path, operator_token="op")  # fmt: skip
+    reader = fetch.Fetcher(settings.user_agent, transport=httpx.MockTransport(handler), resolve=dns)
+    rail = StubRail()
+    c = TestClient(svc.create_app(settings, facilitator=FakeFacilitator(), fetcher=reader,
+                                  tempo_rail=rail, credits=Bundle()))  # fmt: skip
+    r = c.post("/v1/page", json={"url": "https://site.test/a", "request_id": "j1"}, headers=PAY)
+    assert r.status_code == 200 and r.json()["receipt"]["rail"] == "mpp-tempo"
+    assert "1,000" in r.json()["prepaid"]["summary"] and rail.settled == 1
+    events = _stats(c)["events"]
+    assert events["prepaid:offered_paid_mpp"] == 1
+    assert not any("site.test" in k or PAYER in k for k in events)

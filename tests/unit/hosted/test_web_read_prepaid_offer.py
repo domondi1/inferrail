@@ -214,3 +214,33 @@ def test_with_credits_left_paying_per_page_is_never_needed(tmp_path, ledger):
                headers={"authorization": f"Bearer {key}"})  # fmt: skip
     assert r.status_code == 200 and "PAYMENT-REQUIRED" not in r.headers
     assert fac.calls_to("verify") == [] and fac.calls_to("settle") == []
+
+
+def test_the_funnel_counts_offers_and_depletion_and_records_nothing_about_the_buyer(
+    tmp_path, ledger
+):
+    """Operator stats count how often the prepaid offer and the used-up notice reach a buyer:
+    counts only, no payer, key or URL. Nothing is counted without a bundle on sale."""
+    c, _ = _app(tmp_path / "a", Credits(ledger))
+    _, offer = _offer(c, "https://site.test/p-secret")
+    paid = c.post("/v1/page", json={"url": "https://site.test/p-secret"},
+                  headers={"PAYMENT-SIGNATURE": sign_payment(offer).header})  # fmt: skip
+    assert paid.status_code == 200
+    workspace, key = ledger.create_workspace()
+    ledger.grant("x402", "bundle-1", workspace, 2, 1)
+    auth = {"authorization": f"Bearer {key}"}
+    assert "credits_used_up" in c.post(
+        "/credits/v1/page", json={"url": "https://site.test/p1"}, headers=auth
+    ).json()
+    stats = c.get("/v1/operator/stats", headers={"authorization": "Bearer op"}).json()
+    events = stats["events"]
+    assert events["prepaid:offered_paid_x402"] == 1
+    assert events["credits:used_up_shown"] == 1
+    assert not any("p-secret" in k or key in k or "0x" in k for k in events)
+
+    without, _ = _app(tmp_path / "b", Credits(ledger, bundle=None))
+    _, offer = _offer(without)
+    without.post("/v1/page", json={"url": "https://site.test/p"},
+                 headers={"PAYMENT-SIGNATURE": sign_payment(offer).header})  # fmt: skip
+    none = without.get("/v1/operator/stats", headers={"authorization": "Bearer op"}).json()
+    assert not any(k.startswith("prepaid:") for k in none["events"])

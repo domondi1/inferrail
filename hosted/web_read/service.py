@@ -1736,6 +1736,7 @@ def create_app(
                 }
                 if prepaid:
                     row["prepaid"] = prepaid
+                    ledger.event("prepaid", "offered_paid_mpp")  # a count only: no payer, no URL
                 ledger.set_claim(key, "delivered", json.dumps(row))  # before the broadcast
                 if source := _source(request):
                     ledger.event("channel", f"{source}:delivered")
@@ -2016,6 +2017,7 @@ def create_app(
         }
         if prepaid:
             row["prepaid"] = prepaid
+            ledger.event("prepaid", "offered_paid_x402")  # a count only: no payer, no URL
         if ref:
             ledger.delivered(
                 ref[0], ref[1], task.ledger_fields(row), price_for(settings.price_usd, units),
