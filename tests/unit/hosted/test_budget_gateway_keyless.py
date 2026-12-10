@@ -350,6 +350,38 @@ def test_a_rollback_keeps_every_entitlement(mods, tmp_path):
         rolled.state.release_instance_lock()
 
 
+ERC6492_MAGIC = "6492" * 16
+
+
+@pytest.mark.parametrize(
+    "smart_wallet",
+    [
+        lambda p: {**p, "signature": "0x" + "ab" * 200},  # an EIP-1271 contract signature
+        lambda p: {**p, "signature": p["signature"] + "00" * 64 + ERC6492_MAGIC},  # EIP-6492
+        # an owner key signing for a contract `from` (a 65-byte signature, not by `from`)
+        lambda p: {**p, "authorization": {**p["authorization"], "from": "0x" + "5a" * 20}},
+    ],
+)
+def test_a_wallet_that_cant_sign_in_is_refused_keyless_and_not_charged(
+    mods, tmp_path, smart_wallet
+):
+    """A smart-contract wallet couldn't sign in to recover a lost key, so it never buys without
+    one: refused before settlement, nothing created. With a key it buys as before."""
+    fac = FakeFacilitator()
+    app, c = _app(mods, tmp_path, fac)
+    signed = _signed(c, Account.create())
+    tampered = signed.payload.model_copy(update={"payload": smart_wallet(signed.payload.payload)})
+    before = app.state.ledger.count_workspaces()
+    r = c.post(BUNDLE, headers={"PAYMENT-SIGNATURE": encode_payment_signature_header(tampered)})
+    assert r.status_code == 409 and "keyless_needs_a_wallet_that_signs_for_itself" in r.text
+    assert "api_key" not in r.text and "/v1/workspaces" in r.text
+    assert fac.calls_to("settle") == []
+    assert app.state.ledger.count_workspaces() == before
+    key = c.post("/v1/workspaces").json()["api_key"]
+    keyed = _buy(c, Account.create(), headers={"Authorization": f"Bearer {key}"})
+    assert keyed.status_code == 200 and _credits(c, key) == 2000
+
+
 @pytest.mark.parametrize(
     "paused",
     [
