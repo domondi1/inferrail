@@ -354,8 +354,10 @@ class HostedCredits:
     def authenticate(self, api_key: str) -> str | None:
         return self._ledger.authenticate(api_key)
 
-    def hold(self, workspace_id: str, ref: str, units: int) -> tuple[str, int]:
-        return self._ledger.hold_spend(workspace_id, ref, units)
+    def hold(
+        self, workspace_id: str, ref: str, units: int, fresh_after_s: float | None = None
+    ) -> tuple[str, int]:
+        return self._ledger.hold_spend(workspace_id, ref, units, fresh_after_s)
 
     def finish(self, ref: str, delivered: bool) -> None:
         self._ledger.finish_spend(ref, delivered)
