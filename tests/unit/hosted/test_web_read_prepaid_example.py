@@ -88,10 +88,23 @@ STANDING = {"standing_budget_usd": D(5), **WALLET}  # an ongoing web-reading bud
         (S(purchase_pending=True, **ALLOWANCE), "reconcile"),
         # no way to pay at all: stop and tell the user
         (S(can_pay_per_page=False), "stop"),
+        # the founder's wallet scenarios, with a $2 prepaid allowance and a client that pays $2
+        (S(prepaid_allowance_usd=D(2), client_max_usd=D(2), base_usdc=D("1.99"),
+           can_store_key=True), "buy_pack"),
+        (S(prepaid_allowance_usd=D(2), client_max_usd=D(2), base_usdc=D("0.01"),
+           can_store_key=True), "pay_per_page"),
+        (S(prepaid_allowance_usd=D(2), client_max_usd=D(2), base_usdc=D("0.002"),
+           can_store_key=True), "pay_per_page"),
+        # funds for neither (no rail can pay a page): stop, nothing is signed
+        (S(prepaid_allowance_usd=D(2), client_max_usd=D(2), base_usdc=D(0), can_store_key=True,
+           can_pay_per_page=False), "stop"),
+        # declines prepaid (no allowance, no standing budget): per page
+        (S(client_max_usd=D(5), base_usdc=D(40), can_store_key=True), "pay_per_page"),
     ],
     ids=["credits", "allowance", "allowance-no-forecast", "standing-recurring",
          "standing-one-read", "no-permission", "pack-allowance", "pack-balance", "sdk-1-cap",
-         "under-1", "no-bundle-client", "no-key-store", "pending", "no-client"],
+         "under-1", "no-bundle-client", "no-key-store", "pending", "no-client",
+         "wallet-1.99", "wallet-0.01", "wallet-0.002", "wallet-empty", "declines"],
 )  # fmt: skip
 def test_the_purchasing_order(situation, action):
     assert ex.choose(situation).action == action
