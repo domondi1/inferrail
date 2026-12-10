@@ -1269,8 +1269,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
             """Record the signed payment as pending before settlement (see the module doc):
             the settle hook or chain reconciliation turns it into credits exactly once. While the
             key already holds a purchase whose settlement isn't known and is no longer in flight
-            (a failed settle that may still land on chain), a new one is refused before
-            settlement, so an ambiguous outcome can never become a second charge. Purchases still
+            (a failed settle that may still land on chain), or one still in flight from the same
+            payer (a retry signed during a slow settlement), a new one is refused before
+            settlement, so neither can become a second charge. Different payers' purchases
             in flight don't block each other."""
             header = request.headers.get("payment-signature")
             payload = decode_payment_signature_header(header) if header else None
@@ -1288,7 +1289,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 authorizer=str(auth["from"]),
                 nonce=str(auth["nonce"]),
                 valid_before=int(auth["validBefore"]),
-                unless_pending_except=in_flight,
+                in_flight=in_flight,
             ):
                 ledger.count_event(workspace_id, "x402_purchase_pending_refused")
                 raise HTTPException(
