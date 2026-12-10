@@ -350,6 +350,50 @@ def test_a_rollback_keeps_every_entitlement(mods, tmp_path):
         rolled.state.release_instance_lock()
 
 
+@pytest.mark.parametrize(
+    "paused",
+    [
+        {"BG_X402_BUNDLE_KEYLESS": ""},  # new keyless sales paused
+        {"BG_X402_BUNDLE_KEYLESS": "", "BG_X402_BUNDLE_PRICE_USD": ""},  # the bundle paused
+        {"BG_X402_BUNDLE_KEYLESS": "", "BG_X402_BUNDLE_PRICE_USD": "", "BG_X402_PAY_TO": ""},
+    ],
+)
+def test_pausing_sales_never_stops_a_buyer_recovering_what_it_paid_for(mods, tmp_path, paused):
+    """Recovery is not part of selling: with new keyless sales, the bundle or x402 switched
+    off, a keyless buyer that lost its key still signs in, gets a working key and finds every
+    credit. Nobody can buy keyless meanwhile."""
+    app, c = _app(mods, tmp_path, FakeFacilitator())
+    wallet = Account.create()
+    lost = _buy(c, wallet).json()["api_key"]
+    app.state.release_instance_lock()
+    fac = FakeFacilitator()
+    settings = mods.Settings.from_env(
+        {"BG_DATA_DIR": str(tmp_path / "data"), "BG_X402_PAY_TO": PAY_TO, **KEYLESS, **paused}
+    )
+    rolled = TestClient(mods.create_app(settings, facilitator=fac), raise_server_exceptions=False)
+    r = rolled.post(KEY, headers={"SIGN-IN-WITH-X": _sign_in(rolled, wallet)})
+    assert r.status_code == 200, r.text
+    assert r.json()["credits_remaining"] == 2000 and _credits(rolled, r.json()["api_key"]) == 2000
+    assert _credits(rolled, lost) is None  # the lost key was rotated out
+    if settings.x402_pay_to and settings.x402_bundle_price_usd:
+        assert _buy(rolled, Account.create()).status_code == 401  # no new keyless sale
+    assert fac.calls_to("settle") == []
+
+
+def test_the_emergency_stop_closes_recovery_and_keeps_every_key_and_credit(mods, tmp_path):
+    app, c = _app(mods, tmp_path, FakeFacilitator())
+    key = _buy(c, Account.create()).json()["api_key"]
+    app.state.release_instance_lock()
+    _, stopped = _app(mods, tmp_path, FakeFacilitator(), BG_WALLET_KEY_RECOVERY="off")
+    assert stopped.post(KEY).status_code == 404
+    assert _credits(stopped, key) == 2000
+
+
+def test_no_recovery_route_until_keyless_sales_or_a_keyless_buyer_exist(mods, tmp_path):
+    _, c = _app(mods, tmp_path, FakeFacilitator(), BG_X402_BUNDLE_KEYLESS="")
+    assert c.post(KEY).status_code == 404
+
+
 def test_two_keyless_purchases_at_once_never_hand_out_a_dead_key(mods, tmp_path):
     """One wallet, two authorizations in flight together (a client retrying during a slow
     settlement). Whatever the guards decide about the second payment, exactly one answer

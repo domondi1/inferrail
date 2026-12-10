@@ -241,6 +241,11 @@ class Settings:
     # wallet and the answer carries a key for a workspace bound to that wallet, recoverable by
     # signing in with the same wallet (POST /v1/wallet/key). Off by default.
     x402_bundle_keyless: bool = False
+    # Key recovery by wallet sign-in (POST /v1/wallet/key) is not part of selling: it is on while
+    # keyless sales are on OR any wallet-bound workspace exists, so pausing sales (this flag or
+    # the bundle) never locks a buyer out of credits it already paid for.
+    # BG_WALLET_KEY_RECOVERY=off is an emergency stop only (existing keys keep working).
+    wallet_key_recovery_off: bool = False
     rpc_url: str | None = None
     reconcile_seconds: int = 60
     stripe: stripe_checkout.StripeConfig | None = None
@@ -313,6 +318,8 @@ class Settings:
             x402_bundle_credits=bundle_credits,
             x402_bundle_keyless=e.get("BG_X402_BUNDLE_KEYLESS", "").strip().lower()
             in ("1", "true", "yes"),
+            wallet_key_recovery_off=e.get("BG_WALLET_KEY_RECOVERY", "").strip().lower()
+            in ("0", "off", "false", "no"),
             rpc_url=e.get("BG_BASE_RPC_URL") or None,
             reconcile_seconds=int(e.get("BG_RECONCILE_SECONDS", "60")),
             stripe=stripe,
@@ -1402,105 +1409,109 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "reconciliation; do not pay again.",
                 }
 
-            if settings.x402_bundle_keyless:
-                from x402.extensions.sign_in_with_x import (
-                    parse_siwx_header,
-                    validate_siwx_message,
-                    verify_siwx_signature,
+    if not settings.wallet_key_recovery_off and (
+        settings.x402_bundle_keyless or ledger.count_wallet_workspaces() > 0
+    ):
+        # Recovery serves buyers who already paid: it stays while any wallet-bound workspace
+        # exists, whether or not keyless sales, the bundle or x402 itself are still on sale.
+        from x402.extensions.sign_in_with_x import (
+            parse_siwx_header,
+            validate_siwx_message,
+            verify_siwx_signature,
+        )
+        from x402.extensions.sign_in_with_x.schema import build_siwx_schema
+        from x402.http.utils import safe_base64_encode
+
+        key_url = settings.public_base_url + "/v1/wallet/key"
+        parts = urlsplit(settings.public_base_url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+
+        def _sign_in_challenge() -> JSONResponse:
+            """A 402 that offers no payment, only Sign-In-With-X: x402 clients that sign
+            in automatically (AgentCash) answer it with no charge possible."""
+            now = time.time()
+            stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
+            required = {
+                "x402Version": 2,
+                "error": "Sign in with the wallet that bought the credits",
+                "resource": {
+                    "url": key_url,
+                    "description": "A new API key for the credits your wallet bought "
+                    "without a key. No payment: sign in with the same wallet. Any "
+                    "earlier key for those credits stops working.",
+                    "mimeType": "application/json",
+                },
+                "accepts": [],
+                "extensions": {
+                    "sign-in-with-x": {
+                        "info": {
+                            "domain": parts.netloc,
+                            "uri": key_url,
+                            "version": "1",
+                            "nonce": secrets.token_hex(16),
+                            "issuedAt": stamp(now),
+                            "expirationTime": stamp(now + 300),
+                            "statement": "Get a new Inferrail API key for the credits "
+                            "this wallet bought.",
+                            "resources": [key_url],
+                        },
+                        "supportedChains": [
+                            {"chainId": settings.x402_network, "type": "eip191"}
+                        ],
+                        "schema": build_siwx_schema(),
+                    }
+                },
+            }
+            header = safe_base64_encode(json.dumps(required, separators=(",", ":")))
+            return JSONResponse(
+                {"error": "sign_in_required", "charged": False,
+                 "detail": "Answer this response's PAYMENT-REQUIRED sign-in-with-x "
+                           "challenge with the wallet that bought the credits (AgentCash "
+                           "does it automatically). Nothing is ever charged here."},
+                status_code=402,
+                headers={"PAYMENT-REQUIRED": header, "Cache-Control": "no-store"},
+            )  # fmt: skip
+
+        def _refused(status: int, error: str, detail: str) -> JSONResponse:
+            log.info("wallet key refused: %s", error)  # no workspace to count it on
+            return JSONResponse(
+                {"error": error, "charged": False, "detail": detail}, status_code=status
+            )
+
+        @app.post("/v1/wallet/key")
+        async def wallet_key(request: Request) -> Any:
+            header = request.headers.get("sign-in-with-x", "").strip()
+            if not header:
+                return _sign_in_challenge()
+            try:
+                signed = parse_siwx_header(header)
+            except Exception:  # noqa: BLE001 -- any malformed header is just refused
+                return _refused(400, "invalid_sign_in", "unreadable SIGN-IN-WITH-X")
+            valid = await validate_siwx_message(signed, origin)
+            if not valid.is_valid:
+                return _refused(401, "invalid_sign_in", str(valid.invalid_reason))
+            if signed.uri != key_url or not signed.chain_id.startswith("eip155:"):
+                return _refused(401, "invalid_sign_in", "wrong resource or chain")
+            verified = await verify_siwx_signature(signed)
+            if not verified.is_valid or not verified.payer:
+                return _refused(401, "invalid_sign_in", str(verified.invalid_reason))
+            if not ledger.use_nonce(signed.nonce):
+                return _refused(401, "sign_in_replayed", "this sign-in was already used")
+            workspace_id = ledger.wallet_workspace(verified.payer)
+            if workspace_id is None:
+                return _refused(
+                    404, "no_wallet_credits", "this wallet bought no credits without a key"
                 )
-                from x402.extensions.sign_in_with_x.schema import build_siwx_schema
-                from x402.http.utils import safe_base64_encode
-
-                key_url = settings.public_base_url + "/v1/wallet/key"
-                parts = urlsplit(settings.public_base_url)
-                origin = f"{parts.scheme}://{parts.netloc}"
-
-                def _sign_in_challenge() -> JSONResponse:
-                    """A 402 that offers no payment, only Sign-In-With-X: x402 clients that sign
-                    in automatically (AgentCash) answer it with no charge possible."""
-                    now = time.time()
-                    stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
-                    required = {
-                        "x402Version": 2,
-                        "error": "Sign in with the wallet that bought the credits",
-                        "resource": {
-                            "url": key_url,
-                            "description": "A new API key for the credits your wallet bought "
-                            "without a key. No payment: sign in with the same wallet. Any "
-                            "earlier key for those credits stops working.",
-                            "mimeType": "application/json",
-                        },
-                        "accepts": [],
-                        "extensions": {
-                            "sign-in-with-x": {
-                                "info": {
-                                    "domain": parts.netloc,
-                                    "uri": key_url,
-                                    "version": "1",
-                                    "nonce": secrets.token_hex(16),
-                                    "issuedAt": stamp(now),
-                                    "expirationTime": stamp(now + 300),
-                                    "statement": "Get a new Inferrail API key for the credits "
-                                    "this wallet bought.",
-                                    "resources": [key_url],
-                                },
-                                "supportedChains": [
-                                    {"chainId": settings.x402_network, "type": "eip191"}
-                                ],
-                                "schema": build_siwx_schema(),
-                            }
-                        },
-                    }
-                    header = safe_base64_encode(json.dumps(required, separators=(",", ":")))
-                    return JSONResponse(
-                        {"error": "sign_in_required", "charged": False,
-                         "detail": "Answer this response's PAYMENT-REQUIRED sign-in-with-x "
-                                   "challenge with the wallet that bought the credits (AgentCash "
-                                   "does it automatically). Nothing is ever charged here."},
-                        status_code=402,
-                        headers={"PAYMENT-REQUIRED": header, "Cache-Control": "no-store"},
-                    )  # fmt: skip
-
-                def _refused(status: int, error: str, detail: str) -> JSONResponse:
-                    log.info("wallet key refused: %s", error)  # no workspace to count it on
-                    return JSONResponse(
-                        {"error": error, "charged": False, "detail": detail}, status_code=status
-                    )
-
-                @app.post("/v1/wallet/key")
-                async def wallet_key(request: Request) -> Any:
-                    header = request.headers.get("sign-in-with-x", "").strip()
-                    if not header:
-                        return _sign_in_challenge()
-                    try:
-                        signed = parse_siwx_header(header)
-                    except Exception:  # noqa: BLE001 -- any malformed header is just refused
-                        return _refused(400, "invalid_sign_in", "unreadable SIGN-IN-WITH-X")
-                    valid = await validate_siwx_message(signed, origin)
-                    if not valid.is_valid:
-                        return _refused(401, "invalid_sign_in", str(valid.invalid_reason))
-                    if signed.uri != key_url or not signed.chain_id.startswith("eip155:"):
-                        return _refused(401, "invalid_sign_in", "wrong resource or chain")
-                    verified = await verify_siwx_signature(signed)
-                    if not verified.is_valid or not verified.payer:
-                        return _refused(401, "invalid_sign_in", str(verified.invalid_reason))
-                    if not ledger.use_nonce(signed.nonce):
-                        return _refused(401, "sign_in_replayed", "this sign-in was already used")
-                    workspace_id = ledger.wallet_workspace(verified.payer)
-                    if workspace_id is None:
-                        return _refused(
-                            404, "no_wallet_credits", "this wallet bought no credits without a key"
-                        )
-                    api_key = ledger.rotate_key(workspace_id)
-                    ledger.count_event(workspace_id, "wallet_key_recovered")
-                    return {
-                        "workspace_id": workspace_id,
-                        "wallet": verified.payer.lower(),
-                        "api_key": api_key,
-                        "api_key_notice": "Shown once; any earlier key for this workspace no "
-                        "longer works.",
-                        "credits_remaining": ledger.usage(workspace_id).credits_remaining,
-                    }
+            api_key = ledger.rotate_key(workspace_id)
+            ledger.count_event(workspace_id, "wallet_key_recovered")
+            return {
+                "workspace_id": workspace_id,
+                "wallet": verified.payer.lower(),
+                "api_key": api_key,
+                "api_key_notice": "Shown once; any earlier key for this workspace no "
+                "longer works.",
+                "credits_remaining": ledger.usage(workspace_id).credits_remaining,
+            }
 
     return app
 

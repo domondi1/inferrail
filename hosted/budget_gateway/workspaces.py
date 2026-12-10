@@ -251,6 +251,9 @@ class WorkspaceLedger:
             )
             return workspace_id, api_key
 
+    def count_wallet_workspaces(self) -> int:
+        return int(self._read("SELECT COUNT(*) FROM wallet_workspaces")[0][0])  # type: ignore[call-overload]
+
     def rotate_key(self, workspace_id: str) -> str:
         """A new key for the workspace; the old one stops working. Shown once."""
         api_key = KEY_PREFIX + secrets.token_urlsafe(32)
