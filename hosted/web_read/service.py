@@ -117,11 +117,10 @@ OUTPUT_SCHEMA: dict[str, Any] = {
 # It is also what the CDP Bazaar's task search ranks, so it opens with the task phrase agents
 # search for ("read a web page", "URL"). Richer wording lives in OpenAPI and the guides.
 DESCRIPTION = (
-    "Read a web page: any public URL or text-layer PDF as clean Markdown, with source "
-    "metadata and a content hash. Use it to quote, cite or check for changes. $0.002 per "
-    "delivered page. Robots refusals, bot checks and upstream failures (403, 404, 5xx) are "
-    "free. Recover a "
-    "matching paid request from the same payer within the recovery window."
+    "Read a web page or text-layer PDF by URL: URL to Markdown for AI agents. Returns clean "
+    "Markdown with title, authors, dates, language and a content hash, to extract website "
+    "content for research, quotes and citations. $0.002 per delivered page; robots refusals, "
+    "bot checks and upstream failures (403, 404, 5xx) are free."
 )
 # The longest offer description the CDP facilitator has accepted for a settled sale. Its schema
 # allows 500 (x402_contract.description_limit()); a test keeps every task under both.
