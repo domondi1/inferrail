@@ -265,6 +265,48 @@ def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | Non
     }
 
 
+def entitlement_note(
+    settings: Any, task: Any, credits: Any, payer: str | None
+) -> dict[str, Any] | None:
+    """What the wallet that just paid for this page already holds here, told only to that wallet
+    in its own paid answer: the credits of the workspace it bought without a key (keyless
+    bundle), so it can read on those instead of buying more. `payer` is the EIP-3009 `from` of a
+    payment the facilitator verified and that settled (an unsettled payment gets the 402 instead),
+    so only the wallet's owner can see it. Never in an unpaid 402, never for an address a caller
+    merely names, and never for a keyed workspace a wallet once topped up. Best effort: any
+    failure of the lookup leaves the paid answer exactly as it would have been."""
+    lookup = getattr(credits, "wallet_credits", None)
+    if not (getattr(task, "prepaid_offer", False) and callable(lookup) and payer):
+        return None
+    if not payer.startswith("0x"):
+        return None
+    try:
+        held = int(lookup(payer) or 0)
+    except Exception:  # noqa: BLE001 -- optional: the page was delivered and paid for
+        log.warning("entitlement lookup failed; paid answer unchanged", exc_info=True)
+        return None
+    per = credits_for(task, credits)
+    if held < per:
+        return None
+    from urllib.parse import urlsplit
+
+    url = urlsplit(settings.resource_url)
+    reads = f"{url.scheme}://{url.netloc}{settings.mount_prefix}/credits{task.path}"
+    recover = getattr(credits, "wallet_key_url", None)
+    return {
+        "credits_remaining": held,
+        "summary": f"This wallet already holds {held:,} prepaid credits here (enough for "
+        f"{held // per:,} {task.result_noun}s); you do not need to buy more while they last.",
+        "use_them": f"POST {reads} with 'Authorization: Bearer irw_...' (the key from your "
+        f"credit purchase): {per} credits per delivered {task.result_noun}, nothing for one "
+        "that isn't delivered, no further on-chain payment.",
+        **({"lost_key": f"Sign in with this same wallet at {recover} for a new key (shown "
+            "once; any earlier key stops working). Signing in costs nothing."}
+           if recover else {}),
+        "this_page": f"Paid per {task.result_noun} as you sent it; your credits were not used.",
+    }  # fmt: skip
+
+
 def bazaar_safe(value: Any) -> Any:
     """A schema or example as it may go in the 402's discovery extension: every JSON Schema
     `type` list becomes its first non-null type and every null value is dropped. Buyers echo the
@@ -2028,7 +2070,10 @@ def create_app(
             "price_usd": price_for(settings.price_usd, units),
             "request_id": body.request_id,
         }
-        if prepaid:
+        held = entitlement_note(settings, task, credits, ref[1] if ref else None)
+        if held:  # the payer already holds credits: say so instead of offering more
+            ledger.event("prepaid", "entitlement_paid_x402")  # a count only: no payer, no URL
+        elif prepaid:
             row["prepaid"] = prepaid
             ledger.event("prepaid", "offered_paid_x402")  # a count only: no payer, no URL
         if ref:
@@ -2037,6 +2082,8 @@ def create_app(
                 task.idem(body),
                 json.dumps(row) if settings.recovery_s else None,
             )  # fmt: skip
+        if held:  # not stored for recovery: a balance read later would be stale
+            row = {**row, "entitlement": held}
         return JSONResponse(row)
 
     @app.get("/v1/operator/rejections", include_in_schema=False)
