@@ -334,8 +334,11 @@ class HostedCredits:
         trial: int = 0,
         bundle: tuple[str, int] | None = None,
         keyless: bool = False,
+        wallet_key: bool = False,
     ) -> None:
         self._ledger = ledger
+        # Where a wallet that bought with no key signs in for a new key, while that is served.
+        self.wallet_key_url = f"POST {origin}{PREFIX}/v1/wallet/key" if wallet_key else None
         # Where a wallet that bought with no key gets a new key (keyless bundle sales on).
         self.keyless_recover = (
             f"POST {origin}{PREFIX}/v1/wallet/key" if keyless and bundle else None
@@ -368,6 +371,12 @@ class HostedCredits:
 
     def finish(self, ref: str, delivered: bool) -> None:
         self._ledger.finish_spend(ref, delivered)
+
+    def wallet_credits(self, address: str) -> int | None:
+        """Credits left in the workspace `address` bought without a key, or None if it has
+        none. Only Web Read's paid answer to that same, verified payer asks (entitlement note)."""
+        workspace_id = self._ledger.wallet_workspace(address)
+        return None if workspace_id is None else self._ledger.balance(workspace_id)
 
     def paid(self, workspace_id: str) -> bool:
         return self._ledger.has_paid_grant(workspace_id)
@@ -402,7 +411,7 @@ def read_credits_from_env(
     keyless = bool(getattr(hosted_settings, "x402_bundle_keyless", False))
     return HostedCredits(
         ledger, origin, units_per_result=per_page, card=card, trial=trial, bundle=bundle,
-        keyless=keyless,
+        keyless=keyless, wallet_key=bool(getattr(hosted_app.state, "wallet_key_recovery", False)),
     )
 
 

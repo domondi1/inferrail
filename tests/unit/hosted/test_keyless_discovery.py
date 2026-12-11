@@ -196,3 +196,25 @@ def test_the_emergency_stop_unlists_the_sign_in_it_closes(build):
         doc = c.get("/openapi.json").json()
         assert c.post(KEY_OP).status_code == 404
     assert KEY_OP not in doc["paths"] and "siwx" not in doc["components"]["securitySchemes"]
+
+
+def test_web_read_credits_report_only_a_keyless_wallets_own_workspace(build):
+    """The entitlement lookup Web Read's paid answer uses: credits of the workspace a wallet
+    bought with no key, None for any other wallet, and the sign-in route only while served."""
+    cohost, app, settings = build("wallet-credits", **KEYLESS)
+    hosted = next(r.app for r in app.routes if getattr(r, "path", "") == "/hosted")
+    credits = cohost.read_credits_from_env(hosted, settings, env={"READ_CREDITS": "1"})
+    assert credits.wallet_key_url == "POST http://testserver/hosted/v1/wallet/key"
+    ledger = hosted.state.ledger
+    wallet = "0x" + "ab" * 20
+    workspace, _ = ledger.wallet_workspace_for_purchase(wallet)
+    ledger.grant("x402", "bundle-w", workspace, 2000, 200)
+    assert credits.wallet_credits(wallet) == 2000
+    assert credits.wallet_credits(wallet.upper().replace("0X", "0x")) == 2000
+    keyed, _ = ledger.create_workspace()  # a keyed workspace some wallet topped up is not its own
+    ledger.grant("x402", "0x" + "cd" * 20 + ":n1", keyed, 1000, 100)
+    assert credits.wallet_credits("0x" + "cd" * 20) is None
+    _, app, settings = build("wallet-credits-off", **BUNDLE)
+    hosted = next(r.app for r in app.routes if getattr(r, "path", "") == "/hosted")
+    off = cohost.read_credits_from_env(hosted, settings, env={"READ_CREDITS": "1"})
+    assert off.wallet_key_url is None

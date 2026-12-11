@@ -275,3 +275,138 @@ def test_with_keyless_sales_the_note_skips_the_key_and_the_offer_is_unchanged(tm
         assert note[k] == before[k]  # still conditional: a wallet balance is not authorization
     assert [r.model_dump() for r in offer_a.accepts] == [r.model_dump() for r in offer_b.accepts]
     assert len(offer_a.accepts) == 1 and offer_a.accepts[0].amount == "2000"
+
+
+WALLET_KEY = "POST https://h.test/hosted/v1/wallet/key"
+
+
+class WalletCredits(KeylessCredits):
+    """Keyless credits that can say what a paying wallet already holds (cohost.HostedCredits)."""
+
+    wallet_key_url = WALLET_KEY
+
+    def wallet_credits(self, address):
+        workspace = self.ledger.wallet_workspace(address)
+        return None if workspace is None else self.ledger.balance(workspace)
+
+
+def _pay(c, account=None, url="https://site.test/p", headers=None):
+    from eth_account import Account
+
+    account = account or Account.create()
+    _, offer = _offer(c, url)
+    signed = sign_payment(offer, account)
+    assert signed.payload.accepted.amount == "2000"  # the per-page price, never the bundle's
+    return c.post("/v1/page", json={"url": url},
+                  headers={"PAYMENT-SIGNATURE": signed.header, **(headers or {})})  # fmt: skip
+
+
+def _wallet_with_credits(ledger, credits=2000):
+    from eth_account import Account
+
+    account = Account.create()
+    workspace, _ = ledger.wallet_workspace_for_purchase(account.address)
+    if credits:
+        ledger.grant("x402", f"{account.address.lower()}:bundle", workspace, credits, credits // 10)
+    return account, workspace
+
+
+def test_a_paying_wallet_that_already_holds_credits_is_told_so_instead_of_offered_more(
+    tmp_path, ledger
+):
+    c, fac = _app(tmp_path, WalletCredits(ledger))
+    account, workspace = _wallet_with_credits(ledger, 1998)
+    r = _pay(c, account)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "prepaid" not in body  # no offer to buy more while credits are held
+    held = body["entitlement"]
+    assert held["credits_remaining"] == 1998
+    assert held["summary"] == (
+        "This wallet already holds 1,998 prepaid credits here (enough for 999 pages); you do "
+        "not need to buy more while they last."
+    )
+    assert held["use_them"].startswith("POST http://testserver/credits/v1/page with")
+    assert WALLET_KEY in held["lost_key"] and "costs nothing" in held["lost_key"]
+    assert "credits were not used" in held["this_page"]
+    # The page was paid at its own price, settled once, and the credits were not touched.
+    assert body["receipt"]["price_usd"] == "0.002" and len(fac.calls_to("settle")) == 1
+    assert ledger.balance(workspace) == 1998
+
+
+def test_no_other_wallet_and_no_unpaid_402_ever_sees_a_balance(tmp_path, ledger):
+    c, _ = _app(tmp_path, WalletCredits(ledger))
+    owner, _ = _wallet_with_credits(ledger)
+    unpaid, _ = _offer(c)
+    assert "entitlement" not in unpaid.json() and "2,000" not in unpaid.text.replace(
+        "2,000 credits", ""
+    )
+    # Another wallet pays, naming the owner's address every way a caller could: still the offer.
+    named = {"x-wallet": owner.address, "x-payer": owner.address}
+    other = _pay(c, headers=named)
+    assert other.status_code == 200
+    assert "entitlement" not in other.json() and "prepaid" in other.json()
+
+
+def test_a_keyed_workspace_a_wallet_topped_up_is_never_reported_to_that_wallet(tmp_path, ledger):
+    from eth_account import Account
+
+    c, _ = _app(tmp_path, WalletCredits(ledger))
+    account = Account.create()
+    workspace, _ = ledger.create_workspace()
+    ledger.grant("x402", f"{account.address.lower()}:n1", workspace, 2000, 200)
+    r = _pay(c, account)
+    assert r.status_code == 200 and "entitlement" not in r.json() and "prepaid" in r.json()
+
+
+@pytest.mark.parametrize("left", [0, 1])
+def test_fewer_credits_than_a_page_costs_get_the_usual_offer(tmp_path, ledger, left):
+    c, _ = _app(tmp_path, WalletCredits(ledger))
+    account, _ = _wallet_with_credits(ledger, left)
+    r = _pay(c, account)
+    assert r.status_code == 200 and "entitlement" not in r.json()
+    assert r.json()["prepaid"]["summary"] == SUMMARY
+
+
+def test_a_failing_lookup_never_breaks_a_paid_page(tmp_path, ledger):
+    class Broken(WalletCredits):
+        def wallet_credits(self, address):
+            raise RuntimeError("ledger unavailable")
+
+    c, fac = _app(tmp_path, Broken(ledger))
+    r = _pay(c)
+    assert r.status_code == 200, r.text
+    assert r.json()["title"] == "Agent payments" and r.json()["prepaid"]["summary"] == SUMMARY
+    assert "entitlement" not in r.json() and len(fac.calls_to("settle")) == 1
+
+
+def test_an_unsettled_payment_discloses_nothing(tmp_path, ledger):
+    c, _ = _app(
+        tmp_path, WalletCredits(ledger), fac=FakeFacilitator(settle_outcomes=[settle_failure()])
+    )
+    account, _ = _wallet_with_credits(ledger)
+    r = _pay(c, account)
+    assert r.status_code == 402
+    assert "entitlement" not in r.text and "1,000" not in r.text.replace("1,000 supported", "")
+
+
+def test_without_the_sign_in_route_no_recovery_is_promised(tmp_path, ledger):
+    class NoSignIn(WalletCredits):
+        wallet_key_url = None
+
+    c, _ = _app(tmp_path, NoSignIn(ledger))
+    account, _ = _wallet_with_credits(ledger)
+    held = _pay(c, account).json()["entitlement"]
+    assert "lost_key" not in held and held["credits_remaining"] == 2000
+
+
+def test_the_entitlement_is_counted_without_the_payer_and_not_stored_for_recovery(
+    tmp_path, ledger
+):
+    c, _ = _app(tmp_path, WalletCredits(ledger))
+    account, _ = _wallet_with_credits(ledger)
+    assert "entitlement" in _pay(c, account).json()
+    events = c.get("/v1/operator/stats", headers={"authorization": "Bearer op"}).json()["events"]
+    assert events["prepaid:entitlement_paid_x402"] == 1
+    assert "prepaid:offered_paid_x402" not in events
+    assert not any("0x" in k for k in events)
