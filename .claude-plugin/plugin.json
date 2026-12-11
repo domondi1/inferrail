@@ -1,6 +1,6 @@
 {
   "name": "inferrail",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Pay-per-call tools for agents, charged only on delivery: read web pages as markdown with metadata, check package versions for known vulnerabilities, look up a domain's DNS, SPF/DMARC and registration ($0.002 per delivered result), and look up a Base address's historical x402 payment profile ($0.01), paid from your agent's own USDC wallet (AgentCash or any x402/MPP client) or from an Inferrail API key with prepaid credits (by card, or $2 of USDC on Base for 1,000 Web Read pages when your user authorizes it).",
   "author": {
     "name": "Inferrail"

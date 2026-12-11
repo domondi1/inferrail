@@ -72,9 +72,14 @@ card checkout yourself). GET alone creates no key and initiates no payment.
    USDC alternative: POST /hosted/v1/credits/x402, $1 = 1,000 credits, with workspace key and
    an authorized x402 client. Live pack terms: https://inferrail-cost-gateway.onrender.com/hosted/pricing
    Optional USDC bundle: POST /hosted/v1/credits/x402/bundle, $2 = 2,000 credits (1,000 delivered
-   Web Read pages), same key and $0.001 credits. Retrieve up to 1,000 supported public webpages or
+   Web Read pages), same $0.001 credits. Retrieve up to 1,000 supported public webpages or
    documents for $2 in retrieval costs. Individual reads remain available at $0.002. Buy it only if
    your spending policy allows a $2 payment (x402 SDKs refuse payments over $1 by default).
+   While the offer's description says "No key needed" (else send a key): a wallet that signs
+   for itself pays with no key and the answer carries api_key, shown once.
+   Lost it? POST /hosted/v1/wallet/key returns a sign-in-with-x challenge (no payment); sign it
+   with the paying wallet for a new key. A smart-contract wallet sends its workspace key; a key
+   sent always gets the credits.
 3. POST https://inferrail-cost-gateway.onrender.com/read/credits/v1/page with Authorization:
    Bearer <key> (or x-api-key) and {"url":"https://example.com/","request_id":"source-1"}.
    2 credits per delivered page/PDF. 401 workspace_key_required for missing/invalid key;

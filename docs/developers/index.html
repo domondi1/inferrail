@@ -191,7 +191,11 @@ export INFERRAIL_API_KEY</code></pre>
        <code>
         POST /hosted/v1/credits/x402/bundle
        </code>
-       buys 2,000 credits for $2 in one payment (1,000 delivered pages); single reads stay $0.002.
+       buys 2,000 credits for $2 in one payment (1,000 delivered pages); single reads stay $0.002. While the live offer says "No key needed", a wallet that signs for itself needs no key: the answer includes one, and signing in with the same wallet at
+       <code>
+        POST /hosted/v1/wallet/key
+       </code>
+       recovers it without payment. A smart-contract wallet sends a workspace key.
       </p>
      </article>
      <article>

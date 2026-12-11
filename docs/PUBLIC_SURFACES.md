@@ -27,6 +27,18 @@ canonical URLs, inventory evidence and essential payment/discovery consistency. 
 does not depend on live services or assert that static documentation proves deployment.
 The optional live mode sends no credentials and cannot authorize a purchase.
 
+## Verification: 2026-12-10
+
+- Keyless bundle live: the unpaid 402 of `POST /hosted/v1/credits/x402/bundle` is the same one
+  x402 offer of $2.00 (2,000 credits) on Base, and its description now says no key is needed
+  from a wallet that signs for itself (smart-contract wallets send a key).
+- `POST /hosted/v1/wallet/key` answers 402 with a sign-in-with-x challenge and no payment offer
+  (`accepts: []`); a sign-in for another domain or URI, an expired, replayed or wrongly signed
+  one, and one from a wallet that bought nothing are all refused, none returns a key.
+- Unchanged in the same probe: the $1 pack; Web Read $0.002 (x402 plus two Tempo MPP
+  challenges); Robust Read $0.009; Package Check, Domain Check, Finder $0.002; Address
+  Intelligence $0.01; Web Read credits route 401. No purchase was made.
+
 ## Verification: 2026-12-09
 
 - Optional USDC bundle live: `POST /hosted/v1/credits/x402/bundle` answers 402 with one x402
