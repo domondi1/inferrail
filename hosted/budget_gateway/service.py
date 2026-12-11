@@ -496,7 +496,24 @@ def _agent_guide(p: dict[str, Any], settings: Settings) -> str:
     else:
         buy = "- Credit purchases are not open on this deployment yet.\n"
     bundle = p["credits"].get("x402_bundle")
-    if bundle:
+    if bundle and bundle.get("key_needed") is False:
+        buy += (
+            f"- Optional bundle: POST {bundle['url']} the same way, with no key needed: "
+            f"${bundle['price_usd']} in one payment for {bundle['credits']:,} credits "
+            f"({bundle['credits'] // 2:,} Web Read pages at 2 credits each). Same $0.001 a "
+            "credit; every per-request price is unchanged; buy a bundle only if your spending "
+            f"policy allows a ${bundle['price_usd']} payment.\n"
+            "  - With no key, from a wallet that signs for itself: the answer carries api_key, "
+            "a key for these credits, shown once: store it. Paying again from the same wallet "
+            "adds to the same credits.\n"
+            f"  - Lost the key, or the answer? Don't pay again: {bundle['key_recovery']} with "
+            "no header returns a sign-in-with-x challenge (no payment); sign it with the paying "
+            "wallet for a new key, then read purchases in GET "
+            f"{base}/v1/workspace/ledger as above.\n"
+            "  - A smart-contract wallet is refused with no key (409, nothing charged): send "
+            "your workspace key. A key sent always gets the credits.\n"
+        )
+    elif bundle:
         buy += (
             f"- Optional bundle: POST {bundle['url']} with your workspace key, the same way: "
             f"${bundle['price_usd']} in one payment for {bundle['credits']:,} credits "
@@ -667,6 +684,14 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "note": "Optional. Every per-request price is unchanged; a bundle only "
                     "prepays the same credits in one payment.",
                 }
+                if settings.x402_bundle_keyless:
+                    rails["x402_bundle"].update(
+                        key_needed=False,
+                        key_needed_note="Pay with no key from a wallet that signs for itself: "
+                        "the answer carries a key for the credits, shown once. A smart-contract "
+                        "wallet sends a workspace key. A key sent gets the credits.",
+                        key_recovery=f"POST {settings.public_base_url}/v1/wallet/key",
+                    )  # fmt: skip
         if settings.stripe:
             rails["card"] = {
                 "endpoint": f"POST {settings.mount_prefix}/v1/credits/checkout",
@@ -1455,9 +1480,11 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "reconciliation; do not pay again.",
                 }
 
-    if not settings.wallet_key_recovery_off and (
+    # Whether POST /v1/wallet/key is served: catalogs list it exactly when it is (cohost).
+    app.state.wallet_key_recovery = not settings.wallet_key_recovery_off and (
         settings.x402_bundle_keyless or ledger.count_wallet_workspaces() > 0
-    ):
+    )
+    if app.state.wallet_key_recovery:
         # Recovery serves buyers who already paid: it stays while any wallet-bound workspace
         # exists, whether or not keyless sales, the bundle or x402 itself are still on sale.
         from x402.extensions.sign_in_with_x import (

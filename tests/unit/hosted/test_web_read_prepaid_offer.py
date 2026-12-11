@@ -244,3 +244,34 @@ def test_the_funnel_counts_offers_and_depletion_and_records_nothing_about_the_bu
                  headers={"PAYMENT-SIGNATURE": sign_payment(offer).header})  # fmt: skip
     none = without.get("/v1/operator/stats", headers={"authorization": "Bearer op"}).json()
     assert not any(k.startswith("prepaid:") for k in none["events"])
+
+
+class KeylessCredits(Credits):
+    """The same credits with keyless bundle sales on: a wallet buys with no key first."""
+
+    keyless_recover = "POST https://h.test/hosted/v1/wallet/key"
+
+
+def test_with_keyless_sales_the_note_skips_the_key_and_the_offer_is_unchanged(tmp_path, ledger):
+    keyless, _ = _app(tmp_path / "a", KeylessCredits(ledger))
+    keyed, _ = _app(tmp_path / "b", Credits(ledger))
+    a, offer_a = _offer(keyless)
+    b, offer_b = _offer(keyed)
+    note, before = a.json()["prepaid"], b.json()["prepaid"]
+    assert note["buy"] == (
+        "POST https://h.test/hosted/v1/credits/x402/bundle (USDC on Base, 2,000 credits = $2.00 "
+        "in one payment) from your wallet with no key: the answer includes an API key for the "
+        "credits, shown once (lost it? sign in with the same wallet at POST "
+        "https://h.test/hosted/v1/wallet/key). A smart-contract wallet sends a workspace key as "
+        "'Authorization: Bearer irw_...' (a new key: POST https://h.test/hosted/v1/workspaces)"
+    )
+    # Without keyless sales the note is exactly what it was.
+    assert before["buy"] == (
+        "POST https://h.test/hosted/v1/credits/x402/bundle (USDC on Base, 2,000 credits = $2.00 "
+        "in one payment), with a workspace key as 'Authorization: Bearer irw_...' (a new key: "
+        "POST https://h.test/hosted/v1/workspaces)"
+    )
+    for k in ("summary", "then", "only_if"):
+        assert note[k] == before[k]  # still conditional: a wallet balance is not authorization
+    assert [r.model_dump() for r in offer_a.accepts] == [r.model_dump() for r in offer_b.accepts]
+    assert len(offer_a.accepts) == 1 and offer_a.accepts[0].amount == "2000"
