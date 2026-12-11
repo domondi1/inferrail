@@ -136,7 +136,10 @@ Do not put keys in URLs, source control, browser application code or analytics.
   Read-only gateway entry is separate.
 - Agent skills: npx skills add domondi1/inferrail. Claude Code plugin:
   /plugin install inferrail --marketplace domondi1/inferrail. Skills describe authorized
-  wallet use; installation does not create/fund a wallet. Directory integration is not endorsement.
+  wallet use and, with no wallet, an API key the agent creates itself with no wallet or person
+  (eligible free trial credits while offered). More credits can be bought autonomously from an
+  authorized, compatible USDC wallet; without a wallet, card checkout requires a person.
+  Installation creates no key or wallet and funds nothing. Directory integration is not endorsement.
 - Recurring workflows: https://github.com/domondi1/inferrail/tree/main/examples/web_read
   CI package checks: https://github.com/domondi1/inferrail/tree/main/actions/package-check
 - Apify: ten verified public pay-per-event Actors, separate billing and inputs from native
