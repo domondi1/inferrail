@@ -63,8 +63,9 @@ def test_a_bundle_read_on_the_credits_route_is_recognized_as_it_is_delivered(mod
         "credits_consumed": 200,
         "credits_unconsumed": 1800,
         "buying_workspaces_that_consumed_credits": 1,
-        "keyless_purchases_settled": 0,
+        "settled_purchases_into_keyless_workspaces": 0,
         "keyless_purchases_signed": 0,
+        "keyed_purchases_signed_into_keyless_workspaces": 0,
         "keyless_workspaces": 0,
         "wallet_key_recoveries": 0,
     }
@@ -104,8 +105,12 @@ def test_keyless_purchases_and_recoveries_are_counted_and_test_wallets_left_out(
     ledger.grant("x402", "0x" + "b" * 40 + ":0x2", t, 2000, 200)
     keyed, _ = ledger.create_workspace()
     ledger.grant("x402", "0xc:0x3", keyed, 2000, 200)
+    # A later purchase sent with the keyless workspace's key: settled into it, but keyed.
+    ledger.count_event(w, "x402_bundle_recorded")
+    ledger.grant("x402", "0x" + "a" * 40 + ":0x4", w, 2000, 200)
     p = report.build(ledger, exclude_wallets={"0x" + "b" * 40: "test"})["prepaid_credits"]
-    assert p["keyless_purchases_settled"] == 1  # the keyed and the test purchase are not
+    assert p["settled_purchases_into_keyless_workspaces"] == 2  # not the keyed-workspace one
+    assert p["keyed_purchases_signed_into_keyless_workspaces"] == 1
     assert p["keyless_purchases_signed"] == 1 and p["wallet_key_recoveries"] == 1
     assert p["keyless_workspaces"] == 1
-    assert p["credits_sold"] == 4000  # the test wallet's purchase is excluded
+    assert p["credits_sold"] == 6000  # the test wallet's purchase is excluded

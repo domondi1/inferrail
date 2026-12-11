@@ -321,9 +321,16 @@ def build(
             "credits_unconsumed": sum(max(n, 0) for n in net_runs.values())
             - sum(consumed_by.values()),
             "buying_workspaces_that_consumed_credits": sum(1 for n in consumed_by.values() if n),
-            # Bought with no key (the paying wallet's own workspace).
-            "keyless_purchases_settled": sum(1 for g in ext_grants if g[2] in wallet_bound),
+            # Settled purchases into workspaces created by a keyless purchase. A later purchase
+            # sent with that workspace's key lands there too: the ledger can't tell a settled
+            # grant's path apart, so the signed counts below split keyless from keyed.
+            "settled_purchases_into_keyless_workspaces": sum(
+                1 for g in ext_grants if g[2] in wallet_bound
+            ),
             "keyless_purchases_signed": sum(ev["x402_bundle_keyless_recorded"].values()),
+            "keyed_purchases_signed_into_keyless_workspaces": sum(
+                n for w, n in ev["x402_bundle_recorded"].items() if w in wallet_bound
+            ),
             "keyless_workspaces": len(wallet_bound & external),
             "wallet_key_recoveries": sum(ev["wallet_key_recovered"].values()),
         },
