@@ -8,8 +8,10 @@ otherwise, and the excluded totals are reported separately so nothing disappears
 
 **Accounting rule.**
 - A credit purchase is cash received in advance, not revenue.
-- Revenue is recognized when a prepaid credit is consumed by a billed run, at that workspace's
-  average net price per credit.
+- Revenue is recognized when a prepaid credit is consumed by a billed run or by a delivered
+  credits-route result (a Web Read page, a check or a lookup), at that workspace's average net
+  price per credit. A workspace's first credits spent are counted against its free trial
+  credits, so trial use is never recognized as revenue.
 - Unconsumed credits are deferred revenue: a liability, valued conservatively at the highest
   price per run the workspace paid.
 - Contribution margin is only computed when costs are supplied. Unknown costs are reported as
@@ -119,6 +121,7 @@ def build(
             "GROUP BY workspace_id",
         )
         events = _table(ledger, "SELECT workspace_id, kind, count FROM usage_events")
+        wallets_ws = _table(ledger, "SELECT address, workspace_id FROM wallet_workspaces")
         outstanding_all = ledger.outstanding_liability_cents()
 
     def payer(source: str, ref: str) -> str | None:
@@ -127,6 +130,8 @@ def build(
     def excluded_grant(source: str, ref: str, ws: str) -> bool:
         return ws in ex_ws or (payer(source, ref) or "") in ex_wallet
 
+    # Workspaces bought with no key (bound to the paying wallet); excluded wallets left out.
+    wallet_bound = {str(w) for a, w in wallets_ws if str(a).lower() not in ex_wallet}
     created = {str(w): float(t) for w, t in workspaces}
     external = {w for w in created if w not in ex_ws}
 
@@ -208,10 +213,14 @@ def build(
         net_cents[ws] -= int(cents)
     recognized = Fraction(0)
     deferred = Fraction(0)
+    consumed_by: dict[str, int] = {}
     for ws in net_runs:
         if net_runs[ws] <= 0:
             continue
-        consumed = min(paid_billed.get(ws, 0), net_runs[ws])
+        # Paid credits used: billed runs plus delivered credits-route results beyond the trial.
+        paid_spent = max(0, spent_by.get(ws, 0) - trial_by.get(ws, 0))
+        consumed = min(paid_billed.get(ws, 0) + paid_spent, net_runs[ws])
+        consumed_by[ws] = consumed
         recognized += Fraction(consumed * net_cents[ws], net_runs[ws])
         deferred += (net_runs[ws] - consumed) * max_price[ws]
     pending_cents = sum(int(p[3]) for p in ext_pending if p[5] == "pending")
@@ -305,6 +314,25 @@ def build(
                 "wallets": {w: n for w, n in sorted(wallets.items()) if n >= 2},
                 "workspaces": {w: n for w, n in sorted(buyers.items()) if n >= 2},
             },
+        },
+        "prepaid_credits": {
+            "credits_sold": sum(max(n, 0) for n in net_runs.values()),
+            "credits_consumed": sum(consumed_by.values()),
+            "credits_unconsumed": sum(max(n, 0) for n in net_runs.values())
+            - sum(consumed_by.values()),
+            "buying_workspaces_that_consumed_credits": sum(1 for n in consumed_by.values() if n),
+            # Settled purchases into workspaces created by a keyless purchase. A later purchase
+            # sent with that workspace's key lands there too: the ledger can't tell a settled
+            # grant's path apart, so the signed counts below split keyless from keyed.
+            "settled_purchases_into_keyless_workspaces": sum(
+                1 for g in ext_grants if g[2] in wallet_bound
+            ),
+            "keyless_purchases_signed": sum(ev["x402_bundle_keyless_recorded"].values()),
+            "keyed_purchases_signed_into_keyless_workspaces": sum(
+                n for w, n in ev["x402_bundle_recorded"].items() if w in wallet_bound
+            ),
+            "keyless_workspaces": len(wallet_bound & external),
+            "wallet_key_recoveries": sum(ev["wallet_key_recovered"].values()),
         },
         "money_cents": {
             "gross_sales": gross,
