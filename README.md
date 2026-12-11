@@ -235,8 +235,11 @@ npx skills add domondi1/inferrail
 Claude Code plugin: `/plugin install inferrail --marketplace domondi1/inferrail`.
 Update with `npx skills update`, or `/plugin marketplace update inferrail` then
 `/plugin update inferrail@inferrail`. These are public integration paths, not platform
-endorsements or evidence of customer adoption. Skills use authorized wallets;
-[paid MCP](#sdk-and-paid-execution-mcp) is the prepaid Web Read path.
+endorsements or evidence of customer adoption. Skills use an authorized wallet or, with no
+wallet, an API key the agent creates itself (eligible free trial credits while offered). More
+credits can be bought autonomously from an authorized, compatible USDC wallet; without a
+wallet, card checkout requires a person. [Paid MCP](#sdk-and-paid-execution-mcp) is the
+prepaid Web Read path.
 [Package checks in CI](actions/package-check/README.md) require a wallet and spending cap.
 
 ## Apify marketplace tools

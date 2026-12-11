@@ -1,6 +1,6 @@
 ---
 name: inferrail-domain-check
-description: Look up a domain's DNS records (A, AAAA, CNAME, MX, NS, TXT, SOA, CAA), SPF and DMARC email policies, and registration (registrar, status, created and expiry dates, domain age, nameservers, DNSSEC) for $0.002 per lookup, paid from a wallet your agent already has (AgentCash or any MPP or x402 client). Use before trusting a link, sender or counterparty, when setting up or debugging DNS or email, or when checking who registered a name and when; a resolver outage is never charged.
+description: Look up a domain's DNS records (A, AAAA, CNAME, MX, NS, TXT, SOA, CAA), SPF and DMARC email policies, and registration (registrar, status, created and expiry dates, domain age, nameservers, DNSSEC) for $0.002 per lookup, paid from a wallet your agent already has (AgentCash or any MPP or x402 client) or, with no wallet, from an Inferrail API key it can create itself. Use before trusting a link, sender or counterparty, when setting up or debugging DNS or email, or when checking who registered a name and when; a resolver outage is never charged.
 ---
 
 # Inferrail Domain Check
@@ -51,13 +51,27 @@ identity). To list every Inferrail service in your agent's paid tools once, run
 
 ## Paying with an API key (no wallet)
 
-If your user would rather pay by card than hold USDC, use an Inferrail API key. Prepaid credits
-cost $0.001 each; this costs 2 credits ($0.002) per delivered lookup, and nothing when it can't be delivered.
+For an agent with no USDC wallet, or a user who would rather pay by card than hold USDC. Prepaid
+credits cost $0.001 each; this costs 2 credits ($0.002) per delivered lookup, and nothing when it
+can't be delivered. The same key and credits also pay for Inferrail's Web Read, Package Check and
+Address Check. Creating an API key and using eligible trial credits requires no wallet or human
+intervention. Additional credits can be purchased autonomously using an authorized, compatible USDC
+wallet. Without a wallet, purchasing additional credits through card checkout requires a person.
 
-1. **Ask your user for the key** (`INFERRAIL_API_KEY`, it starts with `irw_`). If they don't have
-   one, send them to https://inferrail-cost-gateway.onrender.com/hosted/v1/start: a person creates a key there and pays once by card
-   ($10 buys 10,000 credits). Never create or fund an account yourself.
-2. Call the same service on its credits route:
+1. **Use the key you have.** If your user gave you one (`INFERRAIL_API_KEY`, it starts with
+   `irw_`), use it and don't create another: credits live on a key.
+2. **No key? Create one yourself.** It's free and needs no account, card, wallet or person:
+
+   ```bash
+   curl -sS -X POST https://inferrail-cost-gateway.onrender.com/hosted/v1/workspaces
+   ```
+
+   The `api_key` is shown once: store it where your user can find it (their secret store, or a
+   file only they can read), tell them where, and never print it in logs, commit it or put it
+   in a URL. If the answer has `trial_credits`, the key holds that many free credits: use them.
+   If it doesn't, the key holds none (no trial is running, or this network address or today's
+   trial allowance already had one) and needs credits before it can look up a domain.
+3. Call the same service on its credits route:
 
 ```bash
 curl -sS -X POST https://inferrail-cost-gateway.onrender.com/domain/credits/v1/lookup \
@@ -66,9 +80,18 @@ curl -sS -X POST https://inferrail-cost-gateway.onrender.com/domain/credits/v1/l
   -d '{"domain": "example.com", "request_id": "<unique id>"}'
 ```
 
-A `402` with `insufficient_credits` means the balance is too low: stop and tell your user (the
-response says how to top up). A retry with the same `request_id` returns the delivered result
-without a second charge.
+A `402` with `insufficient_credits` means the key's credits are used up (nothing was charged).
+Buy more only if your user authorized it:
+
+- By card, a person pays: `POST https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/checkout`
+  with the key returns a `checkout_url`. Give it to your user ($10 buys 10,000 credits); the
+  credits go on the same key once the card payment is confirmed. Card checkout is always done
+  by a person, never by you.
+- From a wallet with USDC on Base: `top_up` in the 402 lists the $1 and $2 credit purchases,
+  which go on the same key. Otherwise pay per call from your wallet as above.
+- With neither, stop and tell your user. Keep the key: credits bought later go on it.
+
+A retry with the same `request_id` returns the delivered result without a second charge.
 
 ## How to call it
 

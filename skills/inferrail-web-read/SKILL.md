@@ -1,12 +1,13 @@
 ---
 name: inferrail-web-read
-description: Read public web pages as clean markdown with each page's own metadata (description, canonical URL, authors, published and modified dates, language), one URL for $0.002 or up to 10 URLs in one call at $0.002 per page, paid in USDC from a wallet your agent already has (AgentCash or any x402/MPP client), or from prepaid credits when your user has authorized it ($2 of USDC on Base buys 1,000 pages). Use when a task needs the text of an article, docs page, changelog or product page, or evidence from several sources; a page that can't be read (blocked, missing, bot check, JavaScript-only) is never charged, and a retry never pays twice.
+description: Read public web pages as clean markdown with each page's own metadata (description, canonical URL, authors, published and modified dates, language), one URL for $0.002 or up to 10 URLs in one call at $0.002 per page, paid in USDC from a wallet your agent already has (AgentCash or any x402/MPP client), from prepaid credits when your user has authorized it ($2 of USDC on Base buys 1,000 pages), or with no wallet from an Inferrail API key your agent can create itself. Use when a task needs the text of an article, docs page, changelog or product page, or evidence from several sources; a page that can't be read (blocked, missing, bot check, JavaScript-only) is never charged, and a retry never pays twice.
 ---
 
 # Inferrail Web Read
 
 One public web page as clean markdown, $0.002 per delivered page, or up to 10 in one call. No
-account, no API key: your agent pays per page from its own wallet.
+account: your agent pays per page from its own wallet, or, with no wallet, from an API key it
+creates itself ("Paying with an API key" below).
 
 Reading many pages? Retrieve up to 1,000 supported public webpages or documents for $2 in
 retrieval costs. Individual reads remain available at $0.002. Same price per page either way;
@@ -21,9 +22,16 @@ see "Choosing how to pay" below.
 ## When another tool is better
 
 If your environment already has a free web fetch tool that returns what you need, use it.
-Web Read is worth paying for when you have none (many agent runtimes don't), when you need
-clean markdown plus the page's declared metadata in one predictable JSON shape, or when you
-want several pages in one call. It reads pages without running JavaScript and honours
+Web Read is worth paying for when you have none (many agent runtimes don't), or when you need
+what a plain fetch doesn't return:
+
+- clean markdown plus the page's declared metadata (dates, authors, canonical URL) in one
+  predictable JSON shape, with a `content_sha256` of the text you received;
+- the text layer of a public PDF (first 50 pages);
+- several pages in one call;
+- a refused page that costs nothing, and a retry that never pays twice.
+
+It reads pages without running JavaScript and honours
 robots.txt, so it can't read pages that need a browser or that block crawlers; those are
 refused and never charged.
 
@@ -63,6 +71,10 @@ Go down this list and take the first that fits:
    affordable on Base or paid by your client as it is set up.
 5. **Otherwise pay per page** from your wallet, as below. Don't stop to ask your user when an
    authorized $0.002 payment works; a bundle you couldn't buy is never a reason not to read.
+6. **No wallet, or none you may pay from:** use an API key ("Paying with an API key" below).
+   You can create one yourself, free, and a new key may carry free trial credits. More
+   credits can be bought autonomously from an authorized, compatible USDC wallet; without a
+   wallet, a card checkout needs a person.
 
 **Buying credits** (USDC on Base, from an AgentCash wallet your user already approved: see
 the first step of the next section). If you already hold a key, send it ("With a key" below):
@@ -151,15 +163,33 @@ identity). To list every Inferrail service in your agent's paid tools once, run
 
 ## Paying with an API key (no wallet)
 
-If your user would rather pay by card than hold USDC, use an Inferrail API key. Prepaid credits
-cost $0.001 each; this costs 2 credits ($0.002) per delivered page, and nothing when it can't be delivered.
+For an agent with no USDC wallet, or a user who would rather pay by card than hold USDC. Prepaid
+credits cost $0.001 each; this costs 2 credits ($0.002) per delivered page, and nothing when it
+can't be delivered. The same key and credits also pay for Inferrail's Package Check, Domain Check
+and Address Check. Creating an API key and using eligible trial credits requires no wallet or human
+intervention. Additional credits can be purchased autonomously using an authorized, compatible USDC
+wallet. Without a wallet, purchasing additional credits through card checkout requires a person.
 
-1. **Ask your user for the key** (`INFERRAIL_API_KEY`, it starts with `irw_`). If they don't have
-   one, send them to https://inferrail-cost-gateway.onrender.com/hosted/v1/start: a person creates a key there and pays once by card
-   ($10 buys 10,000 credits). Card checkout is always done by a person. Create or fund a key
-   yourself only to buy USDC credits as "Choosing how to pay" allows, never beyond what your
-   user authorized.
-2. Call the same service on its credits route:
+1. **Use the key you have.** If your user gave you one (`INFERRAIL_API_KEY`, it starts with
+   `irw_`), use it and don't create another: credits live on a key.
+2. **No key? Create one yourself.** It's free and needs no account, card, wallet or person:
+
+   ```bash
+   curl -sS -X POST https://inferrail-cost-gateway.onrender.com/hosted/v1/workspaces
+   ```
+
+   The `api_key` is shown once: store it where your user can find it (their secret store, or a
+   file only they can read), tell them where, and never print it in logs, commit it or put it
+   in a URL. If the answer has `trial_credits`, the key holds that many free credits: use them.
+   If it doesn't, the key holds none (no trial is running, or this network address or today's
+   trial allowance already had one) and needs credits before it can read.
+3. Check what the key holds (`credits_remaining`):
+
+   ```bash
+   curl -sS https://inferrail-cost-gateway.onrender.com/hosted/v1/workspace \
+     -H "Authorization: Bearer $INFERRAIL_API_KEY" -H "X-Inferrail-Source: skill"
+   ```
+4. Call the same service on its credits route:
 
 ```bash
 curl -sS -X POST https://inferrail-cost-gateway.onrender.com/read/credits/v1/page \
@@ -177,6 +207,10 @@ credits used up. Don't retry the credits route; go back to "Choosing how to pay"
 - Buy more only if your authorization still covers another purchase. A $2 prepaid allowance is
   spent by the bundle it bought, and a wallet that can afford another bundle is not permission
   to buy one.
+- By card, a person pays: `POST https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/checkout`
+  with the key returns a `checkout_url`. Give it to your user ($10 buys 10,000 credits); the
+  credits go on the same key once the card payment is confirmed. Card checkout is always done
+  by a person, never by you.
 - Otherwise pay per page from your wallet with no key (`or_pay_per_result` says where), or tell
   your user if you have no wallet. Keep the key: credits bought later go on the same key.
 

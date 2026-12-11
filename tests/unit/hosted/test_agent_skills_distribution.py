@@ -89,6 +89,39 @@ def test_an_untested_wallet_is_labelled_the_same_way_and_not_claimed(path):
     assert "we haven't tested that one with this endpoint" in text
 
 
+@pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
+def test_each_skill_gives_an_agent_with_no_wallet_a_key_it_can_create(path):
+    # An agent with no wallet creates a free key itself (the fields it reads are the ones
+    # test_trial_credits.py and test_budget_gateway.py pin); a key its user gave it comes first,
+    # and a card purchase is always left to a person.
+    assert "API key" in _front(path)["description"]
+    section = path.read_text().split("## Paying with an API key (no wallet)")[1].split("\n## ")[0]
+    flat = " ".join(section.split())
+    create = "curl -sS -X POST https://inferrail-cost-gateway.onrender.com/hosted/v1/workspaces"
+    assert flat.index("Use the key you have") < flat.index(create)
+    assert "shown once" in flat and "never print it in logs" in flat and "`trial_credits`" in flat
+    assert "/hosted/v1/credits/checkout" in flat and "`checkout_url`" in flat
+    assert "Card checkout is always done by a person, never by you" in flat
+    # Key and trial need no wallet or person; more credits are autonomous from an authorized
+    # wallet, and only the walletless card checkout needs a person.
+    assert ("Creating an API key and using eligible trial credits requires no wallet or human "
+            "intervention. Additional credits can be purchased autonomously using an authorized, "
+            "compatible USDC wallet. Without a wallet, purchasing additional credits through card "
+            "checkout requires a person.") in flat
+    assert "only if your user authorized" in flat or "only if your authorization" in flat
+
+
+def test_the_web_read_wallet_order_is_unchanged_and_the_key_path_comes_last():
+    # Entitlements first, then authorized prepaid, then $0.002 per page; the no-wallet key path
+    # is the last step, so an agent that can pay per page is never sent to the trial instead.
+    text = (ROOT / "skills" / "inferrail-web-read" / "SKILL.md").read_text()
+    steps = text.split("## Choosing how to pay")[1].split("**Buying credits**")[0]
+    order = ["1. **Credits you already have.**", "2. **A purchase that may still settle",
+             "3. **The $2 bundle", "4. **The $1 pack", "5. **Otherwise pay per page**",
+             "6. **No wallet, or none you may pay from:**"]  # fmt: skip
+    assert [steps.index(s) for s in order] == sorted(steps.index(s) for s in order)
+
+
 def test_the_plugin_and_marketplace_manifests_agree():
     plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
     market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
