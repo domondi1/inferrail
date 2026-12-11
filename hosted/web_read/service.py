@@ -238,12 +238,25 @@ def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | Non
     per = credits_for(task, credits)
     url = urlsplit(settings.resource_url)
     reads = f"{url.scheme}://{url.netloc}{settings.mount_prefix}/credits{task.path}"
+    new_key = f"(a new key: {top_up.get('create_key', 'see the pricing page')})"
+    recover = getattr(credits, "keyless_recover", None)
+    if recover:  # keyless sales on: the paying wallet needs no key first
+        buy = (
+            f"{top_up['x402_bundle']} from your wallet with no key: the answer includes an "
+            f"API key for the credits, shown once (lost it? sign in with the same wallet at "
+            f"{recover}). A smart-contract wallet sends a workspace key as 'Authorization: "
+            f"Bearer irw_...' {new_key}"
+        )
+    else:
+        buy = (
+            f"{top_up['x402_bundle']}, with a workspace key as 'Authorization: Bearer "
+            f"irw_...' {new_key}"
+        )
     return {
         "summary": f"Retrieve up to {n // per:,} supported public webpages or documents for "
         f"${dollars} in retrieval costs. Individual reads remain available at "
         f"${settings.price_usd}.",
-        "buy": f"{top_up['x402_bundle']}, with a workspace key as 'Authorization: Bearer "
-        f"irw_...' (a new key: {top_up.get('create_key', 'see the pricing page')})",
+        "buy": buy,
         "then": f"POST {reads} with that key: {per} credits per delivered {task.result_noun}, "
         f"nothing for a {task.result_noun} that isn't delivered",
         "only_if": "your operator authorized a prepaid purchase of this size (a wallet balance "
