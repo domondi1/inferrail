@@ -2587,6 +2587,11 @@ def _hosted_paths(settings: Any) -> dict[str, Any]:
             "credits the per-request routes charge: a Web Read page is 2 credits, other "
             "tools use their own published credit price, and a failed result costs "
             "nothing. Every per-request price is unchanged ($0.002 a Web Read page). "
+            "Buy it when your operator's spending policy allows prepaid purchases, or (unless that "
+            "policy forbids them) when the "
+            "pages you still have to read in your task would cost more than the bundle at $0.002 "
+            "each and the bundle fits your budget. Credits don't expire; unused credits aren't "
+            "refunded. "
         )
         if bonus:
             about += (
