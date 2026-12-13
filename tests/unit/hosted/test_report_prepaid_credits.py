@@ -60,6 +60,7 @@ def test_a_bundle_read_on_the_credits_route_is_recognized_as_it_is_delivered(mod
     assert m["outstanding_liability_all_workspaces"] == 180  # agrees with the ledger's own view
     assert p == {
         "credits_sold": 2000,
+        "bonus_credits_granted": 0,
         "credits_consumed": 200,
         "credits_unconsumed": 1800,
         "buying_workspaces_that_consumed_credits": 1,
@@ -114,3 +115,27 @@ def test_keyless_purchases_and_recoveries_are_counted_and_test_wallets_left_out(
     assert p["keyless_purchases_signed"] == 1 and p["wallet_key_recoveries"] == 1
     assert p["keyless_workspaces"] == 1
     assert p["credits_sold"] == 6000  # the test wallet's purchase is excluded
+
+
+def test_bonus_credits_are_not_a_purchase_and_revenue_is_spread_over_them(mods, tmp_path):
+    """A bundle's bonus credits (granted at $0 as `x402_bonus`) never count as a purchase or a
+    buyer; the purchase's revenue is recognized across all its credits, bonus included, and
+    recognized + deferred still equals the cash."""
+    _, report = mods
+    ledger = _ledger(mods, tmp_path)
+    w, _key = ledger.create_workspace()
+    assert ledger.record_pending("x402", "0xbuyer:0x1", w, 1000, 100, authorizer="0xbuyer",
+                                 nonce="0x1", valid_before=2**31, bonus=200)  # fmt: skip
+    assert ledger.settle_pending("x402", "0xbuyer:0x1")
+    _read_pages(ledger, w, 120)  # 240 of 1,200 credits
+    r = report.build(ledger)
+    m, p, b = r["money_cents"], r["prepaid_credits"], r["purchases"]
+    assert b["settled_purchases"] == 1 and b["settled_purchases_by_source"] == {"x402": 1}
+    assert m["gross_sales"] == 100 and m["net_cash_received"] == 100
+    assert m["recognized_revenue"] == 20  # 240 / 1,200 of $1
+    assert m["deferred_revenue_unspent_credits"] == 80
+    assert m["recognized_revenue"] + m["deferred_revenue_unspent_credits"] == m["gross_sales"]
+    assert p["credits_sold"] == 1200 and p["bonus_credits_granted"] == 200
+    _read_pages(ledger, w, 480, tag="q")  # all 1,200 used: the whole $1 and nothing more
+    m = report.build(ledger)["money_cents"]
+    assert m["recognized_revenue"] == 100 and m["deferred_revenue_unspent_credits"] == 0

@@ -213,6 +213,14 @@ def authorization_checker(settings: Settings) -> Any:
     )
 
 
+def bundle_terms(settings: Any) -> tuple[int, int, int, str]:
+    """(paid credits, bonus credits, total, how to say it) for the prepaid bundle."""
+    paid = int(settings.x402_bundle_credits)
+    bonus = int(getattr(settings, "x402_bundle_bonus_credits", 0) or 0)
+    said = f"{paid:,} Inferrail credits" + (f" + {bonus:,} bonus credits" if bonus else "")
+    return paid, bonus, paid + bonus, said
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
@@ -237,6 +245,9 @@ class Settings:
     # discount and never a change to any per-request price.
     x402_bundle_price_usd: str | None = None
     x402_bundle_credits: int = 2000
+    # Promotional credits granted with each bundle at $0 (a separate grant line): the paid
+    # credits stay at $0.001 each, so no credits route is repriced. 0 = none (default).
+    x402_bundle_bonus_credits: int = 0
     # Keyless bundle (BG_X402_BUNDLE_KEYLESS=1): a buyer with no workspace key pays from its
     # wallet and the answer carries a key for a workspace bound to that wallet, recoverable by
     # signing in with the same wallet (POST /v1/wallet/key). Off by default.
@@ -284,6 +295,13 @@ class Settings:
                     "a bundle must sell credits at $0.001 each: "
                     "BG_X402_BUNDLE_CREDITS = BG_X402_BUNDLE_PRICE_USD x 1000"
                 )
+        bundle_bonus = int(e.get("BG_X402_BUNDLE_BONUS_CREDITS", "0") or 0)
+        if bundle_bonus and (bundle_price is None or not 0 < bundle_bonus <= bundle_credits):
+            # Bonus credits exist only with a bundle, and never exceed the paid credits.
+            raise ValueError(
+                "BG_X402_BUNDLE_BONUS_CREDITS needs a bundle and must be between 0 and "
+                "BG_X402_BUNDLE_CREDITS"
+            )
         stripe = None
         if e.get("STRIPE_SECRET_KEY") and e.get("STRIPE_WEBHOOK_SECRET"):
             live = stripe_checkout.key_livemode(e["STRIPE_SECRET_KEY"])
@@ -316,6 +334,7 @@ class Settings:
             x402_pack_runs=int(e.get("BG_X402_PACK_RUNS", "1000")),
             x402_bundle_price_usd=bundle_price,
             x402_bundle_credits=bundle_credits,
+            x402_bundle_bonus_credits=bundle_bonus,
             x402_bundle_keyless=e.get("BG_X402_BUNDLE_KEYLESS", "").strip().lower()
             in ("1", "true", "yes"),
             wallet_key_recovery_off=e.get("BG_WALLET_KEY_RECOVERY", "").strip().lower()
@@ -678,7 +697,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "network": settings.x402_network,
                     "asset": "USDC",
                     "price_usd": settings.x402_bundle_price_usd,
-                    "credits": settings.x402_bundle_credits,
+                    "credits": bundle_terms(settings)[2],
+                    "paid_credits": settings.x402_bundle_credits,
+                    "bonus_credits": settings.x402_bundle_bonus_credits,
                     "credit_price_usd": "0.001",
                     "account_needed": False,
                     "note": "Optional. Every per-request price is unchanged; a bundle only "
@@ -1272,15 +1293,21 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
         }
         def _bundle_unpaid_body() -> dict[str, Any]:
             """What the bundle is, for an agent reading the unpaid 402 (nothing charged)."""
-            n = settings.x402_bundle_credits
+            _paid, _bonus, n, said = bundle_terms(settings)
             base = settings.public_base_url
             origin = base.removesuffix(settings.mount_prefix)
             body: dict[str, Any] = {
                 "error": "payment_required",
                 "charged": False,
-                "product": f"Prepaid credits: {n:,} Inferrail credits for "
+                "product": f"Prepaid credits: {said} for "
                 f"${settings.x402_bundle_price_usd} in one USDC payment on Base "
-                f"({n // 2:,} Web Read pages at 2 credits each, $0.001 a credit, no expiry).",
+                f"({n // 2:,} Web Read pages at 2 credits each, no expiry; "
+                + (
+                    f"the {_paid:,} paid credits are $0.001 each and the {_bonus:,} bonus "
+                    "credits are free, granted with the purchase)."
+                    if _bonus
+                    else "$0.001 a credit)."
+                ),
                 "pay": "Pay the offer in this response's PAYMENT-REQUIRED header with any x402 "
                 "client, then repeat this request with the PAYMENT-SIGNATURE header.",
                 "then": f"POST {origin}/read/credits/v1/page with 'Authorization: Bearer "
@@ -1320,8 +1347,8 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 ),
                 resource=settings.public_base_url + "/v1/credits/x402/bundle",
                 description=(
-                    f"Prepaid bundle: {settings.x402_bundle_credits:,} Inferrail credits "
-                    f"(${settings.x402_bundle_price_usd}), {settings.x402_bundle_credits // 2:,} "
+                    f"Prepaid bundle: {bundle_terms(settings)[3]} "
+                    f"(${settings.x402_bundle_price_usd}), {bundle_terms(settings)[2] // 2:,} "
                     "Web Read pages at 2 credits each, or any credits route at its own price. "
                     "Single reads stay $0.002 per page. "
                     + (
@@ -1349,7 +1376,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     output=OutputConfig(
                         example={
                             "workspace_id": "ws_0123456789abcdef0123",
-                            "credits": settings.x402_bundle_credits,
+                            "credits": bundle_terms(settings)[2],
                             "payment_ref": "0xpayer:0xnonce",
                             "status": "settled",
                             "next": f"Credits are in GET {settings.public_base_url}/v1/workspace.",
@@ -1390,7 +1417,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 )
             return response
 
-        def _record_purchase(request: Request, workspace_id: str, runs: int, cents: int) -> str:
+        def _record_purchase(
+            request: Request, workspace_id: str, runs: int, cents: int, bonus: int = 0
+        ) -> str:
             """Record the signed payment as pending before settlement (see the module doc):
             the settle hook or chain reconciliation turns it into credits exactly once. While the
             key already holds a purchase whose settlement isn't known and is no longer in flight
@@ -1415,6 +1444,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 nonce=str(auth["nonce"]),
                 valid_before=int(auth["validBefore"]),
                 in_flight=in_flight,
+                bonus=bonus,
             ):
                 ledger.count_event(workspace_id, "x402_purchase_pending_refused")
                 raise HTTPException(
@@ -1489,8 +1519,8 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     workspace_id, api_key, payer = _keyless_workspace(request)
                 else:
                     workspace_id = _workspace(request)  # a key sent must be valid (401)
-                credits = settings.x402_bundle_credits
-                ref = _record_purchase(request, workspace_id, credits, bundle_cents)
+                paid, bonus, credits, _said = bundle_terms(settings)
+                ref = _record_purchase(request, workspace_id, paid, bundle_cents, bonus)
                 kind = "x402_bundle_keyless_recorded" if payer else "x402_bundle_recorded"
                 ledger.count_event(workspace_id, kind)
                 key_fields: dict[str, Any] = {}
@@ -1512,6 +1542,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     **key_fields,
                     "workspace_id": workspace_id,
                     "credits": credits,
+                    **({"paid_credits": paid, "bonus_credits": bonus} if bonus else {}),
                     "price_usd": settings.x402_bundle_price_usd,
                     "payment_ref": ref,
                     "status": "settled",

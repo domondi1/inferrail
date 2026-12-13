@@ -92,6 +92,12 @@ CREATE TABLE IF NOT EXISTS siwx_nonces (
   nonce TEXT PRIMARY KEY,
   used_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS purchase_bonuses (
+  source TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  runs INTEGER NOT NULL CHECK (runs > 0),
+  PRIMARY KEY (source, ref)
+);
 CREATE TABLE IF NOT EXISTS pending_purchases (
   source TEXT NOT NULL,
   ref TEXT NOT NULL,
@@ -535,14 +541,18 @@ class WorkspaceLedger:
         nonce: str,
         valid_before: int,
         in_flight: Collection[str] | None = None,
+        bonus: int = 0,
     ) -> bool:
-        """Record a signed purchase as pending. With `in_flight` (the caller's purchases whose
-        settle call hasn't finished), refuse (False, nothing written) while the workspace holds
-        another pending purchase that is either unresolved (not in flight: its settle call
-        ended without success) or in flight from the same payer (a retry signed while the first
-        is still settling). Either way a second payment for the same intent can't happen.
-        Different payers' purchases still in flight don't block each other. The check and the
-        write share one transaction."""
+        """Record a signed purchase as pending. `bonus` promotional credits (granted at $0 as a
+        separate `<source>_bonus` line when the purchase settles, never otherwise) are fixed
+        here, with the purchase, so a later configuration change never alters what was sold.
+
+        With `in_flight` (the caller's purchases whose settle call hasn't finished), refuse
+        (False, nothing written) while the workspace holds another pending purchase that is
+        either unresolved (not in flight: its settle call ended without success) or in flight
+        from the same payer (a retry signed while the first is still settling). Either way a
+        second payment for the same intent can't happen. Different payers' purchases still in
+        flight don't block each other. The check and the write share one transaction."""
         with self._tx():
             if in_flight is not None:
                 for other, other_payer in self._db.execute(
@@ -566,6 +576,10 @@ class WorkspaceLedger:
                     int(time.time()),
                 ),
             )
+            if bonus > 0:
+                self._db.execute(
+                    "INSERT OR IGNORE INTO purchase_bonuses VALUES (?,?,?)", (source, ref, bonus)
+                )
         return True
 
     def settle_pending(self, source: str, ref: str) -> bool:
@@ -580,10 +594,19 @@ class WorkspaceLedger:
             if row is None:
                 return False
             workspace_id, runs, cents = row
+            now = int(time.time())
             cur = self._db.execute(
                 "INSERT OR IGNORE INTO credit_grants VALUES (?,?,?,?,?,?,?)",
-                (source, ref, workspace_id, runs, cents, None, int(time.time())),
+                (source, ref, workspace_id, runs, cents, None, now),
             )
+            bonus = self._db.execute(
+                "SELECT runs FROM purchase_bonuses WHERE source=? AND ref=?", (source, ref)
+            ).fetchone()
+            if bonus is not None:  # promotional credits: a separate line, recorded at $0
+                self._db.execute(
+                    "INSERT OR IGNORE INTO credit_grants VALUES (?,?,?,?,?,?,?)",
+                    (f"{source}_bonus", ref, workspace_id, int(bonus[0]), 0, None, now),
+                )
             self._db.execute(
                 "UPDATE pending_purchases SET state='settled' WHERE source=? AND ref=?",
                 (source, ref),

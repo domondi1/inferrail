@@ -419,7 +419,9 @@ def read_credits_from_env(
     price = getattr(hosted_settings, "x402_bundle_price_usd", None)
     bundle: tuple[str, int] | None = None
     if price and getattr(hosted_settings, "x402_pay_to", None):
-        bundle = (str(price), int(hosted_settings.x402_bundle_credits))
+        # What one bundle buys, bonus included: what Web Read's prepaid note counts pages by.
+        bonus = int(getattr(hosted_settings, "x402_bundle_bonus_credits", 0) or 0)
+        bundle = (str(price), int(hosted_settings.x402_bundle_credits) + bonus)
     keyless = bool(getattr(hosted_settings, "x402_bundle_keyless", False))
     return HostedCredits(
         ledger, origin, units_per_result=per_page, card=card, trial=trial, bundle=bundle,
@@ -2141,7 +2143,9 @@ def _funding_text(settings: Any, base: str) -> str:
     ways = []
     price = getattr(settings, "x402_bundle_price_usd", None)
     if price and getattr(settings, "x402_pay_to", None):
-        n = int(settings.x402_bundle_credits)
+        n = int(settings.x402_bundle_credits) + int(
+            getattr(settings, "x402_bundle_bonus_credits", 0) or 0
+        )
         keyless = bool(getattr(settings, "x402_bundle_keyless", False))
         ways.append(
             f"one USDC payment from a wallet (POST {base}/v1/credits/x402/bundle: {n:,} credits "
@@ -2575,7 +2579,8 @@ def _hosted_paths(settings: Any) -> dict[str, Any]:
         }
     }
     if getattr(settings, "x402_bundle_price_usd", None):
-        n = settings.x402_bundle_credits
+        bonus = int(getattr(settings, "x402_bundle_bonus_credits", 0) or 0)
+        n = int(settings.x402_bundle_credits) + bonus
         keyless = bool(getattr(settings, "x402_bundle_keyless", False))
         about = (
             "Optional. One USDC payment over x402 for the same $0.001 "
@@ -2583,9 +2588,17 @@ def _hosted_paths(settings: Any) -> dict[str, Any]:
             "tools use their own published credit price, and a failed result costs "
             "nothing. Every per-request price is unchanged ($0.002 a Web Read page). "
         )
+        if bonus:
+            about += (
+                f"Each bundle also grants {bonus:,} bonus credits at no charge "
+                f"({n:,} in all). "
+            )
         bundle_ok: dict[str, Any] = {
             "workspace_id": {"type": "string"},
             "credits": {"type": "integer"},
+            "paid_credits": {"type": "integer", "description": "With a bonus only."},
+            "bonus_credits": {"type": "integer", "description": "Promotional credits granted "
+                              "with the purchase at no charge (with a bonus only)."},
             "price_usd": {"type": "string"},
             "payment_ref": {"type": "string"},
             "status": {"type": "string", "enum": ["settled"]},
