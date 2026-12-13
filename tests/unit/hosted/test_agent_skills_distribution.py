@@ -117,7 +117,7 @@ def test_the_web_read_wallet_order_is_unchanged_and_the_key_path_comes_last():
     text = (ROOT / "skills" / "inferrail-web-read" / "SKILL.md").read_text()
     steps = text.split("## Choosing how to pay")[1].split("**Buying credits**")[0]
     order = ["1. **Credits you already have.**", "2. **A purchase that may still settle",
-             "3. **The $2 bundle", "4. **The $1 pack", "5. **Otherwise pay per page**",
+             "3. **The $1 bundle", "4. **A smaller allowance.**", "5. **Otherwise pay per page**",
              "6. **No wallet, or none you may pay from:**"]  # fmt: skip
     assert [steps.index(s) for s in order] == sorted(steps.index(s) for s in order)
 

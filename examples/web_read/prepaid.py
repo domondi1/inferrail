@@ -1,14 +1,14 @@
 """Prefer prepaid Web Read credits when your agent may and will use them; otherwise pay per page.
 
-    python examples/web_read/prepaid.py choose --prepaid-allowance-usd 2 --client-max-usd 5 \
+    python examples/web_read/prepaid.py choose --prepaid-allowance-usd 1 --client-max-usd 5 \
         --base-usdc 12 --can-store-key
     INFERRAIL_API_KEY=irw_... EVM_PRIVATE_KEY=0x... \
-        python examples/web_read/prepaid.py buy bundle --max-usd 2.00
+        python examples/web_read/prepaid.py buy bundle --max-usd 1.00
 
 Two ways to pay for the same page, at the same $0.002:
 - per page: one x402 or MPP payment per delivered page (`/read/v1/page`), no account, no key;
-- prepaid credits: one USDC payment on Base for 2,000 credits ($2, 1,000 pages) or 1,000 credits
-  ($1, 500 pages) on a free workspace key, then one plain request per page
+- prepaid credits: one USDC payment on Base for 1,000 credits ($1, 500 pages) on a free
+  workspace key, then one plain request per page
   (`/read/credits/v1/page`), with no 402 round trip, signature or settlement per page.
 
 `choose()` is the order this skill follows. It never buys because a wallet could afford it:
@@ -18,7 +18,8 @@ Two ways to pay for the same page, at the same $0.002:
   an explicit prepaid allowance from your user or policy (they have already weighed future use),
   or a standing budget for web reading when you expect more reads with the key. There is no page
   minimum: expected future use is weighed, not counted;
-- the $2 bundle is preferred, the $1 pack is next, and paying per page is always the fallback.
+- the $1 bundle is preferred, the $1 pack (same credits, always with a key) is next, and paying
+  per page is always the fallback.
   Nothing here makes a page that can be bought per page unbuyable;
 - a purchase whose settlement isn't known yet is reconciled before any other prepaid purchase.
 
@@ -61,7 +62,7 @@ class Offer:
         return int(self.usd * 1_000_000)
 
 
-BUNDLE = Offer("bundle", "/v1/credits/x402/bundle", Decimal("2.00"), 2000)
+BUNDLE = Offer("bundle", "/v1/credits/x402/bundle", Decimal("1.00"), 1000)
 PACK = Offer("pack", "/v1/credits/x402", Decimal("1.00"), 1000)
 OFFERS = (BUNDLE, PACK)  # preference order
 

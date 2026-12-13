@@ -91,7 +91,7 @@ Buy more only if your user authorized it:
   with the key returns a `checkout_url`. Give it to your user ($10 buys 10,000 credits); the
   credits go on the same key once the card payment is confirmed. Card checkout is always done
   by a person, never by you.
-- From a wallet with USDC on Base: `top_up` in the 402 lists the $1 and $2 credit purchases,
+- From a wallet with USDC on Base: `top_up` in the 402 lists the $1 credit purchases,
   which go on the same key. Otherwise pay per call from your wallet as above.
 - With neither, stop and tell your user. Keep the key: credits bought later go on it.
 

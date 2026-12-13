@@ -2122,6 +2122,27 @@ def origin_home(app: Starlette) -> str:
     )
 
 
+def _funding_text(settings: Any, base: str) -> str:
+    """How a workspace's credits are funded, as the credits routes' OpenAPI says it: the x402
+    prepaid bundle when one is sold (a wallet pays, with no key when keyless sales are on), and
+    card checkout when Stripe is configured. Never names a rail this deployment doesn't serve."""
+    ways = []
+    price = getattr(settings, "x402_bundle_price_usd", None)
+    if price and getattr(settings, "x402_pay_to", None):
+        n = int(settings.x402_bundle_credits)
+        keyless = bool(getattr(settings, "x402_bundle_keyless", False))
+        ways.append(
+            f"one USDC payment from a wallet (POST {base}/v1/credits/x402/bundle: {n:,} credits "
+            f"for ${price}"
+            + ("; no key needed, the answer carries one)" if keyless else ", with the key)")
+        )
+    if getattr(settings, "stripe", None) is not None:
+        ways.append(f"a card (POST {base}/v1/credits/checkout)")
+    if not ways:
+        return "Fund the workspace before calling."
+    return "Fund the workspace with " + " or ".join(ways) + "."
+
+
 def origin_openapi(app: Starlette) -> dict[str, Any]:
     """The origin's `GET /openapi.json`: what agent catalogs index for this origin.
 
@@ -2256,10 +2277,9 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
             summary="Scrape a web page to clean markdown, paid from prepaid credits (API key)",
             description=(
                 "The same read as POST /read/v1/page, paid from a workspace's prepaid credits: 2 "
-                "credits ($0.002) per delivered page, nothing for a page that can't be read. A "
-                f"person funds the workspace once (POST {base}/v1/credits/checkout, card), then "
-                "calls with 'Authorization: Bearer irw_...' are paid from the balance. 402 "
-                "insufficient_credits when the balance is too low."
+                "credits ($0.002) per delivered page, nothing for a page that can't be read. "
+                f"{_funding_text(settings, base)} Then calls with 'Authorization: Bearer irw_...' "
+                "are paid from the balance. 402 insufficient_credits when the balance is too low."
             ),
             security=[{"WorkspaceKey": []}],
         )
@@ -2292,9 +2312,8 @@ def origin_openapi(app: Starlette) -> dict[str, Any]:
                 description=(
                     f"The same {what} as POST {prefix}{path}, paid from a workspace's prepaid "
                     f"credits: {n} credits (${usd}) per delivered {what}, nothing when it can't be "
-                    f"served. Fund the workspace once (POST {base}/v1/credits/checkout, card), "
-                    "then call with 'Authorization: Bearer irw_...'. 402 insufficient_credits "
-                    "when the balance is too low."
+                    f"served. {_funding_text(settings, base)} Then call with 'Authorization: "
+                    "Bearer irw_...'. 402 insufficient_credits when the balance is too low."
                 ),
                 security=[{"WorkspaceKey": []}],
             )

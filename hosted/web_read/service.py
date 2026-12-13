@@ -251,16 +251,31 @@ def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | Non
             f"{top_up['x402_bundle']}, with a workspace key as 'Authorization: Bearer "
             f"irw_...' {new_key}"
         )
+    noun = task.result_noun
+    if recover:
+        keep = (
+            "the credits never expire and the paying wallet can always get a new key by "
+            "signing in"
+        )
+        unsure = (
+            f"don't pay again: sign in with the same wallet at {recover} for a key to its "
+            "credits"
+        )
+    else:
+        keep = "you can keep the key (the credits never expire)"
+        unsure = "don't pay again: the workspace ledger shows whether it settled"
     return {
         "summary": f"Retrieve up to {n // per:,} supported public webpages or documents for "
         f"${dollars} in retrieval costs. Individual reads remain available at "
         f"${settings.price_usd}.",
         "buy": buy,
-        "then": f"POST {reads} with that key: {per} credits per delivered {task.result_noun}, "
-        f"nothing for a {task.result_noun} that isn't delivered",
-        "only_if": "your operator authorized a prepaid purchase of this size (a wallet balance "
-        "is not authorization) and you can keep the key. Otherwise keep paying per "
-        f"{task.result_noun} here: nothing changes.",
+        "then": f"POST {reads} with that key: {per} credits per delivered {noun}, "
+        f"nothing for a {noun} that isn't delivered",
+        "only_if": f"your operator authorized a one-time ${dollars} prepayment (a wallet balance "
+        "or a spending cap is not authorization) and you expect to keep reading here, in this "
+        f"task or a later one: {keep}. Otherwise keep paying per {noun} here: nothing changes.",
+        "if_it_fails": f"A purchase refused or failed before it settled charged nothing: keep "
+        f"paying per {noun} here. If you can't tell whether it settled, {unsure}.",
     }
 
 
@@ -1506,15 +1521,22 @@ def create_app(
                 output=OutputConfig(example=offer_example, schema=offer_schema),
                 **body,
             ),
-            unpaid_response_body=lambda _ctx: HTTPResponseBody(
-                content_type="application/json",
-                body=unpaid_guide(
-                    settings,
-                    task,
-                    units_var.get() if task.units else 1,
-                    credits=credits is not None,
-                    prepaid=prepaid,
-                ),
+            unpaid_response_body=unpaid_body,
+        )
+
+    def unpaid_body(_ctx: Any) -> Any:
+        # A count only (no payer, URL or client): how many unpaid 402s this route served, and
+        # so how many carried the prepaid note when one is sold. Crawlers and catalog
+        # validators are included: an exposure count, never a buyer count.
+        ledger.event("x402", "unpaid_challenge_prepaid" if prepaid else "unpaid_challenge")
+        return HTTPResponseBody(
+            content_type="application/json",
+            body=unpaid_guide(
+                settings,
+                task,
+                units_var.get() if task.units else 1,
+                credits=credits is not None,
+                prepaid=prepaid,
             ),
         )
 

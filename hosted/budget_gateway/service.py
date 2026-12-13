@@ -1178,7 +1178,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
         from x402.extensions.bazaar import OutputConfig, declare_discovery_extension
         from x402.http import HTTPFacilitatorClient
         from x402.http.middleware.fastapi import payment_middleware
-        from x402.http.types import PaymentOption, RouteConfig
+        from x402.http.types import HTTPResponseBody, PaymentOption, RouteConfig
         from x402.http.utils import decode_payment_signature_header
         from x402.mechanisms.evm.exact import register_exact_evm_server
         from x402.server import x402ResourceServer
@@ -1270,6 +1270,44 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 ),
             )
         }
+        def _bundle_unpaid_body() -> dict[str, Any]:
+            """What the bundle is, for an agent reading the unpaid 402 (nothing charged)."""
+            n = settings.x402_bundle_credits
+            base = settings.public_base_url
+            origin = base.removesuffix(settings.mount_prefix)
+            body: dict[str, Any] = {
+                "error": "payment_required",
+                "charged": False,
+                "product": f"Prepaid credits: {n:,} Inferrail credits for "
+                f"${settings.x402_bundle_price_usd} in one USDC payment on Base "
+                f"({n // 2:,} Web Read pages at 2 credits each, $0.001 a credit, no expiry).",
+                "pay": "Pay the offer in this response's PAYMENT-REQUIRED header with any x402 "
+                "client, then repeat this request with the PAYMENT-SIGNATURE header.",
+                "then": f"POST {origin}/read/credits/v1/page with 'Authorization: Bearer "
+                "<api_key>': 2 credits per delivered page, nothing for a page that isn't "
+                "delivered. GET " + base + "/v1/workspace shows what is left.",
+                "only_if": "your operator authorized this prepayment (a wallet balance or a "
+                "spending cap is not authorization). Otherwise pay per page at "
+                f"POST {origin}/read/v1/page ($0.002 a page): nothing changes.",
+                "if_it_fails": "A purchase refused or failed before it settled charged "
+                "nothing. If you can't tell whether it settled, don't pay again: GET "
+                f"{base}/v1/workspace/ledger with your key shows it.",
+            }
+            if settings.x402_bundle_keyless:
+                body["key"] = (
+                    "No key needed from a wallet that signs for itself: the paid answer "
+                    "carries `api_key`, shown once. Lost it, or a new session? Sign in with the "
+                    f"same wallet at POST {base}/v1/wallet/key for a new key to the same "
+                    "credits. A smart-contract wallet sends a workspace key (POST "
+                    f"{base}/v1/workspaces) as 'Authorization: Bearer <key>'."
+                )
+                body["if_it_fails"] = (
+                    "A purchase refused or failed before it settled charged nothing. If you "
+                    "can't tell whether it settled, don't pay again: sign in with the same "
+                    f"wallet at POST {base}/v1/wallet/key for a key to its credits."
+                )
+            return body
+
         bundle_cents = 0
         if settings.x402_bundle_price_usd:
             bundle_cents = int(Decimal(settings.x402_bundle_price_usd) * 100)
@@ -1297,6 +1335,11 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     )
                 ),
                 mime_type="application/json",
+                # The unpaid 402's JSON body, for an agent reading it with a plain HTTP tool
+                # (x402 clients act on the PAYMENT-REQUIRED header, which is unchanged).
+                unpaid_response_body=lambda _ctx: HTTPResponseBody(
+                    content_type="application/json", body=_bundle_unpaid_body()
+                ),
                 service_name="Inferrail credit bundle",
                 tags=["prepaid-credits", "web-read", "bundle"],
                 extensions=declare_discovery_extension(
