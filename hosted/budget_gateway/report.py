@@ -185,13 +185,17 @@ def build(
     spent_by = {str(w): int(n) for w, n in spent}
     ext_grants = [g for g in grants
                   if g[0] != "trial" and not excluded_grant(g[0], g[1], g[2])]  # fmt: skip
+    # Bonus credits granted with a bundle (`<source>_bonus`, at $0) are part of what a purchase
+    # bought, so revenue is recognized across them, but they are never a purchase of their own.
+    bonus_grants = [g for g in ext_grants if str(g[0]).endswith("_bonus")]
+    bought = [g for g in ext_grants if not str(g[0]).endswith("_bonus")]
     grant_keys = {(g[0], g[1]) for g in ext_grants}
     ext_reversals = [r for r in reversals if (r[0], r[1]) in grant_keys]
     ext_proofs = [p for p in proofs if (p[0], p[1]) in grant_keys]
     ext_pending = [p for p in pending if p[2] not in ex_ws and str(p[4]).lower() not in ex_wallet]
     wallets: dict[str, int] = defaultdict(int)
     buyers: dict[str, int] = defaultdict(int)
-    for source, ref, ws, *_ in ext_grants:
+    for source, ref, ws, *_ in bought:
         buyers[ws] += 1
         if (w := payer(source, ref)) is not None:
             wallets[w] += 1
@@ -204,10 +208,16 @@ def build(
     net_runs: dict[str, int] = defaultdict(int)
     net_cents: dict[str, int] = defaultdict(int)
     max_price: dict[str, Fraction] = {}
+    # A purchase's credit price counts the bonus it came with (its cents over all its credits).
+    bonus_of = {(str(g[0])[: -len("_bonus")], g[1]): int(g[3]) for g in bonus_grants}
     for _s, _r, ws, n, cents, _t in ext_grants:
         net_runs[ws] += int(n)
         net_cents[ws] += int(cents)
-        max_price[ws] = max(max_price.get(ws, Fraction(0)), Fraction(int(cents), int(n)))
+        if str(_s).endswith("_bonus"):
+            max_price.setdefault(ws, Fraction(0))
+            continue
+        price = Fraction(int(cents), int(n) + bonus_of.get((_s, _r), 0))
+        max_price[ws] = max(max_price.get(ws, Fraction(0)), price)
     for _s, _r, ws, n, cents in ext_reversals:
         net_runs[ws] -= int(n)
         net_cents[ws] -= int(cents)
@@ -248,7 +258,7 @@ def build(
             "paid_credits_spent": sum(max(0, n - trial_by.get(w, 0))
                                       for w, n in spent_by.items()
                                       if w not in ex_ws),  # fmt: skip
-            "keys_that_later_bought": len(set(trial_by) & {g[2] for g in ext_grants}),
+            "keys_that_later_bought": len(set(trial_by) & {g[2] for g in bought}),
         },
         "excluded": {
             "workspaces_by_label": dict(excluded_labels),
@@ -291,18 +301,18 @@ def build(
                 state: sum(1 for p in ext_pending if p[5] == state)
                 for state in ("pending", "settled", "failed")
             },
-            "settled_purchases": len(ext_grants),
+            "settled_purchases": len(bought),
             "settled_purchases_by_source": {
-                s: sum(1 for g in ext_grants if g[0] == s)
-                for s in sorted({g[0] for g in ext_grants})
+                s: sum(1 for g in bought if g[0] == s)
+                for s in sorted({g[0] for g in bought})
             },
             # Purchase size, so a bundle is told apart from a pack (both are source "x402").
             "settled_purchases_by_amount_cents": {
-                str(c): sum(1 for g in ext_grants if int(g[4]) == c)
-                for c in sorted({int(g[4]) for g in ext_grants})
+                str(c): sum(1 for g in bought if int(g[4]) == c)
+                for c in sorted({int(g[4]) for g in bought})
             },
             "average_settled_purchase_cents": (
-                gross // len(ext_grants) if ext_grants else None
+                gross // len(bought) if bought else None
             ),  # rounded down
             "bundle_challenges_served": sum(ev["x402_bundle_challenge"].values()),
             "bundle_challenges_without_a_workspace_key": anonymous_bundle_challenges,
@@ -317,6 +327,8 @@ def build(
         },
         "prepaid_credits": {
             "credits_sold": sum(max(n, 0) for n in net_runs.values()),
+            # Of which granted free with bundles (a bonus): no cash, revenue spread over all.
+            "bonus_credits_granted": sum(int(g[3]) for g in bonus_grants),
             "credits_consumed": sum(consumed_by.values()),
             "credits_unconsumed": sum(max(n, 0) for n in net_runs.values())
             - sum(consumed_by.values()),
@@ -325,7 +337,7 @@ def build(
             # sent with that workspace's key lands there too: the ledger can't tell a settled
             # grant's path apart, so the signed counts below split keyless from keyed.
             "settled_purchases_into_keyless_workspaces": sum(
-                1 for g in ext_grants if g[2] in wallet_bound
+                1 for g in bought if g[2] in wallet_bound
             ),
             "keyless_purchases_signed": sum(ev["x402_bundle_keyless_recorded"].values()),
             "keyed_purchases_signed_into_keyless_workspaces": sum(
@@ -336,7 +348,7 @@ def build(
         },
         "money_cents": {
             "gross_sales": gross,
-            "x402_usdc_settled": sum(int(g[4]) for g in ext_grants if g[0] == "x402"),
+            "x402_usdc_settled": sum(int(g[4]) for g in bought if g[0] == "x402"),
             "refunds_recorded": refunded,
             "x402_refunds_verified_on_chain": verified,
             "x402_refunds_recorded_without_chain_proof": max(x402_refunded - verified, 0),
