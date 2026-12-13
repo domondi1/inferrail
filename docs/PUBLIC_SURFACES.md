@@ -30,7 +30,7 @@ The optional live mode sends no credentials and cannot authorize a purchase.
 ## Verification: 2026-12-10
 
 - Keyless bundle live: the unpaid 402 of `POST /hosted/v1/credits/x402/bundle` is the same one
-  x402 offer of $2.00 (2,000 credits) on Base, and its description now says no key is needed
+  x402 offer of $1.00 (1,000 credits) on Base, and its description now says no key is needed
   from a wallet that signs for itself (smart-contract wallets send a key).
 - `POST /hosted/v1/wallet/key` answers 402 with a sign-in-with-x challenge and no payment offer
   (`accepts: []`); a sign-in for another domain or URI, an expired, replayed or wrongly signed
@@ -42,7 +42,7 @@ The optional live mode sends no credentials and cannot authorize a purchase.
 ## Verification: 2026-12-09
 
 - Optional USDC bundle live: `POST /hosted/v1/credits/x402/bundle` answers 402 with one x402
-  offer of $2.00 (2,000 credits) on Base, its own resource URL and Bazaar metadata. Listed in
+  offer of $1.00 (1,000 credits) on Base, its own resource URL and Bazaar metadata. Listed in
   live Hosted pricing (`credits.x402_bundle`). No bundle purchase was made.
 - Unchanged in the same probe: the $1/1,000 USDC pack; Web Read page $0.002 and batch
   $0.002/page (x402 plus two Tempo MPP challenges of 2000); Robust Read $0.009; Package Check,

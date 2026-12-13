@@ -271,8 +271,17 @@ def test_with_keyless_sales_the_note_skips_the_key_and_the_offer_is_unchanged(tm
         "in one payment), with a workspace key as 'Authorization: Bearer irw_...' (a new key: "
         "POST https://h.test/hosted/v1/workspaces)"
     )
-    for k in ("summary", "then", "only_if"):
-        assert note[k] == before[k]  # still conditional: a wallet balance is not authorization
+    for k in ("summary", "then"):
+        assert note[k] == before[k]
+    for n in (note, before):  # still conditional: a wallet balance is not authorization
+        assert "is not authorization" in n["only_if"] and "keep paying per page" in n["only_if"]
+        assert n["if_it_fails"].startswith("A purchase refused or failed before it settled")
+    # Keyless credits belong to the wallet (a later run signs in for a new key); keyed ones to
+    # the key, so a buyer must be able to keep it. Either way: never pay again when unsure.
+    assert "can always get a new key by signing in" in note["only_if"]
+    assert "you can keep the key" in before["only_if"]
+    assert "https://h.test/hosted/v1/wallet/key" in note["if_it_fails"]
+    assert "ledger" in before["if_it_fails"] and "don't pay again" in before["if_it_fails"]
     assert [r.model_dump() for r in offer_a.accepts] == [r.model_dump() for r in offer_b.accepts]
     assert len(offer_a.accepts) == 1 and offer_a.accepts[0].amount == "2000"
 

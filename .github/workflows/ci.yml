@@ -163,6 +163,7 @@ jobs:
           tests/unit/hosted/test_report_prepaid_credits.py
           tests/unit/hosted/test_budget_gateway_keyless.py
           tests/unit/hosted/test_keyless_discovery.py
+          tests/unit/hosted/test_one_dollar_bundle.py
           tests/unit/hosted/test_budget_gateway_bundle.py
           tests/unit/hosted/test_budget_gateway_purchase_outcomes.py
           tests/unit/hosted/test_budget_gateway_cap_concurrency.py
@@ -179,6 +180,7 @@ jobs:
             tests/unit/hosted/test_report_prepaid_credits.py \
             tests/unit/hosted/test_budget_gateway_keyless.py \
             tests/unit/hosted/test_keyless_discovery.py \
+            tests/unit/hosted/test_one_dollar_bundle.py \
             tests/unit/hosted/test_budget_gateway_bundle.py \
             tests/unit/hosted/test_budget_gateway_purchase_outcomes.py \
             tests/unit/hosted/test_budget_gateway_cap_concurrency.py \

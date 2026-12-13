@@ -1,6 +1,6 @@
 ---
 name: inferrail-web-read
-description: Read public web pages as clean markdown with each page's own metadata (description, canonical URL, authors, published and modified dates, language), one URL for $0.002 or up to 10 URLs in one call at $0.002 per page, paid in USDC from a wallet your agent already has (AgentCash or any x402/MPP client), from prepaid credits when your user has authorized it ($2 of USDC on Base buys 1,000 pages), or with no wallet from an Inferrail API key your agent can create itself. Use when a task needs the text of an article, docs page, changelog or product page, or evidence from several sources; a page that can't be read (blocked, missing, bot check, JavaScript-only) is never charged, and a retry never pays twice.
+description: Read public web pages as clean markdown with each page's own metadata (description, canonical URL, authors, published and modified dates, language), one URL for $0.002 or up to 10 URLs in one call at $0.002 per page, paid in USDC from a wallet your agent already has (AgentCash or any x402/MPP client), from prepaid credits when your user has authorized it ($1 of USDC on Base buys 500 pages), or with no wallet from an Inferrail API key your agent can create itself. Use when a task needs the text of an article, docs page, changelog or product page, or evidence from several sources; a page that can't be read (blocked, missing, bot check, JavaScript-only) is never charged, and a retry never pays twice.
 ---
 
 # Inferrail Web Read
@@ -9,7 +9,7 @@ One public web page as clean markdown, $0.002 per delivered page, or up to 10 in
 account: your agent pays per page from its own wallet, or, with no wallet, from an API key it
 creates itself ("Paying with an API key" below).
 
-Reading many pages? Retrieve up to 1,000 supported public webpages or documents for $2 in
+Reading many pages? Retrieve up to 500 supported public webpages or documents for $1 in
 retrieval costs. Individual reads remain available at $0.002. Same price per page either way;
 see "Choosing how to pay" below.
 
@@ -38,7 +38,7 @@ refused and never charged.
 ## Choosing how to pay
 
 Every page costs the same $0.002 (2 credits), however you pay. Prepaying changes how often you
-pay, not the price: one payment and one on-chain settlement for up to 1,000 pages, then each
+pay, not the price: one payment and one on-chain settlement for up to 500 pages, then each
 read is a single request with an API key, with no 402 round trip and no signature per page.
 Go down this list and take the first that fits:
 
@@ -49,26 +49,27 @@ Go down this list and take the first that fits:
 2. **A purchase that may still settle, or a key you lost.** If a prepaid purchase's answer was
    lost, timed out or came back 402 after you paid, or you bought with no key and lost the key,
    recover it before buying anything else (below): your wallet's credits are still there.
-3. **The $2 bundle: 2,000 credits, 1,000 pages.** It's the preferred purchase when *all* of
+3. **The $1 bundle: 1,000 credits, 500 pages.** It's the preferred purchase when *all* of
    these hold:
-   - you may prepay at least $2: your user or the policy you run under gave you a prepaid
-     allowance, or a standing budget for web reading or Inferrail and you expect to keep
-     reading with the key (more pages in this work, or later runs that use the same key).
-     There's no page minimum, and an explicit prepaid allowance needs no forecast: your user
-     has already weighed it. A budget for one task's own calls, a wallet balance, your
-     client's default limit or this skill is not permission to prepay;
-   - your wallet has $2 of USDC **on Base** (`eip155:8453`). Prepaid credits are sold over
+   - you may prepay $1: your user or the policy you run under gave you a prepaid allowance,
+     or a standing budget for web reading or Inferrail, and you expect to keep reading here
+     (more pages in this work, or later runs from the same wallet). There's no page minimum,
+     and an explicit prepaid allowance needs no forecast: your user has already weighed it. A
+     budget for one task's own calls, a wallet balance, your client's default limit or this
+     skill is not permission to prepay;
+   - your wallet has $1 of USDC **on Base** (`eip155:8453`). Prepaid credits are sold over
      x402 on Base only, not over MPP/Tempo;
-   - your client pays $2 as it is set up now. AgentCash's default limit is $5. x402 SDKs
-     refuse payments over $1 by default: never raise a limit your user set or didn't change;
-   - you can keep the key where your user can find it (their secret store, or a file only
-     they can read) and you tell them where. Credits live on the key: unused credits stay
-     there for later runs, and lose the key and they are lost with it.
+   - your client pays $1 as it is set up now. AgentCash's default limit is $5, and x402 SDKs
+     allow up to $1 by default: never raise a limit your user set or didn't change;
+   - you can get back to the credits later. Bought with no key from a wallet that signs for
+     itself, they belong to the wallet: any later run with the same wallet signs in for a new
+     key (below), so nothing needs to be stored. Bought with a key, they live on the key: keep
+     it where your user can find it and tell them where.
 
    When they hold, buy without asking again (the authorization already covers it), then tell
-   your user what you bought and where the key is.
-4. **The $1 pack: 1,000 credits, 500 pages.** The same conditions, when only $1 is allowed,
-   affordable on Base or paid by your client as it is set up.
+   your user what you bought. With an existing key you can also buy the same 1,000 credits at
+   `/hosted/v1/credits/x402` ($1, always with a key); either way the credits are the same.
+4. **A smaller allowance.** If you may not prepay $1, don't: pay per page.
 5. **Otherwise pay per page** from your wallet, as below. Don't stop to ask your user when an
    authorized $0.002 payment works; a bundle you couldn't buy is never a reason not to read.
 6. **No wallet, or none you may pay from:** use an API key ("Paying with an API key" below).
@@ -81,15 +82,15 @@ the first step of the next section). If you already hold a key, send it ("With a
 the credits go on it. Otherwise buy with no key:
 
 ```bash
-# 1. Check the offer: exact, 2000000 units ($2) of USDC on Base, to
+# 1. Check the offer: exact, 1000000 units ($1) of USDC on Base, to
 #    0xe6177736853CED6E958ae4F6d1B885098D46a7fb. Refuse anything else.
 npx agentcash@0.17.1 check https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/x402/bundle
 # 2. Pay once, with no Authorization header.
 npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/x402/bundle \
-  -m POST -H "Content-Type: application/json" -b '{}' --max-amount 2
+  -m POST -H "Content-Type: application/json" -b '{}' --max-amount 1
 ```
 
-- `status: settled`, `credits: 2000` and `api_key`: done. The key is shown once: store it
+- `status: settled`, `credits: 1000` and `api_key`: done. The key is shown once: store it
   where your user can find it, tell them where, and never print it in logs, commit it or put it
   in a URL. Read on the credits route with it. Paying again from the same wallet with no key
   adds to the same credits and returns no new key: keep using the one you have.
@@ -115,16 +116,15 @@ curl -sS -X POST https://inferrail-cost-gateway.onrender.com/hosted/v1/workspace
 # 2. Check the key (HTTP 200) and that no purchase is pending.
 curl -sS https://inferrail-cost-gateway.onrender.com/hosted/v1/workspace/ledger \
   -H "Authorization: Bearer $INFERRAIL_API_KEY"
-# 3. Check the offer as above (the $1 pack: 1000000 to the same address, at
-#    /hosted/v1/credits/x402, which always needs a key). Refuse anything else.
+# 3. Check the offer as above (1000000 units, $1, to the same address). Refuse anything else.
 npx agentcash@0.17.1 check https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/x402/bundle
 # 4. Pay once.
 npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/x402/bundle \
   -m POST -H "Authorization: Bearer $INFERRAIL_API_KEY" -H "Content-Type: application/json" \
-  -b '{}' --max-amount 2
+  -b '{}' --max-amount 1
 ```
 
-- `status: settled` and `credits: 2000`: done. Read on the credits route.
+- `status: settled` and `credits: 1000`: done. Read on the credits route.
 - Refused before paying (`amount_exceeds_max_amount`, `insufficient_balance`, HTTP 401 for a
   bad key, 503 at a daily sales limit): nothing was charged. Pay per page.
 - Lost, timed out, or a 402 after you paid (either way of buying): **don't pay again.** In
@@ -204,7 +204,7 @@ Through AgentCash that 402 shows up as `Invalid payment required response`, beca
 doesn't show the body of a 402 that has no payment offer: on the credits route, read it as
 credits used up. Don't retry the credits route; go back to "Choosing how to pay":
 
-- Buy more only if your authorization still covers another purchase. A $2 prepaid allowance is
+- Buy more only if your authorization still covers another purchase. A $1 prepaid allowance is
   spent by the bundle it bought, and a wallet that can afford another bundle is not permission
   to buy one.
 - By card, a person pays: `POST https://inferrail-cost-gateway.onrender.com/hosted/v1/credits/checkout`

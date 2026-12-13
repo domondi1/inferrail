@@ -30,7 +30,7 @@ from eth_account import Account  # noqa: E402
 ROOT = Path(__file__).resolve().parents[3]
 HOSTED = ROOT / "hosted" / "budget_gateway"
 PAY_TO = "0x" + "9" * 40
-BUNDLE_ENV = {"BG_X402_BUNDLE_PRICE_USD": "2.00", "BG_X402_BUNDLE_CREDITS": "2000"}
+BUNDLE_ENV = {"BG_X402_BUNDLE_PRICE_USD": "1.00", "BG_X402_BUNDLE_CREDITS": "1000"}
 
 
 def _load(name: str, path: Path):
@@ -67,15 +67,15 @@ STANDING = {"standing_budget_usd": D(5), **WALLET}  # an ongoing web-reading bud
         (S(more_reads_expected=False, **STANDING), "pay_per_page"),
         # a well-funded wallet with no permission to prepay: balance is not permission
         (S(more_reads_expected=True, **WALLET), "pay_per_page"),
-        # allowance $1.50: the $1 pack, not the bundle
+        # allowance $1.50: the $1 bundle
         (S(prepaid_allowance_usd=D("1.5"), client_max_usd=D(5), base_usdc=D(40),
-           can_store_key=True), "buy_pack"),
-        # wallet holds $1.50 on Base: the pack
+           can_store_key=True), "buy_bundle"),
+        # wallet holds $1.50 on Base: the $1 bundle
         (S(prepaid_allowance_usd=D(5), client_max_usd=D(5), base_usdc=D("1.5"),
-           can_store_key=True), "buy_pack"),
-        # a stock x402 SDK refuses payments over $1: the pack, never a raised limit
+           can_store_key=True), "buy_bundle"),
+        # a stock x402 SDK pays up to $1 by default: the $1 bundle, never a raised limit
         (S(prepaid_allowance_usd=D(5), client_max_usd=D(1), base_usdc=D(40),
-           can_store_key=True), "buy_pack"),
+           can_store_key=True), "buy_bundle"),
         # less than $1 on Base but enough for pages: pay per page
         (S(prepaid_allowance_usd=D(5), client_max_usd=D(5), base_usdc=D("0.5"),
            can_store_key=True), "pay_per_page"),
@@ -90,7 +90,7 @@ STANDING = {"standing_budget_usd": D(5), **WALLET}  # an ongoing web-reading bud
         (S(can_pay_per_page=False), "stop"),
         # the founder's wallet scenarios, with a $2 prepaid allowance and a client that pays $2
         (S(prepaid_allowance_usd=D(2), client_max_usd=D(2), base_usdc=D("1.99"),
-           can_store_key=True), "buy_pack"),
+           can_store_key=True), "buy_bundle"),
         (S(prepaid_allowance_usd=D(2), client_max_usd=D(2), base_usdc=D("0.01"),
            can_store_key=True), "pay_per_page"),
         (S(prepaid_allowance_usd=D(2), client_max_usd=D(2), base_usdc=D("0.002"),
@@ -168,7 +168,7 @@ async def _post(transport, path):
         return (await c.post(path)).json()
 
 
-def _buy(transport, key, offer=None, max_usd="2.00", pay_to=PAY_TO, account=None):
+def _buy(transport, key, offer=None, max_usd="1.00", pay_to=PAY_TO, account=None):
     return asyncio.run(ex.buy(offer or ex.BUNDLE, key, account or Account.create(),
                               max_usd=max_usd, base="http://testserver", pay_to=pay_to,
                               network=BASE_SEPOLIA, transport=transport))  # fmt: skip
@@ -182,8 +182,8 @@ def test_an_authorized_bundle_is_bought_once_and_credited(hosted):
     fac = FakeFacilitator()
     app, t, key = hosted(fac)
     result = _buy(t, key)
-    assert result["status"] == "settled" and result["credits"] == 2000
-    assert _credits(app, key) == 2000 and len(fac.calls_to("settle")) == 1
+    assert result["status"] == "settled" and result["credits"] == 1000
+    assert _credits(app, key) == 1000 and len(fac.calls_to("settle")) == 1
 
 
 def test_the_pack_is_bought_the_same_way(hosted):
@@ -192,7 +192,7 @@ def test_the_pack_is_bought_the_same_way(hosted):
     assert _credits(app, key) == 1000
 
 
-@pytest.mark.parametrize("max_usd", ["0", "1.00", "1.99"])
+@pytest.mark.parametrize("max_usd", ["0", "0.50", "0.99"])
 def test_without_authority_for_the_price_nothing_is_requested(hosted, max_usd):
     fac = FakeFacilitator()
     app, t, key = hosted(fac)
@@ -210,10 +210,10 @@ def test_an_offer_to_another_address_is_refused_before_signing(hosted):
 
 
 def test_an_offer_for_another_amount_is_refused_before_signing(hosted):
-    """The pack's $1 offer is not what a bundle buyer agreed to, even though it is cheaper."""
+    """An offer for another amount than the buyer agreed to is refused, whichever way it differs."""
     fac = FakeFacilitator()
     app, t, key = hosted(fac)
-    wrong = ex.Offer("bundle", ex.PACK.path, ex.BUNDLE.usd, ex.BUNDLE.credits)
+    wrong = ex.Offer("bundle", ex.BUNDLE.path, ex.BUNDLE.usd * 2, ex.BUNDLE.credits * 2)
     with pytest.raises(ex.NotBought):
         _buy(t, key, wrong)
     assert fac.calls == [] and _credits(app, key) == 0
@@ -229,7 +229,7 @@ def test_a_bad_key_is_found_before_anything_is_signed(hosted):
 
 def test_a_sales_cap_refusal_is_not_charged(hosted):
     fac = FakeFacilitator()
-    app, t, key = hosted(fac, BG_MAX_DAILY_SALES_USD="1")
+    app, t, key = hosted(fac, BG_MAX_DAILY_SALES_USD="0.50")
     with pytest.raises(ex.NotBought) as e:
         _buy(t, key)
     assert e.value.status == 503 and fac.calls_to("settle") == [] and _credits(app, key) == 0
@@ -247,7 +247,7 @@ def test_a_failed_settlement_is_pending_not_refused_and_never_bought_twice(hoste
         _buy(t, key)
     assert len(fac.calls_to("settle")) == 1 and _credits(app, key) == 0
     app.state.ledger.reconcile_pending(lambda a, n: True)
-    assert _credits(app, key) == 2000
+    assert _credits(app, key) == 1000
 
 
 def test_a_lost_answer_is_resolved_from_the_ledger_without_paying_again(hosted):
@@ -263,15 +263,15 @@ def test_a_lost_answer_is_resolved_from_the_ledger_without_paying_again(hosted):
             return response
 
     result = _buy(LoseThePaidAnswer(), key)
-    assert result["status"] == "settled" and result["credits"] == 2000
-    assert len(fac.calls_to("settle")) == 1 and _credits(app, key) == 2000
+    assert result["status"] == "settled" and result["credits"] == 1000
+    assert len(fac.calls_to("settle")) == 1 and _credits(app, key) == 1000
 
 
 def test_the_example_states_the_live_offers():
     text = (ROOT / "examples" / "web_read" / "prepaid.py").read_text()
     assert ex.PAY_TO == "0xe6177736853CED6E958ae4F6d1B885098D46a7fb"
-    assert ex.BUNDLE.atomic == 2_000_000 and ex.PACK.atomic == 1_000_000
-    assert "$2" in text and "1,000 pages" in text and "$0.002" in text
+    assert ex.BUNDLE.atomic == 1_000_000 and ex.PACK.atomic == 1_000_000
+    assert "$1" in text and "500 pages" in text and "$0.002" in text
 
 
 def test_choose_runs_from_the_command_line(capsys):
