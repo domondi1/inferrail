@@ -69,10 +69,17 @@ PAID_WITH = "prepaid credits held by the signing wallet (no payment was taken)"
 
 
 def mode_from_env(value: str | None) -> str:
-    v = (value or "off").strip().lower()
+    v = (value or "off").strip().strip("\"'").strip().lower()
     if v in ("1", "true"):
         v = "on"
-    return v if v in MODES else "off"
+    if v not in MODES:
+        # Never silently: a value that isn't a mode leaves the feature off, and says so.
+        log.error(
+            "READ_SIWX_CREDITS=%r is not one of off, accept, on: sign-in credits are off",
+            (value or "")[:32],
+        )
+        return "off"
+    return v
 
 
 def _b64json(value: str) -> Any:
