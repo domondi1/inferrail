@@ -225,7 +225,8 @@ def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | Non
     """The prepaid credit bundle, said where an agent paying per page already reads: the unpaid
     402's JSON body and each paid result. Additive: the x402 offer (PAYMENT-REQUIRED header), the
     MPP challenge and the price are untouched, and per-page buying stays exactly as it is. A
-    suggestion with its condition, never a default: a wallet balance is not authorization."""
+    suggestion with its condition, never a default: a wallet balance is not authorization;
+    prepaying is for an operator who allows it, or when it can't cost more than paying per page."""
     bundle = getattr(credits, "bundle", None)
     top_up = getattr(credits, "top_up", None) or {}
     if not (getattr(task, "prepaid_offer", False) and bundle and "x402_bundle" in top_up):
@@ -235,6 +236,8 @@ def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | Non
     price, n = bundle
     dollars = f"{Decimal(str(price)):f}".rstrip("0").rstrip(".")
     per = credits_for(task, credits)
+    # Break-even: how many paid reads cost what one bundle costs.
+    even = int(Decimal(str(price)) / Decimal(str(settings.price_usd)))
     url = urlsplit(settings.resource_url)
     reads = f"{url.scheme}://{url.netloc}{settings.mount_prefix}/credits{task.path}"
     new_key = f"(a new key: {top_up.get('create_key', 'see the pricing page')})"
@@ -283,9 +286,13 @@ def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | Non
         f"${settings.price_usd}.",
         "buy": buy,
         "then": then,
-        "only_if": f"your operator authorized a one-time ${dollars} prepayment (a wallet balance "
-        "or a spending cap is not authorization) and you expect to keep reading here, in this "
-        f"task or a later one: {keep}. Otherwise keep paying per {noun} here: nothing changes.",
+        "only_if": f"your operator's spending policy allows prepaid purchases, or (unless that "
+        f"policy forbids them) the {noun}s "
+        f"you still have to read in this task would cost more than ${dollars} at "
+        f"${settings.price_usd} each (over {even:,}) and ${dollars} fits your budget: then "
+        f"prepaying never spends more than paying per {noun}; {keep}; "
+        f"unused credits aren't refunded. Otherwise keep paying per {noun} here: nothing "
+        "changes.",
         "if_it_fails": f"A purchase refused or failed before it settled charged nothing: keep "
         f"paying per {noun} here. If you can't tell whether it settled, {unsure}.",
     }

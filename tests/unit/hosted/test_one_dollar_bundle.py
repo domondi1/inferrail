@@ -96,7 +96,10 @@ def test_the_bundle_402_is_one_dollar_and_its_body_says_what_it_is(build):
     assert "1,000 Inferrail credits for $1.00" in body["product"]
     assert "500 Web Read pages" in body["product"] and "no expiry" in body["product"]
     assert "/read/credits/v1/page" in body["then"]
-    assert "is not authorization" in body["only_if"] and "$0.002 a page" in body["only_if"]
+    rule = body["only_if"]
+    assert "spending policy allows prepaid purchases" in rule and "$0.002 a page" in rule
+    assert "(over 500)" in rule and "never spends more than paying per page" in rule
+    assert "aren't refunded" in rule
     assert "don't pay again" in body["if_it_fails"]
     assert "/hosted/v1/wallet/key" in body["if_it_fails"] and "api_key" in body["key"]
 
@@ -115,6 +118,23 @@ def test_with_a_one_dollar_bundle_the_per_page_offer_is_unchanged(build):
     )
     assert "1,000 credits = $1.00 in one payment" in note["buy"]
     assert note["if_it_fails"].startswith("A purchase refused or failed before it settled")
+
+
+def test_every_surface_that_offers_the_bundle_says_when_to_buy_it(build):
+    # An agent decides from whichever surface it reads: the condition must be on all of them,
+    # not only in 402 bodies (a client that pays a 402 itself never shows that body).
+    app = build("one", **ONE_DOLLAR)
+    with TestClient(app) as c:
+        pricing = c.get("/hosted/pricing").json()["credits"]["x402_bundle"]["note"]
+        doc = c.get("/openapi.json").json()
+        page = c.post("/read/v1/page", json={"url": "https://example.com/"}).json()["prepaid"]
+        bundle = c.post("/hosted/v1/credits/x402/bundle", json={}).json()
+    described = doc["paths"]["/hosted/v1/credits/x402/bundle"]["post"]["description"]
+    for text in (pricing, described, page["only_if"], bundle["only_if"]):
+        assert "spending policy allows prepaid purchases" in text
+        assert "unless that policy forbids them" in text  # never overrides an operator's no
+        assert "would cost more than" in text and "fits your budget" in text
+        assert "aren't refunded" in text
 
 
 def test_the_credits_routes_name_the_bundle_as_a_way_to_fund_them(build):

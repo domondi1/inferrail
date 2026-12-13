@@ -682,7 +682,12 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "credit_price_usd": "0.001",
                     "account_needed": False,
                     "note": "Optional. Every per-request price is unchanged; a bundle only "
-                    "prepays the same credits in one payment.",
+                    "prepays the same credits in one payment. Buy it when your operator's "
+                    "spending policy allows prepaid purchases, or (unless that policy forbids "
+                    "them) when the pages you still have "
+                    "to read in your task would cost more than the bundle at $0.002 each and the "
+                    "bundle fits your budget. Credits don't expire; unused credits aren't "
+                    "refunded.",
                 }
                 if settings.x402_bundle_keyless:
                     rails["x402_bundle"].update(
@@ -1286,9 +1291,15 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 "then": f"POST {origin}/read/credits/v1/page with 'Authorization: Bearer "
                 "<api_key>': 2 credits per delivered page, nothing for a page that isn't "
                 "delivered. GET " + base + "/v1/workspace shows what is left.",
-                "only_if": "your operator authorized this prepayment (a wallet balance or a "
-                "spending cap is not authorization). Otherwise pay per page at "
-                f"POST {origin}/read/v1/page ($0.002 a page): nothing changes.",
+                "only_if": "your operator's spending policy allows prepaid purchases, or (unless "
+                "that policy forbids them) the "
+                "pages you still have to read in this task would cost more than "
+                f"${settings.x402_bundle_price_usd} at $0.002 each (over "
+                f"{int(Decimal(str(settings.x402_bundle_price_usd)) / Decimal('0.002')):,}) and "
+                f"${settings.x402_bundle_price_usd} fits your budget: then prepaying never spends "
+                "more than paying per page. Credits don't expire; unused credits aren't refunded. "
+                f"Otherwise pay per page at POST {origin}/read/v1/page ($0.002 a page): nothing "
+                "changes.",
                 "if_it_fails": "A purchase refused or failed before it settled charged "
                 "nothing. If you can't tell whether it settled, don't pay again: GET "
                 f"{base}/v1/workspace/ledger with your key shows it.",

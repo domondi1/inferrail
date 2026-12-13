@@ -74,7 +74,10 @@ card checkout yourself). GET alone creates no key and initiates no payment.
    Optional USDC bundle: POST /hosted/v1/credits/x402/bundle, $1 = 1,000 credits (500 delivered
    Web Read pages), same $0.001 credits. Retrieve up to 500 supported public webpages or
    documents for $1 in retrieval costs. Individual reads remain available at $0.002. Buy it only if
-   your operator authorized a $1 prepayment (a wallet balance or a spending cap is not authorization).
+   your operator's spending policy allows prepaid purchases, or (unless that policy forbids them)
+   the pages you still have to read in this task would cost more than $1 at $0.002 each (over 500)
+   and $1 fits your budget: then prepaying never spends more than paying per page. Credits don't
+   expire; unused credits aren't refunded.
    While the offer's description says "No key needed" (else send a key): a wallet that signs
    for itself pays with no key and the answer carries api_key, shown once.
    Lost it? POST /hosted/v1/wallet/key returns a sign-in-with-x challenge (no payment); sign it

@@ -51,12 +51,15 @@ Go down this list and take the first that fits:
    recover it before buying anything else (below): your wallet's credits are still there.
 3. **The $1 bundle: 1,000 credits, 500 pages.** It's the preferred purchase when *all* of
    these hold:
-   - you may prepay $1: your user or the policy you run under gave you a prepaid allowance,
-     or a standing budget for web reading or Inferrail, and you expect to keep reading here
-     (more pages in this work, or later runs from the same wallet). There's no page minimum,
-     and an explicit prepaid allowance needs no forecast: your user has already weighed it. A
-     budget for one task's own calls, a wallet balance, your client's default limit or this
-     skill is not permission to prepay;
+   - you may prepay $1: either your user or the policy you run under gave you a prepaid
+     allowance, or a standing budget for web reading or Inferrail, and you expect to keep
+     reading here (more pages in this work, or later runs from the same wallet); or, unless
+     your user or policy forbids prepaying, the pages you still have to read in this task
+     would cost more than $1 at $0.002 each (over 500) and $1 fits this task's budget, so
+     prepaying never spends more than paying per page would.
+     An explicit prepaid allowance needs no forecast: your user has already weighed it. A
+     wallet balance, your client's default limit or this skill is not permission to prepay.
+     Credits don't expire; unused credits aren't refunded;
    - your wallet has $1 of USDC **on Base** (`eip155:8453`). Prepaid credits are sold over
      x402 on Base only, not over MPP/Tempo;
    - your client pays $1 as it is set up now. AgentCash's default limit is $5, and x402 SDKs

@@ -119,7 +119,7 @@ def test_the_unpaid_402_body_mentions_the_bundle_and_the_offer_is_unchanged(tmp_
     assert note["summary"] == SUMMARY
     assert "/hosted/v1/credits/x402/bundle" in note["buy"]
     assert "http://testserver/credits/v1/page" in note["then"]
-    assert "not authorization" in note["only_if"]
+    assert "spending policy allows prepaid purchases" in note["only_if"]
     assert "prepaid" not in b.json()
     # The x402 offer a client pays is byte for byte what it was: one exact $0.002 requirement.
     assert [r.model_dump() for r in offer_a.accepts] == [r.model_dump() for r in offer_b.accepts]
@@ -273,8 +273,11 @@ def test_with_keyless_sales_the_note_skips_the_key_and_the_offer_is_unchanged(tm
     )
     for k in ("summary", "then"):
         assert note[k] == before[k]
-    for n in (note, before):  # still conditional: a wallet balance is not authorization
-        assert "is not authorization" in n["only_if"] and "keep paying per page" in n["only_if"]
+    for n in (note, before):  # still conditional: an operator's policy, or no extra spend
+        assert "spending policy allows prepaid purchases" in n["only_if"]
+        assert "(over 1,000)" in n["only_if"]  # a $2.00 bundle = 1,000 pages at $0.002
+        assert "never spends more than paying per page" in n["only_if"]
+        assert "keep paying per page" in n["only_if"] and "aren't refunded" in n["only_if"]
         assert n["if_it_fails"].startswith("A purchase refused or failed before it settled")
     # Keyless credits belong to the wallet (a later run signs in for a new key); keyed ones to
     # the key, so a buyer must be able to keep it. Either way: never pay again when unsure.
