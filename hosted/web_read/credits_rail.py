@@ -194,6 +194,10 @@ def build(
         row = {**row, "receipt": {"rail": "credits", "product": noun, "credits_charged": units,
                                   "credits_remaining": balance, "price_usd": price_usd,
                                   "request_id": getattr(body, "request_id", None)}}  # fmt: skip
+        if request.scope.get("inferrail.siwx_credits"):  # served for a wallet sign-in
+            row["receipt"]["paid_with"] = (
+                "prepaid credits held by the signing wallet (no payment was taken)"
+            )
         row.pop("bytes", None)
         if balance < per_result:  # this key can't pay for another result
             row["credits_used_up"] = used_up

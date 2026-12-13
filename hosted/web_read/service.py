@@ -264,13 +264,25 @@ def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | Non
     else:
         keep = "you can keep the key (the credits never expire)"
         unsure = "don't pay again: the workspace ledger shows whether it settled"
+    then = (
+        f"POST {reads} with that key: {per} credits per delivered {noun}, nothing for a {noun} "
+        "that isn't delivered"
+    )
+    if recover and getattr(settings, "siwx_credits", "off") == "on" and settings.x402:
+        # Credits bought with no key belong to the wallet, and this route serves them to it.
+        here = f"{url.scheme}://{url.netloc}{settings.mount_prefix}{task.path}"
+        then = (
+            f"keep calling POST {here} as now: a client that signs in with the paying wallet "
+            f"(the sign-in-with-x offer in this route's 402; AgentCash does it automatically) "
+            f"is served from the credits, {per} per delivered {noun}, with no key and no "
+            f"payment. Or {then}"
+        )
     return {
         "summary": f"Retrieve up to {n // per:,} supported public webpages or documents for "
         f"${dollars} in retrieval costs. Individual reads remain available at "
         f"${settings.price_usd}.",
         "buy": buy,
-        "then": f"POST {reads} with that key: {per} credits per delivered {noun}, "
-        f"nothing for a {noun} that isn't delivered",
+        "then": then,
         "only_if": f"your operator authorized a one-time ${dollars} prepayment (a wallet balance "
         "or a spending cap is not authorization) and you expect to keep reading here, in this "
         f"task or a later one: {keep}. Otherwise keep paying per {noun} here: nothing changes.",
@@ -483,6 +495,8 @@ class Settings:
     recovery_s: int = 600  # how long a delivered page can be recovered without paying again
     mpp: Any = None  # mpp_rail.MppSettings when MPP (Tempo) payments are also accepted
     allow_get: bool = False  # also sell GET /v1/page?url=... (for clients and indexes that GET)
+    # Prepaid credits on the paid route by Sign-In-With-X (siwx_credits.py): off, accept or on.
+    siwx_credits: str = "off"
     # Also sell over x402. Off means MPP only: an EIP-3009 transfer binds a merchant and amount,
     # not an endpoint, so a second x402 service needs its own receiving address.
     x402: bool = True
@@ -559,6 +573,7 @@ class Settings:
             recovery_s=recovery_s,
             mpp=mpp,
             allow_get=e.get(f"{prefix}ALLOW_GET") == "1",
+            siwx_credits=_sibling("siwx_credits").mode_from_env(e.get(f"{prefix}SIWX_CREDITS")),
             x402=x402,
             unpaid_cap_usd=Decimal(e.get(f"{prefix}UNPAID_CAP_USD", "0.05")),
             commerce_events=e.get(f"{prefix}COMMERCE_EVENTS") == "1",
@@ -1985,10 +2000,21 @@ def create_app(
         except Exception:
             log.exception("AWS Agentic Commerce rail not mounted")
 
+    # A wallet's keyless credits on this paid route by sign-in (siwx_credits.py), off by default.
+    siwx = None
+    rail_credits = credits
+    if credits is not None and settings.x402 and settings.siwx_credits != "off":
+        siwx = _sibling("siwx_credits")
+        if siwx.supported(credits):
+            siwx_tokens = siwx._Tokens()
+            rail_credits = siwx.WalletAwareCredits(credits, siwx_tokens)
+        else:
+            log.error("READ_SIWX_CREDITS set but the credits adapter can't serve sign-ins; off")
+            siwx = None
     if credits is not None:
         try:  # fail-isolated, like the AWS rail
             app.mount("/credits", _sibling("credits_rail").build(
-                task=task, credits=credits, price_usd=settings.price_usd,
+                task=task, credits=rail_credits, price_usd=settings.price_usd,
                 data_dir=settings.data_dir, recovery_s=settings.recovery_s,
                 allow_get=settings.allow_get, event=ledger.event,
                 per_result_elsewhere=per_result_elsewhere,
@@ -2182,4 +2208,13 @@ def create_app(
             out.pop("reads_by_payer", None)
         return JSONResponse(json.loads(json.dumps(out, default=str)))
 
+    if siwx is not None:  # added last: it runs before the x402 gate
+        app.add_middleware(
+            siwx.SiwxCredits,
+            mode=settings.siwx_credits, page_path=f"{settings.mount_prefix}{task.path}",
+            task_path=task.path,
+            resource_url=settings.resource_url, network=settings.network, credits=credits,
+            tokens=siwx_tokens, per_result=credits_for(task, credits), max_units=10,
+            batch=task.units is not None, event=ledger.event,
+        )  # fmt: skip
     return app
