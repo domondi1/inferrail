@@ -378,6 +378,18 @@ class HostedCredits:
         workspace_id = self._ledger.wallet_workspace(address)
         return None if workspace_id is None else self._ledger.balance(workspace_id)
 
+    def wallet_workspace(self, address: str) -> str | None:
+        """The workspace `address` bought credits into without a key, for a sign-in by that
+        same wallet on Web Read's paid route (siwx_credits.py). Never a keyed workspace."""
+        return self._ledger.wallet_workspace(address)
+
+    def workspace_balance(self, workspace_id: str) -> int:
+        return int(self._ledger.balance(workspace_id) or 0)
+
+    def use_siwx_nonce(self, nonce: str) -> bool:
+        """Mark a sign-in nonce used (persistent, shared by every worker); False on a replay."""
+        return bool(self._ledger.use_nonce(nonce))
+
     def paid(self, workspace_id: str) -> bool:
         return self._ledger.has_paid_grant(workspace_id)
 
