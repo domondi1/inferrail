@@ -383,10 +383,54 @@ def test_an_adapter_without_sign_in_support_leaves_the_route_unchanged(tmp_path,
     assert EXT not in _header(c.post("/v1/page", json={"url": "https://site.test/p"}))["extensions"]
 
 
-def test_mode_parsing():
+def test_mode_parsing(caplog):
     mode = svc._sibling("siwx_credits").mode_from_env
     assert [mode(v) for v in (None, "", "off", "accept", "on", "1", "ON", "bogus")] == [
         "off", "off", "off", "accept", "on", "on", "on", "off"]  # fmt: skip
+    # Quotes pasted into a dashboard's value field are not part of the value.
+    assert [mode(v) for v in ('"accept"', "'on'", " accept\n")] == ["accept", "on", "accept"]
+    caplog.clear()
+    assert mode("accepted") == "off"
+    assert "not one of off, accept, on" in caplog.text  # never off silently
+
+
+def _state(c):
+    return c.get("/v1/operator/stats", headers={"authorization": "Bearer op"}).json()[
+        "siwx_credits"
+    ]
+
+
+@pytest.mark.parametrize("mode", ["accept", "on"])
+def test_the_operator_sees_whether_sign_in_credits_run(tmp_path, ledger, mode):
+    c, _ = _app(tmp_path, ledger, mode=mode)
+    assert _state(c) == {"configured": mode, "active": True, "reason": "running", "env_value": ""}
+    off, _ = _app(tmp_path, ledger, mode="off", sub="off")
+    assert _state(off) == {"configured": "off", "active": False, "reason": "off", "env_value": ""}
+
+
+def test_a_mistyped_value_is_shown_to_the_operator(tmp_path):
+    e = {"READ_PAY_TO": "0xA45140E99E9482a50BC3fA5F6000c02FAAB6F65E", "READ_RESOURCE_URL": PAGE,
+         "READ_DATA_DIR": str(tmp_path / "t"), "BG_OPERATOR_TOKEN": "op" * 20,
+         "READ_SIWX_CREDITS": "acept"}  # fmt: skip
+    settings = svc.Settings.from_env(e)
+    c = TestClient(svc.create_app(settings, facilitator=FakeFacilitator()))
+    state = c.get("/v1/operator/stats", headers={"authorization": "Bearer " + "op" * 20}).json()
+    assert state["siwx_credits"] == {
+        "configured": "off",
+        "active": False,
+        "env_value": "acept",
+        "reason": "READ_SIWX_CREDITS is not one of off, accept, on",
+    }
+
+
+def test_the_operator_sees_why_sign_in_credits_do_not_run(tmp_path, caplog):
+    settings = svc.Settings(pay_to="0xA45140E99E9482a50BC3fA5F6000c02FAAB6F65E",
+                            resource_url=PAGE, data_dir=tmp_path / "nc", operator_token="op",
+                            siwx_credits="accept")  # fmt: skip
+    c = TestClient(svc.create_app(settings, facilitator=FakeFacilitator()))  # no credits rail
+    assert _state(c) == {"configured": "accept", "active": False, "env_value": "",
+                         "reason": "no credits rail (READ_CREDITS is not 1)"}  # fmt: skip
+    assert "but sign-in credits are off" in caplog.text
 
 
 # -- the deployed stack (cohost: Hosted + Web Read on one origin) ---------------------------------

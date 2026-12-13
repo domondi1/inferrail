@@ -497,6 +497,7 @@ class Settings:
     allow_get: bool = False  # also sell GET /v1/page?url=... (for clients and indexes that GET)
     # Prepaid credits on the paid route by Sign-In-With-X (siwx_credits.py): off, accept or on.
     siwx_credits: str = "off"
+    siwx_credits_env: str = ""  # READ_SIWX_CREDITS as received (first 32 characters), for stats
     # Also sell over x402. Off means MPP only: an EIP-3009 transfer binds a merchant and amount,
     # not an endpoint, so a second x402 service needs its own receiving address.
     x402: bool = True
@@ -574,6 +575,7 @@ class Settings:
             mpp=mpp,
             allow_get=e.get(f"{prefix}ALLOW_GET") == "1",
             siwx_credits=_sibling("siwx_credits").mode_from_env(e.get(f"{prefix}SIWX_CREDITS")),
+            siwx_credits_env=(e.get(f"{prefix}SIWX_CREDITS") or "")[:32],
             x402=x402,
             unpaid_cap_usd=Decimal(e.get(f"{prefix}UNPAID_CAP_USD", "0.05")),
             commerce_events=e.get(f"{prefix}COMMERCE_EVENTS") == "1",
@@ -2003,14 +2005,31 @@ def create_app(
     # A wallet's keyless credits on this paid route by sign-in (siwx_credits.py), off by default.
     siwx = None
     rail_credits = credits
+    # What the operator sees in /v1/operator/stats: the mode asked for, and whether it runs.
+    siwx_state: dict[str, Any] = {"configured": settings.siwx_credits, "active": False,
+                                  "reason": "off", "env_value": settings.siwx_credits_env}
+    if settings.siwx_credits == "off" and settings.siwx_credits_env.strip(" \"'").lower() not in (
+        "", "off"
+    ):
+        siwx_state["reason"] = "READ_SIWX_CREDITS is not one of off, accept, on"
+    if settings.siwx_credits != "off":
+        if credits is None:
+            siwx_state["reason"] = "no credits rail (READ_CREDITS is not 1)"
+        elif not settings.x402:
+            siwx_state["reason"] = "x402 is off"
     if credits is not None and settings.x402 and settings.siwx_credits != "off":
         siwx = _sibling("siwx_credits")
         if siwx.supported(credits):
             siwx_tokens = siwx._Tokens()
             rail_credits = siwx.WalletAwareCredits(credits, siwx_tokens)
+            siwx_state.update(active=True, reason="running")
         else:
             log.error("READ_SIWX_CREDITS set but the credits adapter can't serve sign-ins; off")
+            siwx_state["reason"] = "the credits adapter can't serve sign-ins"
             siwx = None
+    if settings.siwx_credits != "off" and not siwx_state["active"]:
+        log.error("READ_SIWX_CREDITS=%s but sign-in credits are off: %s",
+                  settings.siwx_credits, siwx_state["reason"])
     if credits is not None:
         try:  # fail-isolated, like the AWS rail
             app.mount("/credits", _sibling("credits_rail").build(
@@ -2204,6 +2223,7 @@ def create_app(
         if not (full or reporting):
             return JSONResponse({"detail": "operator token required"}, status_code=401)
         out = ledger.stats()
+        out["siwx_credits"] = siwx_state
         if not full:  # the reporting credential gets counts only, never wallet addresses
             out.pop("reads_by_payer", None)
         return JSONResponse(json.loads(json.dumps(out, default=str)))
