@@ -1933,6 +1933,22 @@ def origin_api_catalog(app: Starlette) -> dict[str, Any]:
     }
 
 
+def _bundle_line(settings: Any, base: str, origin: str) -> str:
+    """The prepaid bundle, where an agent that only knows this origin starts reading: its terms
+    from the settings it is sold with, and where the conditions for buying it are written."""
+    price = getattr(settings, "x402_bundle_price_usd", None)
+    if not (price and getattr(settings, "x402_pay_to", None)):
+        return ""
+    n = int(settings.x402_bundle_credits) + int(
+        getattr(settings, "x402_bundle_bonus_credits", 0) or 0
+    )
+    return (
+        f" Or prepay: `POST {base}/v1/credits/x402/bundle` sells {n:,} credits for ${price} in one "
+        f"USDC payment on Base ({n // 2:,} pages at 2 credits each); when to buy it is in "
+        f"{origin}{READ_PREFIX}/llms.txt (Prepaid bundle)."
+    )
+
+
 def origin_llms(app: Starlette) -> str:
     """`/llms.txt` at the origin root: where an agent that only knows this origin (from a
     registry listing or a 402) starts. An index of each service's own guide and the contract;
@@ -1954,7 +1970,8 @@ def origin_llms(app: Starlette) -> str:
                 "(streamable HTTP, paid with x402 in the tool call's `_meta`)."
                 if getattr(read, "mcp", False)
                 else ""
-            ),
+            )
+            + _bundle_line(settings, base, origin),
         ]
     read_batch = getattr(app.state, "web_read_batch_settings", None)
     if app.state.discovery_paths and read_batch is not None:

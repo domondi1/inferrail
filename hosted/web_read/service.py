@@ -2101,6 +2101,12 @@ def create_app(
                 f"Funding and workspace creation: {json.dumps(credits.top_up)}. "
                 "A person completes card checkout when offered; no automatic replenishment.\n"
             )
+            note = prepaid_note(settings, task, credits)
+            if note:  # the 402 body's own words, so the guide and the payment response agree
+                text += (
+                    f"\n## Prepaid bundle\n{note['summary']} Buy: {note['buy']}. Buy it only "
+                    f"if {note['only_if']} Then: {note['then']}. {note['if_it_fails']}\n"
+                )
         return text
 
     async def page_post(body: Any, request: Request) -> JSONResponse:

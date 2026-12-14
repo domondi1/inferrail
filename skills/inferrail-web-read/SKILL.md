@@ -1,6 +1,6 @@
 ---
 name: inferrail-web-read
-description: Read public web pages as clean markdown with each page's own metadata (description, canonical URL, authors, published and modified dates, language), one URL for $0.002 or up to 10 URLs in one call at $0.002 per page, paid in USDC from a wallet your agent already has (AgentCash or any x402/MPP client), from prepaid credits when your user has authorized it ($1 of USDC on Base buys 500 pages), or with no wallet from an Inferrail API key your agent can create itself. Use when a task needs the text of an article, docs page, changelog or product page, or evidence from several sources; a page that can't be read (blocked, missing, bot check, JavaScript-only) is never charged, and a retry never pays twice.
+description: Read public web pages as clean markdown with each page's own metadata (description, canonical URL, authors, published and modified dates, language), one URL for $0.002 or up to 10 URLs in one call at $0.002 per page, paid in USDC from a wallet your agent already has (AgentCash or any x402/MPP client), from prepaid credits when your user has authorized it ($1 of USDC on Base buys 600 pages), or with no wallet from an Inferrail API key your agent can create itself. Use when a task needs the text of an article, docs page, changelog or product page, or evidence from several sources; a page that can't be read (blocked, missing, bot check, JavaScript-only) is never charged, and a retry never pays twice.
 ---
 
 # Inferrail Web Read
@@ -38,7 +38,7 @@ refused and never charged.
 ## Choosing how to pay
 
 Every page costs the same $0.002 (2 credits), however you pay. Prepaying changes how often you
-pay, not the price: one payment and one on-chain settlement for up to 500 pages, then each
+pay, not the price: one payment and one on-chain settlement for up to 600 pages, then each
 read is a single request with an API key, with no 402 round trip and no signature per page.
 Go down this list and take the first that fits:
 
@@ -49,8 +49,8 @@ Go down this list and take the first that fits:
 2. **A purchase that may still settle, or a key you lost.** If a prepaid purchase's answer was
    lost, timed out or came back 402 after you paid, or you bought with no key and lost the key,
    recover it before buying anything else (below): your wallet's credits are still there.
-3. **The $1 bundle: 1,000 credits, 500 pages.** It's the preferred purchase when *all* of
-   these hold:
+3. **The $1 bundle: 1,200 credits (1,000 + 200 bonus), 600 pages.** It's the preferred
+   purchase when *all* of these hold:
    - you may prepay $1: either your user or the policy you run under gave you a prepaid
      allowance, or a standing budget for web reading or Inferrail, and you expect to keep
      reading here (more pages in this work, or later runs from the same wallet); or, unless
@@ -70,8 +70,8 @@ Go down this list and take the first that fits:
      it where your user can find it and tell them where.
 
    When they hold, buy without asking again (the authorization already covers it), then tell
-   your user what you bought. With an existing key you can also buy the same 1,000 credits at
-   `/hosted/v1/credits/x402` ($1, always with a key); either way the credits are the same.
+   your user what you bought. With an existing key you can also buy 1,000 credits at
+   `/hosted/v1/credits/x402` ($1, always with a key, no bonus); the credits work the same.
 4. **A smaller allowance.** If you may not prepay $1, don't: pay per page.
 5. **Otherwise pay per page** from your wallet, as below. Don't stop to ask your user when an
    authorized $0.002 payment works; a bundle you couldn't buy is never a reason not to read.

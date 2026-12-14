@@ -71,9 +71,9 @@ card checkout yourself). GET alone creates no key and initiates no payment.
    Creating the checkout URL does not make a payment. No unattended card funding or auto top-up.
    USDC alternative: POST /hosted/v1/credits/x402, $1 = 1,000 credits, with workspace key and
    an authorized x402 client. Live pack terms: https://inferrail-cost-gateway.onrender.com/hosted/pricing
-   Optional USDC bundle: POST /hosted/v1/credits/x402/bundle, $1 = 1,000 credits (500 delivered
-   Web Read pages), same $0.001 credits. Retrieve up to 500 supported public webpages or
-   documents for $1 in retrieval costs. Individual reads remain available at $0.002. Buy it only if
+   Optional USDC bundle: POST /hosted/v1/credits/x402/bundle, $1 = 1,200 credits (1,000 + 200
+   bonus; 600 delivered Web Read pages), same $0.001 credits. Retrieve up to 600 supported public
+   webpages or documents for $1 in retrieval costs. Individual reads remain available at $0.002. Buy it only if
    your operator's spending policy allows prepaid purchases, or (unless that policy forbids them)
    the pages you still have to read in this task would cost more than $1 at $0.002 each (over 500)
    and $1 fits your budget: then prepaying never spends more than paying per page. Credits don't

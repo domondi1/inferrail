@@ -176,3 +176,28 @@ def test_one_dollar_is_within_the_stock_sdk_default_cap():
         ONE_DOLLAR["BG_X402_BUNDLE_CREDITS"]
     )
     assert Decimal(ONE_DOLLAR["BG_X402_BUNDLE_PRICE_USD"]) <= Decimal("1")
+
+
+def test_the_machine_guides_state_the_bundle_and_when_to_buy_it(build):
+    # An agent that starts from the origin's /llms.txt or Web Read's own guide meets the same
+    # terms and the same condition as the 402 body (prepaid_note), bonus included.
+    app = build("guides", **ONE_DOLLAR, BG_X402_BUNDLE_BONUS_CREDITS="200")
+    with TestClient(app) as c:
+        root = c.get("/llms.txt").text
+        guide = c.get("/read/llms.txt").text
+        note = c.post("/read/v1/page", json={"url": "https://example.com/"}).json()["prepaid"]
+    assert "/hosted/v1/credits/x402/bundle` sells 1,200 credits for $1.00" in root
+    assert "(600 pages at 2 credits each)" in root and "/read/llms.txt (Prepaid bundle)" in root
+    assert "## Prepaid bundle" in guide
+    for part in ("summary", "only_if", "then"):
+        assert note[part] in guide
+    assert "Retrieve up to 600 supported public webpages" in guide
+    assert "unless that policy forbids them" in guide  # never overrides an operator's no
+    assert "1,000 credits = $1)" in guide  # the pack: no bonus
+
+
+def test_without_a_bundle_the_guides_never_name_one(build):
+    app = build("noguide")
+    with TestClient(app) as c:
+        root, guide = c.get("/llms.txt").text, c.get("/read/llms.txt").text
+    assert "/v1/credits/x402/bundle" not in root and "## Prepaid bundle" not in guide
