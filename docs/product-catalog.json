@@ -40,15 +40,17 @@
       "prepaid_bundle": {
         "endpoint": "/hosted/v1/credits/x402/bundle",
         "price_usd": "1.00",
-        "credits": 1000,
-        "results": 500,
+        "credits": 1200,
+        "paid_credits": 1000,
+        "bonus_credits": 200,
+        "results": 600,
         "payment_methods": [
           "x402_base_usdc"
         ],
         "requires": "while the live offer says No key needed: nothing for a wallet that signs for itself (the answer carries a key; recovery by wallet sign-in at POST /hosted/v1/wallet/key, no payment); a smart-contract wallet sends a workspace key (POST /hosted/v1/workspaces)",
         "note": "Optional. Same $0.001 credits; individual reads remain $0.002. Charged per delivered page from the credits.",
-        "verification": "Unpaid HTTP 402: one x402 offer of 1000000 on Base, description says no key needed; POST /hosted/v1/wallet/key answers 402 with a sign-in-with-x challenge and no payment offer; a throwaway wallet's sign-in is refused 404 no_wallet_credits. No purchase made.",
-        "verified_at": "2026-12-10"
+        "verification": "Unpaid HTTP 402: one x402 offer of 1000000 on Base, description says 1,000 + 200 bonus credits and no key needed; live /hosted/pricing x402_bundle credits 1200 (paid 1000, bonus 200); POST /hosted/v1/wallet/key answers 402 with a sign-in-with-x challenge and no payment offer. The bonus is the live offer's: /hosted/pricing states the current terms. No purchase made.",
+        "verified_at": "2026-12-14"
       }
     },
     {

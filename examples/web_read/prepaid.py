@@ -7,9 +7,10 @@
 
 Two ways to pay for the same page, at the same $0.002:
 - per page: one x402 or MPP payment per delivered page (`/read/v1/page`), no account, no key;
-- prepaid credits: one USDC payment on Base for 1,000 credits ($1, 500 pages) on a free
-  workspace key, then one plain request per page
-  (`/read/credits/v1/page`), with no 402 round trip, signature or settlement per page.
+- prepaid credits: one USDC payment on Base for 1,000 credits ($1, 500 pages; the bundle adds
+  200 bonus credits, 600 pages, while its live offer says so) on a free workspace key, then
+  one plain request per page (`/read/credits/v1/page`), with no 402 round trip, signature or
+  settlement per page.
 
 `choose()` is the order this skill follows. It never buys because a wallet could afford it:
 - credits you already hold are used first;

@@ -27,6 +27,16 @@ canonical URLs, inventory evidence and essential payment/discovery consistency. 
 does not depend on live services or assert that static documentation proves deployment.
 The optional live mode sends no credentials and cannot authorize a purchase.
 
+## Verification: 2026-12-14
+
+- Bundle bonus live: `POST /hosted/v1/credits/x402/bundle` is the same one x402 offer of $1.00 on
+  Base; its terms are 1,200 credits (1,000 + 200 bonus, 600 Web Read pages), as live Hosted
+  pricing states (`credits.x402_bundle`: credits 1200, paid_credits 1000, bonus_credits 200).
+- Web Read's per-page 402 (`/read/v1/page`) carries a `sign-in-with-x` offer next to the
+  unchanged $0.002 x402 offer: a wallet holding prepaid credits signs in and reads from them.
+- Unchanged: the $1/1,000 USDC pack (no bonus); Web Read page and batch $0.002. No purchase was
+  made.
+
 ## Verification: 2026-12-10
 
 - Keyless bundle live: the unpaid 402 of `POST /hosted/v1/credits/x402/bundle` is the same one

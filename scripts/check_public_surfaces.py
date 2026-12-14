@@ -107,6 +107,20 @@ def check_local() -> list[str]:
         if bundle and (bundle["endpoint"] not in website or bundle["endpoint"] not in repo
                        or "$" + bundle["price_usd"].removesuffix(".00") not in pricing):
             errors.append(f"{product['id']}: prepaid bundle missing from discovery or pricing")
+        if bundle:
+            # The bundle's terms read the same everywhere an agent or buyer may meet them; --live
+            # checks the catalog against the live offer.
+            skill = (ROOT / "skills" / "inferrail-web-read" / "SKILL.md").read_text()
+            developers = (DOCS / "developers" / "index.html").read_text()
+            credits, pages = f"{bundle['credits']:,} credits", f"{bundle['results']}"
+            surfaces = {"llms.txt": repo, "docs/llms.txt": website, "README": readme,
+                        "pricing page": pricing, "developers page": developers,
+                        "Web Read skill": skill}  # fmt: skip
+            for name, text in surfaces.items():
+                said = (f"up to {pages} ", f"{pages} delivered", f"{pages} pages")
+                if credits not in text or not any(p in text for p in said):
+                    errors.append(f"{product['id']}: {name} does not state the bundle's "
+                                  f"{credits} / {pages} pages")  # fmt: skip
     if "read/credits/v1/page" not in readme or "inferrailCreditTools" not in readme:
         errors.append("README: missing no-wallet purchase path")
     sdk_release = next(r["published"] for r in catalog["releases"]
