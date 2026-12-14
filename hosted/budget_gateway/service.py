@@ -213,6 +213,21 @@ def authorization_checker(settings: Settings) -> Any:
     )
 
 
+# CDP's x402 schema caps resource.description at 500 characters: a longer one makes the facilitator
+# reject the offer ("invalid discovery configuration"), so it is never listed and may not settle.
+X402_DESCRIPTION_MAX = 500
+
+
+def _bundle_description(text: str) -> str:
+    """The bundle offer's description, refused at startup if CDP would reject it."""
+    if len(text) > X402_DESCRIPTION_MAX:
+        raise ValueError(
+            f"the bundle's x402 description is {len(text)} characters; CDP accepts at most "
+            f"{X402_DESCRIPTION_MAX} (shorten it, or the base URL)"
+        )
+    return text
+
+
 def bundle_terms(settings: Any) -> tuple[int, int, int, str]:
     """(paid credits, bonus credits, total, how to say it) for the prepaid bundle."""
     paid = int(settings.x402_bundle_credits)
@@ -1357,7 +1372,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     network=settings.x402_network,
                 ),
                 resource=settings.public_base_url + "/v1/credits/x402/bundle",
-                description=(
+                description=_bundle_description(
                     f"Prepaid bundle: {bundle_terms(settings)[3]} "
                     f"(${settings.x402_bundle_price_usd}), {bundle_terms(settings)[2] // 2:,} "
                     "Web Read pages at 2 credits each, or any credits route at its own price. "
@@ -1366,7 +1381,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                         "No key needed (a wallet that signs for itself; smart-contract wallets "
                         "send a key): pay from your wallet and the answer includes an API key "
                         "for these credits (lost it? sign in with the same wallet at POST "
-                        f"{settings.public_base_url}/v1/wallet/key). Or send a workspace key as "
+                        f"{settings.mount_prefix}/v1/wallet/key). Or send a workspace key as "
                         "a Bearer token to add the credits to it."
                         if settings.x402_bundle_keyless
                         else "Send your workspace key as a Bearer token."
