@@ -569,3 +569,73 @@ def test_a_payment_setting_that_leaves_address_intelligence_off_stops_the_deploy
     assert preflight.check_offers(cohost, hosted, {**env, "INTEL_MPP_CHAIN_ID": "42431"}) == []
     del env["INTEL_PAY_TO"]
     assert preflight.check_offers(cohost, hosted, env) == []
+
+
+def _bundle_preflight(preflight, tmp_path, name, **env):
+    """The bundle check on the cohost as production builds it (keyless, mounted at /hosted, its
+    own base URL), with a fake facilitator and no other products."""
+    import types
+
+    pytest.importorskip("x402")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _x402_fake_facilitator import FakeFacilitator
+
+    spec = importlib.util.spec_from_file_location(name, HOSTED / "cohost.py")
+    assert spec is not None and spec.loader is not None
+    cohost = importlib.util.module_from_spec(spec)
+    sys.modules[name] = cohost
+    spec.loader.exec_module(cohost)
+    modules = cohost.load_modules()
+    settings = modules[1].Settings.from_env({
+        "BG_DATA_DIR": str(tmp_path / "data"), "BG_MOUNT_PREFIX": "/hosted",
+        "BG_PUBLIC_BASE_URL": "https://inferrail-cost-gateway.onrender.com/hosted",
+        "BG_X402_PAY_TO": "0x" + "9" * 40, "BG_X402_NETWORK": "eip155:8453",
+        "BG_X402_BUNDLE_PRICE_USD": "1.00", "BG_X402_BUNDLE_CREDITS": "1000",
+        "BG_X402_BUNDLE_KEYLESS": "1", "BG_X402_MAINNET_APPROVED": "1",
+        "BG_BASE_RPC_URL": "https://rpc.example", **env,
+    })  # fmt: skip
+
+    def make_app(hosted, tmp):
+        return cohost.create_combined_app(
+            Path(tmp) / "trial", hosted, facilitator=FakeFacilitator(network="eip155:8453"),
+            modules=modules,
+            web_search=None, finder=None, packages=None, domains=None, godmode=None,
+            jobs=None, job_search=None, tech=None, contacts=None, robust=None, intel=None,
+        )  # fmt: skip
+
+    return types.SimpleNamespace(
+        run=lambda: preflight.check_bundle_offer(cohost, settings, make_app), service=modules[1]
+    )
+
+
+def test_the_bundle_offer_production_serves_passes_preflight(preflight, tmp_path, capsys):
+    # Production's settings on 2026-12-14, and the largest bonus allowed.
+    for bonus in ("200", "1000"):
+        pf = _bundle_preflight(preflight, tmp_path / bonus, f"bg_cohost_bundle_{bonus}",
+                               BG_X402_BUNDLE_BONUS_CREDITS=bonus)  # fmt: skip
+        assert pf.run() == []
+    assert "prepaid bundle: offer passes the facilitator's verify schema" in capsys.readouterr().out
+
+
+def test_a_bundle_offer_the_facilitator_would_reject_stops_the_deploy(
+    preflight, tmp_path, monkeypatch
+):
+    # The 2026-12-14 failure: the bundle's description over CDP's 500 characters. The contract
+    # check catches it even without the service's own startup guard.
+    pf = _bundle_preflight(preflight, tmp_path, "bg_cohost_bundle_long",
+                           BG_X402_BUNDLE_BONUS_CREDITS="200")  # fmt: skip
+    monkeypatch.setattr(pf.service, "_bundle_description", lambda text: text + " " + "x" * 60)
+    problems = pf.run()
+    assert problems and all(p.startswith("prepaid bundle:") for p in problems)
+    assert any("description" in p for p in problems), problems
+    monkeypatch.undo()
+    monkeypatch.setattr(pf.service, "X402_DESCRIPTION_MAX", 10)  # the service's own guard
+    (problem,) = pf.run()
+    assert "does not build" in problem and "CDP accepts at most 10" in problem
+
+
+def test_no_bundle_no_bundle_check(preflight, tmp_path):
+    import types
+
+    off = types.SimpleNamespace(x402_pay_to="0x" + "9" * 40, x402_bundle_price_usd=None)
+    assert preflight.check_bundle_offer(None, off) == []
