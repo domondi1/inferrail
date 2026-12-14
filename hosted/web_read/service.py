@@ -2021,7 +2021,11 @@ def create_app(
         siwx_state["reason"] = "READ_SIWX_CREDITS is not one of off, accept, on"
     if settings.siwx_credits != "off":
         if credits is None:
-            siwx_state["reason"] = "no credits rail (READ_CREDITS is not 1)"
+            # Also true of a route that never takes credits (the batch route, by design).
+            siwx_state["reason"] = (
+                "no credits rail on this route (READ_CREDITS is not 1, or the route never "
+                "takes credits)"
+            )
         elif not settings.x402:
             siwx_state["reason"] = "x402 is off"
     if credits is not None and settings.x402 and settings.siwx_credits != "off":
@@ -2035,8 +2039,8 @@ def create_app(
             siwx_state["reason"] = "the credits adapter can't serve sign-ins"
             siwx = None
     if settings.siwx_credits != "off" and not siwx_state["active"]:
-        log.error("READ_SIWX_CREDITS=%s but sign-in credits are off: %s",
-                  settings.siwx_credits, siwx_state["reason"])
+        log.error("READ_SIWX_CREDITS=%s but sign-in credits are off on %s: %s",
+                  settings.siwx_credits, settings.resource_url, siwx_state["reason"])
     if credits is not None:
         try:  # fail-isolated, like the AWS rail
             app.mount("/credits", _sibling("credits_rail").build(

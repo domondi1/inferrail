@@ -429,8 +429,11 @@ def test_the_operator_sees_why_sign_in_credits_do_not_run(tmp_path, caplog):
                             siwx_credits="accept")  # fmt: skip
     c = TestClient(svc.create_app(settings, facilitator=FakeFacilitator()))  # no credits rail
     assert _state(c) == {"configured": "accept", "active": False, "env_value": "",
-                         "reason": "no credits rail (READ_CREDITS is not 1)"}  # fmt: skip
-    assert "but sign-in credits are off" in caplog.text
+                         "reason": "no credits rail on this route (READ_CREDITS is not 1, "
+                                   "or the route never takes credits)"}  # fmt: skip
+    # The log names the route: several Web Read routes share READ_SIWX_CREDITS, and one of them
+    # (the batch route) never takes credits, so an unnamed line misleads.
+    assert f"but sign-in credits are off on {PAGE}" in caplog.text
 
 
 # -- the deployed stack (cohost: Hosted + Web Read on one origin) ---------------------------------
