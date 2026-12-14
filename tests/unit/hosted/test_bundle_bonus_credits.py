@@ -23,7 +23,11 @@ pytest.importorskip("x402")
 pytest.importorskip("eth_account")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _x402_fake_facilitator import FakeFacilitator, settle_failure  # noqa: E402
+from _x402_fake_facilitator import (  # noqa: E402
+    FakeFacilitator,
+    decode_payment_required,
+    settle_failure,
+)
 from test_budget_gateway_bundle import (  # noqa: E402
     BUNDLE_PATH,
     PACK_PATH,
@@ -173,3 +177,27 @@ def test_web_reads_prepaid_note_counts_the_bonus_pages(build):  # noqa: F811
     with TestClient(app) as c:
         note = c.post("/read/v1/page", json={"url": "https://example.com/"}).json()["prepaid"]
     assert note["summary"].startswith("Retrieve up to 600 supported public webpages")
+
+
+def test_the_deployed_bundle_offer_fits_the_facilitators_description_limit(build):  # noqa: F811
+    # Production's shape (the cohost, keyless sales, mounted at /hosted, its own base URL) with
+    # the largest bonus allowed. A description over 500 characters made CDP reject the offer
+    # ("invalid discovery configuration") on 2026-12-14; the base URL is no longer part of it.
+    app = build("limit", **{**ONE, "BG_X402_BUNDLE_KEYLESS": "1",
+                            "BG_X402_BUNDLE_BONUS_CREDITS": "1000",
+                            "BG_PUBLIC_BASE_URL": "https://inferrail-cost-gateway.onrender.com/hosted",
+                            })  # fmt: skip
+    with TestClient(app) as c:
+        r = c.post("/hosted/v1/credits/x402/bundle", json={})
+    assert r.status_code == 402
+    description = decode_payment_required(r).resource.description
+    assert "1,000 Inferrail credits + 1,000 bonus credits" in description
+    assert "POST /hosted/v1/wallet/key" in description  # a path: same origin as the offer
+    assert len(description) <= 500
+
+
+def test_an_offer_the_facilitator_would_reject_never_starts(mods):  # noqa: F811
+    assert mods.X402_DESCRIPTION_MAX == 500
+    with pytest.raises(ValueError, match="CDP accepts at most 500"):
+        mods._bundle_description("x" * 501)
+    assert mods._bundle_description("x" * 500) == "x" * 500

@@ -221,6 +221,7 @@ def check(
     problems += _check_domain(cohost, settings, env, expect_read_pay_to, expect_domain_x402_pay_to)
     problems += _check_package(cohost, settings, env, expect_read_pay_to, expect_pkg_x402_pay_to)
     problems += check_offers(cohost, settings, env)
+    problems += check_bundle_offer(cohost, settings)
     if env.get("CDP_WALLET_SECRET"):
         problems.append(
             "CDP_WALLET_SECRET is set: remove it; this service never signs for a wallet"
@@ -360,6 +361,55 @@ def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
                              for p in found]  # fmt: skip
             else:
                 print(f"{name}: offer passes the facilitator's verify schema")
+    return problems
+
+
+def check_bundle_offer(
+    cohost: Any, settings: Any, make_app: Callable[[Any, str], Any] | None = None
+) -> list[str]:
+    """The prepaid bundle's unpaid 402 (a Hosted route, so not in check_offers' product list),
+    checked against the same facilitator schema and Bazaar listing rules. On 2026-12-14 the bonus
+    wording made its description 519 characters: CDP rejected the offer while this preflight,
+    which did not look at the bundle, passed. No network call and no payment."""
+    if not (settings.x402_pay_to and settings.x402_bundle_price_usd):
+        return []
+    import types
+
+    from fastapi.testclient import TestClient
+
+    contract = cohost._load("web_read_x402_contract",
+                            cohost.HOSTED_DIR.parent / "web_read" / "x402_contract.py")  # fmt: skip
+    if make_app is None:
+        def make_app(hosted: Any, tmp: str) -> Any:
+            return cohost.create_combined_app(Path(tmp) / "trial", hosted)
+    with tempfile.TemporaryDirectory() as tmp:  # never touch the real disk here
+        hosted = dataclasses.replace(settings, data_dir=Path(tmp) / "hosted")
+        try:
+            app = make_app(hosted, tmp)
+        except Exception as ex:
+            return [f"prepaid bundle: the app does not build with this offer: {ex}"]
+        try:
+            with _offline_facilitator(types.SimpleNamespace(network=settings.x402_network)):
+                r = TestClient(app).post(
+                    f"{settings.mount_prefix}/v1/credits/x402/bundle", json={}
+                )  # CDP's validator probes with an unpaid POST of `{}`
+        finally:
+            app.state.hosted_app.state.release_instance_lock()
+    header = r.headers.get("payment-required")
+    if r.status_code != 402 or not header:
+        return [f"prepaid bundle: the unpaid request got HTTP {r.status_code}, not a 402 with "
+                "an x402 offer"]  # fmt: skip
+    required = contract.decode_payment_required(header)
+    problems = [f"prepaid bundle: the Bazaar listing is out of spec: {p}"
+                for p in contract.listing_problems(required)]  # fmt: skip
+    try:
+        found = contract.offer_problems(required)
+    except ImportError:
+        return [*problems, "prepaid bundle: cdp-sdk is missing, so the offer can't be checked"]
+    problems += [f"prepaid bundle: the facilitator would refuse every payment: {p}"
+                 for p in found]  # fmt: skip
+    if not problems:
+        print("prepaid bundle: offer passes the facilitator's verify schema")
     return problems
 
 
