@@ -212,6 +212,14 @@ def build(
             event("channel", f"{source}:{'credits' if bought else 'trial'}_delivered")
         if mark is not None:
             mark(workspace, f"source:{source}:delivered")
+        if bought:
+            # One payload-free mark per paying workspace and UTC day: its first day is its first
+            # prepaid read, a second day is repeat prepaid use (God Mode, operator report).
+            day_mark = getattr(credits, "mark", None)
+            if day_mark is not None:
+                day_mark(workspace, "prepaid_read")
+            if request.headers.get("x-inferrail-prepaid", "").strip().lower() == "credits":
+                event("prepaid_client", "credits")
         return JSONResponse(row)
 
     async def page_post(body: Any, request: Request) -> JSONResponse:

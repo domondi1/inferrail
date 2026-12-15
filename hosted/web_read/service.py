@@ -807,6 +807,31 @@ def _source(request: Any) -> str | None:
     return value if value in SOURCES else None
 
 
+# The payment path a prepaid-aware client (packages/ai-sdk-tools createPrepaidPayer) says it took,
+# from `x-inferrail-prepaid`: "credits", or "per_page:<why prepaid wasn't used>". One of these
+# fixed codes, never a buyer's identity; anything else is counted as "other". Counted only on a
+# request that pays, so a price check is never read as a purchasing decision.
+PREPAID_REASONS = frozenset({
+    "not_offered", "not_authorized", "over_allowance", "insufficient_balance", "needs_key",
+    "wallet_cannot_sign_in", "smart_contract_wallet", "client_limit", "refused_before_signing",
+    "purchase_pending", "credits_unavailable", "purchase_refused", "spend_cap", "no_decision",
+    "bundle_preferred",
+})  # fmt: skip
+
+
+def prepaid_path(request: Any) -> str | None:
+    value = (request.headers.get("x-inferrail-prepaid") or "").strip().lower()[:64]
+    if not value:
+        return None
+    if value == "credits":
+        return value
+    kind, _, why = value.partition(":")
+    if kind != "per_page":
+        return "other"
+    status = why.startswith("http_") and why[5:].isdigit() and len(why) == 8
+    return f"per_page:{why}" if why in PREPAID_REASONS or status else "per_page:other"
+
+
 def _stats_token(e: dict[str, str]) -> str | None:
     """INFERRAIL_STATS_TOKEN, when it is long enough and isn't the operator token (sharing the
     operator token would defeat the point of a narrow credential)."""
@@ -1929,6 +1954,11 @@ def create_app(
             mpp_paid = mpp_rail.is_mpp_authorization(request.headers.get("authorization"))
             paying_now = signed or mpp_paid
             ledger.event("channel", f"{source}:{'attempt' if paying_now else 'challenge'}")
+        prepaid_note = prepaid_path(request) if page else None
+        if prepaid_note and (
+            signed or mpp_rail.is_mpp_authorization(request.headers.get("authorization"))
+        ):
+            ledger.event("prepaid_client", prepaid_note)
         if rail and page and mpp_rail.is_mpp_authorization(request.headers.get("authorization")):
             ledger.expire(settings.recovery_s)
             return await mpp_purchase(request, client)

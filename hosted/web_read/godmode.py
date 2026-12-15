@@ -177,8 +177,12 @@ def short(value: str | None, keep: int = 6) -> str:
 class Evidence:
     """Everything God Mode shows, computed from the ledger (read-only) and the event history."""
 
-    def __init__(self, store: Any, ledger_path: Path, read_settings: Any, gm: GodModeSettings):
+    def __init__(
+        self, store: Any, ledger_path: Path, read_settings: Any, gm: GodModeSettings,
+        hosted_ledger_path: Path | None = None,
+    ):  # fmt: skip
         self.store, self.ledger_path, self.read, self.gm = store, ledger_path, read_settings, gm
+        self.hosted_ledger_path = hosted_ledger_path
         self.price_atomic = int(Decimal(read_settings.price_usd) * 1_000_000)
         chain = getattr(read_settings.mpp, "chain_id", None)
         self.mpp_network = f"tempo:{chain}" if chain else "tempo:4217"
@@ -195,6 +199,85 @@ class Evidence:
             return [dict(r) for r in db.execute(sql, args).fetchall()]
         finally:
             db.close()
+
+    def hosted_rows(self, sql: str, args: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        """Inferrail Hosted's ledger (prepaid purchases), read-only; nothing when not given."""
+        path = self.hosted_ledger_path
+        if path is None or not path.is_file():
+            return []
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        db.row_factory = sqlite3.Row
+        try:
+            return [dict(r) for r in db.execute(sql, args).fetchall()]
+        finally:
+            db.close()
+
+    def prepaid(self) -> dict[str, Any]:
+        """The prepaid conversion funnel, from payload-free counts: Web Read's events (sign-in
+        credits, the path a prepaid-aware client reports) and Hosted's ledger (bundle price
+        checks, signed purchases, settlements, recoveries, prepaid read days per workspace).
+        Request-level counts, except purchasers and workspaces, which are distinct."""
+        ev = {
+            f"{r['kind']}:{r['code']}": r["n"]
+            for r in self.ledger_rows(
+                "SELECT kind, code, COUNT(*) AS n FROM events "
+                "WHERE kind IN ('prepaid', 'prepaid_client', 'credits') GROUP BY kind, code"
+            )
+        }
+        kinds = {
+            r["kind"]: r
+            for r in self.hosted_rows(
+                "SELECT kind, SUM(count) AS n, COUNT(DISTINCT workspace_id) AS workspaces "
+                "FROM usage_events WHERE kind IN ('x402_bundle_challenge', 'x402_challenge', "
+                "'x402_bundle_recorded', 'x402_bundle_keyless_recorded', 'x402_recorded', "
+                "'x402_purchase_pending_refused', 'wallet_key_recovered') GROUP BY kind"
+            )
+        }
+        days = self.hosted_rows(
+            "SELECT COUNT(*) AS days FROM usage_events WHERE kind='prepaid_read' "
+            "GROUP BY workspace_id"
+        )
+        settled = self.hosted_rows(
+            "SELECT p.authorizer AS payer, p.workspace_id AS ws, p.amount_usd_cents AS cents, "
+            "b.runs AS bonus FROM pending_purchases p LEFT JOIN purchase_bonuses b "
+            "ON b.source = p.source AND b.ref = p.ref WHERE p.state='settled' AND p.source='x402'"
+        )
+        bundle_ws = {
+            r["workspace_id"]
+            for r in self.hosted_rows(
+                "SELECT DISTINCT workspace_id FROM usage_events "
+                "WHERE kind IN ('x402_bundle_recorded', 'x402_bundle_keyless_recorded')"
+            )
+        }
+        bundles = [r for r in settled if r["ws"] in bundle_ws or r["bonus"]]
+        payers = {str(r["payer"]).lower() for r in bundles}
+        cls = Counter(self.gm.payer_classes.get(w, "unconfirmed") for w in payers)
+        n = lambda k: int(kinds.get(k, {}).get("n") or 0)  # noqa: E731
+        client = {k.split(":", 1)[1]: v for k, v in ev.items() if k.startswith("prepaid_client:")}
+        return {
+            "hosted_ledger": "read" if self.hosted_ledger_path else "not configured",
+            "bundle_price_checks": n("x402_bundle_challenge"),
+            "bundle_purchases_signed": n("x402_bundle_recorded")
+            + n("x402_bundle_keyless_recorded"),
+            "bundle_purchases_settled": len(bundles),
+            "bundle_purchasers": len(payers),
+            "bundle_purchasers_independent": cls["independent"],
+            "bundle_purchasers_affiliated_or_test": cls["affiliated"] + cls["test"],
+            "bundle_purchasers_unconfirmed": cls["unconfirmed"],
+            "duplicate_purchases_refused": n("x402_purchase_pending_refused"),
+            "credits_recovered_by_wallet": n("wallet_key_recovered"),
+            "workspaces_with_a_prepaid_read": len(days),
+            "workspaces_with_repeat_prepaid_use": sum(1 for r in days if r["days"] >= 2),
+            "prepaid_reads_by_key": ev.get("credits:delivered", 0),
+            "prepaid_reads_by_wallet_sign_in": ev.get("prepaid:siwx_credit_read", 0),
+            "wallet_sign_ins": ev.get("prepaid:siwx_seen", 0),
+            "wallet_sign_ins_without_credits": ev.get("prepaid:siwx_no_wallet_credits", 0)
+            + ev.get("prepaid:siwx_too_few_credits", 0),
+            "client_paths": dict(sorted(client.items(), key=lambda kv: -kv[1])),
+            "client_paths_note": "what a prepaid-aware client (@inferrail/ai-sdk-tools 0.5+) "
+            "reports on paid requests only: per_page:<why prepaid wasn't used>, or credits. "
+            "Clients without it report nothing.",
+        }
 
     # Historical sales: one idempotent import per settled ledger row with no live events.
     def backfill(self) -> int:
@@ -395,6 +478,7 @@ class Evidence:
                 "recoveries": n.get("recovered", 0),
                 "refunds_owed": n.get("refund_owed", 0),
             },
+            "prepaid": self.prepaid(),
             "demand": {
                 "price_checks_since_recorder": sum(d["price_checks"] for d in days.values()),
                 "legacy_funnel": {f"{r['kind']}:{r['code']}": r["n"] for r in legacy},
@@ -822,6 +906,7 @@ def overview_html(s: dict[str, Any], purchases: list[dict[str, Any]], csrf: str)
         + "<table><tbody>"
         + "".join(f"<tr><td>{_e(k)}</td><td>{v}</td></tr>" for k, v in sorted(d["legacy_funnel"].items()))  # noqa: E501
         + "</tbody></table>"
+        + _prepaid_html(s.get("prepaid") or {})
         + "<h2>Definitions</h2><dl>"
         + "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in DEFINITIONS)
         + "</dl>"
@@ -879,6 +964,33 @@ DEFINITIONS = (
         "10% free (critical below 25 MB), or an unwritable event file.",
     ),
 )
+
+
+def _prepaid_html(p: dict[str, Any]) -> str:
+    """The prepaid conversion section: counts only, no wallet or workspace identities."""
+    if not p:
+        return ""
+    paths = "".join(f"<tr><td>{_e(k)}</td><td>{v}</td></tr>" for k, v in p["client_paths"].items())
+    return (
+        "<h2>Prepaid conversion</h2>"
+        + _tiles([
+            ("Bundle price checks", p["bundle_price_checks"], "unsigned 402s: not purchases"),
+            ("Bundle purchases signed", p["bundle_purchases_signed"], "reached the handler"),
+            ("Bundles settled", p["bundle_purchases_settled"],
+             f"{p['bundle_purchasers']} purchasers, {p['bundle_purchasers_independent']} "
+             "confirmed independent"),
+            ("Duplicate purchases refused", p["duplicate_purchases_refused"], "nothing charged"),
+            ("First prepaid read", p["workspaces_with_a_prepaid_read"], "paying workspaces"),
+            ("Repeat prepaid use", p["workspaces_with_repeat_prepaid_use"], "on 2+ days"),
+            ("Reads from credits", p["prepaid_reads_by_key"] + p["prepaid_reads_by_wallet_sign_in"],
+             f"{p['prepaid_reads_by_wallet_sign_in']} by wallet sign-in"),
+            ("Credits recovered", p["credits_recovered_by_wallet"], "wallet sign-in for a key"),
+        ])
+        + f'<p class="muted">Hosted ledger: {_e(p["hosted_ledger"])}. {_e(p["client_paths_note"])}'
+        + "</p><table><thead><tr><th>Client path</th><th>Paid requests</th></tr></thead><tbody>"
+        + (paths or "<tr><td>None reported yet.</td><td></td></tr>")
+        + "</tbody></table>"
+    )  # fmt: skip
 
 
 def _bytes(n: int | None) -> str:
@@ -1204,9 +1316,10 @@ STATIC_DIR = Path(__file__).resolve().parent / "godmode_static"
 
 
 def create_app(
-    store: Any, ledger_path: Path, read_settings: Any, gm: GodModeSettings, *, http: Any = None
+    store: Any, ledger_path: Path, read_settings: Any, gm: GodModeSettings, *, http: Any = None,
+    hosted_ledger_path: Path | None = None,
 ) -> Starlette:
-    evidence = Evidence(store, ledger_path, read_settings, gm)
+    evidence = Evidence(store, ledger_path, read_settings, gm, hosted_ledger_path)
     auth = Auth(gm, store)
     static = {
         "app.css": ((STATIC_DIR / "app.css").read_text(), "text/css"),
