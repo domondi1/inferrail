@@ -9,6 +9,10 @@ Desktop asks for two settings when you install it:
   to try the tools without paying.
 - **Daily budget (USD):** default 0.10. A call that would pass it is refused before anything is
   signed.
+- **Prepaid Web Read credits (USD per day):** default 0, which never buys anything prepaid. With a
+  wallet key and a value of at least 1 (and a daily budget of at least 1), the extension may buy the
+  $1 Web Read bundle (1,200 credits, 600 pages) from the wallet, at most that much a day. Credits the
+  wallet already holds are always used first; otherwise each page is paid at $0.002.
 
 Each delivered result costs $0.002. A page that can't be read, a failed check or a refused call
 costs nothing.
@@ -23,6 +27,17 @@ The script installs the **published** `@inferrail/ai-sdk-tools@<manifest version
 checks the installed version, then runs `mcpb validate` and `mcpb pack` (`@anthropic-ai/mcpb`
 2.1.2). The bundle therefore runs exactly what `npx -y @inferrail/ai-sdk-tools` runs. Bump
 `version` in `manifest.json` with each package release.
+
+## Checked (0.5.0)
+
+- Built by `build.sh` from the published `@inferrail/ai-sdk-tools@0.5.0`; `mcpb validate` passes;
+  13.4 MB.
+- Unpacked and started the way Claude Desktop starts it, with only the manifest's env:
+  - No keys: starts in not-paid mode and lists 5 tools.
+  - Wallet key, prepaid allowance 0 (the default): pays per result under the daily budget; nothing
+    prepaid can be bought.
+  - Wallet key, allowance 1 and budget 1: logs that prepaid credits are authorized up to $1 a day.
+  - A malformed allowance stops startup instead of being read as 0.
 
 ## Checked (0.2.1)
 
