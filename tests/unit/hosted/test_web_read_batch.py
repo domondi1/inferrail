@@ -404,6 +404,36 @@ def test_off_by_default_and_listed_when_enabled(tmp_path):
     assert price == {"mode": "dynamic", "currency": "USD", "min": "0.002", "max": "0.02"}
 
 
+def test_the_batch_never_inherits_sign_in_credits_and_logs_no_error(tmp_path, caplog):
+    """READ_SIWX_CREDITS=on is for the single-page route: the batch (which never takes credits)
+    is built with it off, so its startup logs no 'sign-in credits are off' error and its 402
+    advertises no sign-in. The caller's environment is left as it was."""
+    import base64
+    import json
+    import logging
+
+    from fastapi.testclient import TestClient
+    from test_web_search import ROOT, _load
+
+    cohost = _load("budget_gateway_cohost_batch_siwx", ROOT / "hosted" / "budget_gateway"
+                   / "cohost.py")  # fmt: skip
+    _trial, hosted_mod = cohost.load_modules()
+    hosted = hosted_mod.Settings.from_env(
+        {"BG_DATA_DIR": str(tmp_path / "hosted"), "BG_MOUNT_PREFIX": "/hosted",
+         "BG_PUBLIC_BASE_URL": "http://testserver/hosted", "BG_X402_PAY_TO": "0x" + "9" * 40}
+    )  # fmt: skip
+    env = {"READ_PAY_TO": PAY_TO, "READ_DATA_DIR": str(tmp_path / "wr"), "READ_BATCH": "1",
+           "READ_BATCH_DATA_DIR": str(tmp_path / "wrb"), "READ_SIWX_CREDITS": "on"}  # fmt: skip
+    with caplog.at_level(logging.ERROR):
+        app, settings = cohost.web_read_batch_from_env(hosted, env)
+    assert settings.siwx_credits == "off" and env["READ_SIWX_CREDITS"] == "on"
+    assert not [r for r in caplog.records if "sign-in credits are off" in r.getMessage()]
+    unpaid = TestClient(app).post("/read/v1/pages", json={"urls": ["https://a.test/"]})
+    assert unpaid.status_code == 402
+    required = json.loads(base64.b64decode(unpaid.headers["payment-required"]))
+    assert "sign-in-with-x" not in (required.get("extensions") or {})
+
+
 # -- the single-page protections hold inside a batch -------------------------------------------
 @pytest.mark.parametrize(
     ("url", "code"),
