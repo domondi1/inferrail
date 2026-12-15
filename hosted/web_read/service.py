@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -219,6 +220,26 @@ def credits_for(task: Any, credits: Any) -> int:
     """Credits one delivered result of `task` costs (one credit is $0.001). `credits` is the
     host's Credits, or just a flag where only the wording is needed (Web Read's default: 2)."""
     return getattr(task, "credits_per_result", None) or getattr(credits, "units_per_result", 2)
+
+
+def listed_description(settings: Any, task: Any, credits: Any) -> str:
+    """The offer and Bazaar description, naming the prepaid bundle while it is on sale.
+
+    The Bazaar indexes the per-page route (agents' task search and Wallet MCP read this text before
+    any payment), while the bundle's own route is listed only after its first sale. So the
+    per-page text ends with the bundle's live terms, after the task phrases search ranks. Added only
+    when the whole stays within OFFER_DESCRIPTION_MAX (the longest text that has settled sales);
+    otherwise the description is unchanged. The offer itself (amount, address, network) never is."""
+    base = task.description
+    bundle = getattr(credits, "bundle", None)
+    on_sale = getattr(task, "prepaid_offer", False) and bundle
+    if not (on_sale and prepaid_note(settings, task, credits)):
+        return base
+    price, n = bundle
+    dollars = f"{Decimal(str(price)):f}".rstrip("0").rstrip(".")
+    pages = n // credits_for(task, credits)
+    text = f"{base} Or prepay ${dollars} for {pages:,} {task.result_noun}s."
+    return text if len(text) <= OFFER_DESCRIPTION_MAX else base
 
 
 def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | None:
@@ -1406,6 +1427,8 @@ def create_app(
     reader = fetcher or fetch.Fetcher(settings.user_agent, pdf=settings.pdf)
     task = task or page_task(reader)
     prepaid = prepaid_note(settings, task, credits)
+    if prepaid is not None:
+        task = dataclasses.replace(task, description=listed_description(settings, task, credits))
     # Where a key holder whose credits ran out can still buy one result, with no key.
     per_result_elsewhere = (
         f"POST {settings.resource_url} with no key: ${settings.price_usd} per "

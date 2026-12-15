@@ -422,3 +422,34 @@ def test_the_entitlement_is_counted_without_the_payer_and_not_stored_for_recover
     assert events["prepaid:entitlement_paid_x402"] == 1
     assert "prepaid:offered_paid_x402" not in events
     assert not any("0x" in k for k in events)
+
+
+def test_the_listed_description_names_the_bundle_only_while_it_is_on_sale(tmp_path, ledger):
+    # The Bazaar lists the per-page route from this text before anyone pays; the bundle's own
+    # route is listed only after a sale. So the per-page text ends with the bundle's live terms,
+    # within the longest description that has settled, and the offer itself doesn't change.
+    with_bundle, _ = _app(tmp_path / "a", Credits(ledger))
+    without, _ = _app(tmp_path / "b", Credits(ledger, bundle=None))
+    _, offer_a = _offer(with_bundle)
+    _, offer_b = _offer(without)
+    text = offer_a.resource.description
+    assert text == svc.DESCRIPTION + " Or prepay $2 for 1,000 pages."
+    assert text.startswith(svc.DESCRIPTION) and len(text) <= svc.OFFER_DESCRIPTION_MAX
+    assert offer_b.resource.description == svc.DESCRIPTION
+    assert [r.model_dump() for r in offer_a.accepts] == [r.model_dump() for r in offer_b.accepts]
+    # Production's terms ($1, 1,200 credits at 2 a page) fit too.
+    live = Credits(ledger, bundle=("1.00", 1200))
+    settings = svc.Settings(pay_to=PAY_TO, resource_url="http://testserver/v1/page",
+                            data_dir=tmp_path / "c")  # fmt: skip
+    listed = svc.listed_description(settings, svc.page_task(None), live)
+    assert listed == svc.DESCRIPTION + " Or prepay $1 for 600 pages."
+    assert len(listed) <= svc.OFFER_DESCRIPTION_MAX
+
+
+def test_a_description_with_no_room_for_the_bundle_is_left_unchanged(tmp_path, ledger):
+    import dataclasses
+
+    full = dataclasses.replace(svc.page_task(None), description="x" * svc.OFFER_DESCRIPTION_MAX)
+    settings = svc.Settings(pay_to=PAY_TO, resource_url="http://testserver/v1/page",
+                            data_dir=tmp_path / "c")  # fmt: skip
+    assert svc.listed_description(settings, full, Credits(ledger)) == full.description
