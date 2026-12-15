@@ -505,6 +505,10 @@ def web_read_batch_from_env(hosted_settings: Any, env: dict[str, str] | None = N
         e["READ_MCP"] = "0"
         e["READ_ALLOW_GET"] = "0"
         e["READ_AWS_PRODUCT_ID"] = ""  # AWS Agentic Commerce sells the single-page route only
+        # Sign-in credits (READ_SIWX_CREDITS) are served on the single-page route only: the batch
+        # route never takes credits, so it would otherwise inherit the mode with no credits adapter
+        # and log a startup error. Its 402 never advertised a sign-in; nothing else changes.
+        e["READ_SIWX_CREDITS"] = "off"
         settings = mod.Settings.from_env(e)
         taken = {a.lower() for a in (hosted_settings.x402_pay_to, e.get("SEARCH_PAY_TO")) if a}
         if settings.pay_to.lower() in taken:
