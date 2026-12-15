@@ -285,6 +285,28 @@ def test_bundle_checks_are_counted_by_client_family_only(mods, tmp_path):
     assert not any("secret" in k or "my-agent" in k for k in kinds)
 
 
+def test_a_failing_family_count_never_changes_the_offer_or_a_purchase(mods, tmp_path):
+    # The family is telemetry: if counting it fails, the unpaid 402 is the same offer and a paid
+    # bundle still settles and credits exactly once. Paid requests never reach the counter.
+    fac = FakeFacilitator()
+    app, c, auth = _setup(mods, tmp_path, fac, **BUNDLE)
+    ledger = app.state.ledger
+    real = ledger.count_event
+
+    def flaky(workspace_id, kind, now=None):
+        if kind.startswith("x402_bundle_client:"):
+            raise RuntimeError("disk full")
+        return real(workspace_id, kind, now)
+
+    ledger.count_event = flaky
+    offer = _offer(c, BUNDLE_PATH)
+    assert offer.accepts[0].amount == "2000000"
+    assert _pay(c, BUNDLE_PATH, auth, _authorized(_offer(c, BUNDLE_PATH))).status_code == 200
+    assert len(fac.calls_to("settle")) == 1
+    kinds = dict(ledger._db.execute("SELECT kind, SUM(count) FROM usage_events GROUP BY kind"))
+    assert kinds["x402_bundle_challenge"] == 2  # the existing counter still counts
+
+
 def test_bundle_client_families_match_web_reads():
     import ast
 

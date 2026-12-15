@@ -1463,8 +1463,11 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "x402_bundle_challenge" if bundle else "x402_challenge",
                 )
                 if bundle:  # payload-free: a family label, no workspace, never the raw header
-                    family = _client_family(request.headers.get("user-agent"))
-                    ledger.count_event("", "x402_bundle_client:" + family)
+                    try:  # telemetry only: it never changes the 402 the caller gets
+                        family = _client_family(request.headers.get("user-agent"))
+                        ledger.count_event("", "x402_bundle_client:" + family)
+                    except Exception:  # noqa: BLE001
+                        log.warning("bundle client family not counted", exc_info=True)
             return response
 
         def _record_purchase(
