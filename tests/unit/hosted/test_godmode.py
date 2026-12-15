@@ -1007,6 +1007,8 @@ def test_god_mode_shows_the_prepaid_conversion_funnel_from_both_ledgers(tmp_path
         if i == 0:  # used again on another day
             hosted.count_event(ws, "prepaid_read", now=1_800_000_000 + 86_400)
     hosted.count_event("ws_x", "x402_purchase_pending_refused")
+    for family in ("crawler", "crawler", "node"):
+        hosted.count_event("", f"x402_bundle_client:{family}")
     g = gmod.GodModeSettings(login_secret=SECRET, payer_classes={wallets[0]: "independent",
                                                                   wallets[1]: "test"})  # fmt: skip
     ev = gmod.Evidence(store, settings.data_dir / "web_read.sqlite3", settings, g,
@@ -1021,4 +1023,6 @@ def test_god_mode_shows_the_prepaid_conversion_funnel_from_both_ledgers(tmp_path
     assert p["workspaces_with_a_prepaid_read"] == 2
     assert p["workspaces_with_repeat_prepaid_use"] == 1
     html = gmod.overview_html(ev.summary(), [], "csrf")
+    assert p["bundle_price_checks_by_client"] == {"crawler": 2, "node": 1}
     assert "Prepaid conversion" in html and wallets[0] not in html
+    assert "Bundle price checks by client family" in html and "<td>crawler</td><td>2</td>" in html

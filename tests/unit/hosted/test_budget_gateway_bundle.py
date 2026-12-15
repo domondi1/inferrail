@@ -263,6 +263,65 @@ def test_bundle_challenges_are_counted_apart_from_pack_challenges(mods, tmp_path
     assert kinds.get("x402_bundle_challenge") == 1 and kinds.get("x402_challenge") == 1
 
 
+def test_bundle_checks_are_counted_by_client_family_only(mods, tmp_path):
+    # Who asks for the bundle's price: a coarse family from the User-Agent, never the header
+    # itself, an IP or a workspace. The existing totals are unchanged; the pack isn't counted.
+    app, c, auth = _setup(mods, tmp_path, FakeFacilitator(), **BUNDLE)
+    c.post(BUNDLE_PATH, headers={"user-agent": "node"})
+    c.post(BUNDLE_PATH, headers={**auth, "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1)"})
+    c.post(BUNDLE_PATH, headers={"user-agent": "my-agent/1.0 secret-id-123"})
+    c.post(PACK_PATH, headers={"user-agent": "node"})
+    rows = list(app.state.ledger._db.execute(
+        "SELECT workspace_id, kind, SUM(count) FROM usage_events GROUP BY workspace_id, kind"))
+    kinds: dict[str, int] = {}
+    for ws, kind, n in rows:
+        kinds[kind] = kinds.get(kind, 0) + n
+        if kind.startswith("x402_bundle_client:"):
+            assert ws == ""  # never tied to a workspace
+    assert kinds["x402_bundle_challenge"] == 3 and kinds["x402_challenge"] == 1
+    assert {k: v for k, v in kinds.items() if k.startswith("x402_bundle_client:")} == {
+        "x402_bundle_client:node": 1, "x402_bundle_client:crawler": 1,
+        "x402_bundle_client:other": 1}
+    assert not any("secret" in k or "my-agent" in k for k in kinds)
+
+
+def test_a_failing_family_count_never_changes_the_offer_or_a_purchase(mods, tmp_path):
+    # The family is telemetry: if counting it fails, the unpaid 402 is the same offer and a paid
+    # bundle still settles and credits exactly once. Paid requests never reach the counter.
+    fac = FakeFacilitator()
+    app, c, auth = _setup(mods, tmp_path, fac, **BUNDLE)
+    ledger = app.state.ledger
+    real = ledger.count_event
+
+    def flaky(workspace_id, kind, now=None):
+        if kind.startswith("x402_bundle_client:"):
+            raise RuntimeError("disk full")
+        return real(workspace_id, kind, now)
+
+    ledger.count_event = flaky
+    offer = _offer(c, BUNDLE_PATH)
+    assert offer.accepts[0].amount == "2000000"
+    assert _pay(c, BUNDLE_PATH, auth, _authorized(_offer(c, BUNDLE_PATH))).status_code == 200
+    assert len(fac.calls_to("settle")) == 1
+    kinds = dict(ledger._db.execute("SELECT kind, SUM(count) FROM usage_events GROUP BY kind"))
+    assert kinds["x402_bundle_challenge"] == 2  # the existing counter still counts
+
+
+def test_bundle_client_families_match_web_reads():
+    import ast
+
+    root = Path(__file__).resolve().parents[3] / "hosted"
+
+    def table(path: Path, name: str):
+        tree = ast.parse(path.read_text())
+        node = next(n for n in tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == name for t in n.targets))  # fmt: skip
+        return ast.literal_eval(node.value)
+
+    assert table(root / "budget_gateway" / "service.py", "BUNDLE_CLIENTS") == table(
+        root / "web_read" / "service.py", "_CLIENTS")
+
+
 def test_switching_the_bundle_off_keeps_bought_credits_spendable(mods, tmp_path):
     app, c, auth = _setup(mods, tmp_path, FakeFacilitator(), **BUNDLE)
     assert _pay(c, BUNDLE_PATH, auth, _authorized(_offer(c, BUNDLE_PATH))).status_code == 200

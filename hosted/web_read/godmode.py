@@ -252,11 +252,20 @@ class Evidence:
         bundles = [r for r in settled if r["ws"] in bundle_ws or r["bonus"]]
         payers = {str(r["payer"]).lower() for r in bundles}
         cls = Counter(self.gm.payer_classes.get(w, "unconfirmed") for w in payers)
+        by_client = {
+            r["kind"].split(":", 1)[1]: int(r["n"] or 0)
+            for r in self.hosted_rows(
+                "SELECT kind, SUM(count) AS n FROM usage_events "
+                "WHERE kind LIKE 'x402_bundle_client:%' GROUP BY kind"
+            )
+        }
         n = lambda k: int(kinds.get(k, {}).get("n") or 0)  # noqa: E731
         client = {k.split(":", 1)[1]: v for k, v in ev.items() if k.startswith("prepaid_client:")}
         return {
             "hosted_ledger": "read" if self.hosted_ledger_path else "not configured",
             "bundle_price_checks": n("x402_bundle_challenge"),
+            # Counted from the deploy that added it: earlier checks have no family.
+            "bundle_price_checks_by_client": dict(sorted(by_client.items(), key=lambda kv: -kv[1])),
             "bundle_purchases_signed": n("x402_bundle_recorded")
             + n("x402_bundle_keyless_recorded"),
             "bundle_purchases_settled": len(bundles),
@@ -971,6 +980,10 @@ def _prepaid_html(p: dict[str, Any]) -> str:
     if not p:
         return ""
     paths = "".join(f"<tr><td>{_e(k)}</td><td>{v}</td></tr>" for k, v in p["client_paths"].items())
+    families = "".join(
+        f"<tr><td>{_e(k)}</td><td>{v}</td></tr>"
+        for k, v in p.get("bundle_price_checks_by_client", {}).items()
+    )
     return (
         "<h2>Prepaid conversion</h2>"
         + _tiles([
@@ -989,6 +1002,10 @@ def _prepaid_html(p: dict[str, Any]) -> str:
         + f'<p class="muted">Hosted ledger: {_e(p["hosted_ledger"])}. {_e(p["client_paths_note"])}'
         + "</p><table><thead><tr><th>Client path</th><th>Paid requests</th></tr></thead><tbody>"
         + (paths or "<tr><td>None reported yet.</td><td></td></tr>")
+        + "</tbody></table>"
+        + "<table><thead><tr><th>Bundle price checks by client family</th><th>Checks</th></tr>"
+        + "</thead><tbody>"
+        + (families or "<tr><td>None counted yet.</td><td></td></tr>")
         + "</tbody></table>"
     )  # fmt: skip
 
