@@ -236,6 +236,17 @@ def bundle_terms(settings: Any) -> tuple[int, int, int, str]:
     return paid, bonus, paid + bonus, said
 
 
+# Coarse client families for bundle price checks: the same table as Web Read's per-page funnel
+# (hosted/web_read/service.py _CLIENTS), where the family predicts who pays.
+BUNDLE_CLIENTS = (
+    ("x402scan", "x402scan"), ("agentcash", "agentcash"), ("coinbase", "cdp"), ("cdp", "cdp"),
+    ("inferrail", "inferrail"), ("curl", "curl"), ("python", "python"), ("httpx", "python"),
+    ("aiohttp", "python"), ("node", "node"), ("undici", "node"), ("axios", "node"),
+    ("go-http", "go"), ("bot", "crawler"), ("spider", "crawler"), ("crawl", "crawler"),
+    ("mozilla", "browser"),
+)  # fmt: skip
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
@@ -1423,6 +1434,16 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
             )
         x402_gate = payment_middleware(routes, server)
 
+        def _client_family(user_agent: str | None) -> str:
+            """The caller's coarse client family, from the User-Agent only (never stored raw; no
+            IP), with Web Read's table (web_read/service.py _CLIENTS; a test keeps them equal):
+            so a bundle price check is told apart as a crawler, a validator, our own probe or an
+            agent client that can pay."""
+            ua = (user_agent or "").lower()
+            if not ua:
+                return "none"
+            return next((cls for needle, cls in BUNDLE_CLIENTS if needle in ua), "other")
+
         @app.middleware("http")
         async def _x402(request: Request, call_next: Any) -> Any:
             response = await x402_gate(request, call_next)
@@ -1441,6 +1462,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     (ledger.authenticate(token) if token else None) or "",
                     "x402_bundle_challenge" if bundle else "x402_challenge",
                 )
+                if bundle:  # payload-free: a family label, no workspace, never the raw header
+                    family = _client_family(request.headers.get("user-agent"))
+                    ledger.count_event("", "x402_bundle_client:" + family)
             return response
 
         def _record_purchase(
