@@ -7,8 +7,9 @@
 
 Two ways to pay for the same page, at the same $0.002:
 - per page: one x402 or MPP payment per delivered page (`/read/v1/page`), no account, no key;
-- prepaid credits: one USDC payment on Base for 1,000 credits ($1, 500 pages; the bundle adds
-  200 bonus credits, 600 pages, while its live offer says so) on a free workspace key, then
+- prepaid credits: one USDC payment on Base for 1,000 credits ($1, 500 pages: the pack), or
+  the bundle with its bonus credits (1,200 credits, 600 pages, while its live offer says so;
+  `live_offers()` reads the current terms) on a free workspace key, then
   one plain request per page (`/read/credits/v1/page`), with no 402 round trip, signature or
   settlement per page.
 
@@ -63,9 +64,39 @@ class Offer:
         return int(self.usd * 1_000_000)
 
 
+# Paid credits only: the bundle's bonus credits are whatever its live offer says (live_offers()).
 BUNDLE = Offer("bundle", "/v1/credits/x402/bundle", Decimal("1.00"), 1000)
 PACK = Offer("pack", "/v1/credits/x402", Decimal("1.00"), 1000)
 OFFERS = (BUNDLE, PACK)  # preference order
+
+
+async def live_offers(
+    base: str = HOSTED, transport: httpx.AsyncBaseTransport | None = None
+) -> tuple[Offer, ...]:
+    """The offers on sale now, with the credits each grants (bonus included), from GET
+    /hosted/pricing. An offer that isn't USDC on Base to PAY_TO, or that would sell a credit
+    above $0.001, is left out; a failed lookup returns no offers (pay per page)."""
+    try:
+        async with httpx.AsyncClient(transport=transport, timeout=30) as http:
+            rails = (await http.get(f"{base}/pricing")).json().get("credits", {})
+    except (httpx.HTTPError, ValueError):
+        return ()
+    out = []
+    for offer, rail, field in ((BUNDLE, "x402_bundle", "credits"), (PACK, "x402", "governed_runs")):
+        r = rails.get(rail) or {}
+        try:
+            usd, credits = Decimal(str(r["price_usd"])), int(r[field])
+        except (KeyError, ValueError, ArithmeticError):
+            continue
+        if (
+            r.get("url") != f"{base}{offer.path}"
+            or str(r.get("pay_to", "")).lower() != PAY_TO.lower()
+            or r.get("network") != BASE_MAINNET
+            or credits * Decimal("0.001") < usd
+        ):
+            continue
+        out.append(Offer(offer.name, offer.path, usd, credits))
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -90,7 +121,7 @@ class Choice:
     reason: str
 
 
-def choose(s: Situation) -> Choice:
+def choose(s: Situation, offers: tuple[Offer, ...] = OFFERS) -> Choice:
     """The one purchasing order: use credits, settle what's pending, buy the largest prepaid
     option that is authorized and will be used, otherwise pay per page."""
     if s.credits_remaining >= CREDITS_PER_PAGE:
@@ -108,7 +139,7 @@ def choose(s: Situation) -> Choice:
         authority = max(authority, s.standing_budget_usd)
     if s.can_store_key:
         limit = min(authority, s.client_max_usd, s.base_usdc)
-        for offer in OFFERS:
+        for offer in offers:
             if limit >= offer.usd:
                 pages = offer.credits // CREDITS_PER_PAGE
                 return Choice(f"buy_{offer.name}", f"${offer.usd} for {offer.credits:,} credits "
@@ -245,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--base-usdc", default="0", help="your wallet's USDC on Base")
     c.add_argument("--can-store-key", action="store_true")
     c.add_argument("--no-per-page", action="store_true", help="no x402/MPP client")
+    c.add_argument("--live", action="store_true", help="use the live offers' terms (network)")
+    c.add_argument("--base", default=HOSTED)
     b = sub.add_parser("buy", help="buy prepaid credits on INFERRAIL_API_KEY")
     b.add_argument("offer", choices=[o.name for o in OFFERS])
     b.add_argument("--max-usd", required=True, help="the spending your user authorized")
@@ -257,7 +290,8 @@ def main(argv: list[str] | None = None) -> int:
             standing_budget_usd=Decimal(args.standing_budget_usd),
             more_reads_expected=args.more_reads,
             client_max_usd=Decimal(args.client_max_usd), base_usdc=Decimal(args.base_usdc),
-            can_store_key=args.can_store_key, can_pay_per_page=not args.no_per_page))  # fmt: skip
+            can_store_key=args.can_store_key, can_pay_per_page=not args.no_per_page),
+            asyncio.run(live_offers(args.base)) if args.live else OFFERS)  # fmt: skip
         print(json.dumps({"action": choice.action, "reason": choice.reason}))
         return 0
     key, wallet = os.environ.get("INFERRAIL_API_KEY"), os.environ.get("EVM_PRIVATE_KEY")

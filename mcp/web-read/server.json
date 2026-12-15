@@ -21,7 +21,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@inferrail/ai-sdk-tools",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
@@ -48,6 +48,14 @@
           "isSecret": false,
           "format": "string",
           "default": "0.10"
+        },
+        {
+          "name": "INFERRAIL_PREPAID_MAX_USD_PER_DAY",
+          "description": "With INFERRAIL_WALLET_KEY: the most spent on prepaid Web Read credits (the $1 bundle) per UTC day. Unset or 0 (default): nothing prepaid is bought; credits the wallet already holds are still used first.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string",
+          "default": "0"
         }
       ]
     }

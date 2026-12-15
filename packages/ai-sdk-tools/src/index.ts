@@ -15,6 +15,9 @@
  * - `guardInferrailPrices(client)`: your x402 client refuses to sign an offer from Inferrail's
  *   origin above the listed price or to any address but the service's own. Offers from other
  *   sellers are untouched.
+ * - `createPrepaidPayer({ client, signer, prepaidMaxUsdPerDay })`: a fetch for `inferrailTools`
+ *   that spends credits you already hold first, buys the $1 bundle only when you authorized
+ *   prepaid purchases, and otherwise pays per page exactly as before (see prepaid.ts).
  */
 
 import { tool } from "ai";
@@ -22,6 +25,7 @@ import { z } from "zod";
 import { call, creditsFetch, ORIGIN, type Fetch } from "./core.js";
 
 export * from "./core.js";
+export * from "./prepaid.js";
 
 const ECOSYSTEMS = [
   "npm", "PyPI", "Go", "crates.io", "Maven", "NuGet", "RubyGems", "Packagist", "Hex", "Pub",

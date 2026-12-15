@@ -13,20 +13,29 @@
  *                              tools answer "not paid" and nothing is bought.
  *   INFERRAIL_MAX_USD_PER_DAY  the most this server pays per UTC day (default 0.10). A call that
  *                              would go past it is refused before anything is signed.
- *   INFERRAIL_STATE_DIR        where today's spend is kept (default ~/.inferrail).
+ *   INFERRAIL_PREPAID_MAX_USD_PER_DAY
+ *                              with INFERRAIL_WALLET_KEY: explicit authorization to buy prepaid
+ *                              Web Read credits (the $1 bundle: 1,200 credits, 600 pages, while
+ *                              the live offer says so), at most this much per UTC day. Unset or
+ *                              0: nothing prepaid is ever bought. A purchase must also fit
+ *                              INFERRAIL_MAX_USD_PER_DAY. Credits the wallet already holds are
+ *                              used either way, before any payment.
+ *   INFERRAIL_STATE_DIR        where today's spend is kept (default ~/.inferrail), and the key
+ *                              to purchased credits (prepaid.json, readable by you only).
  *
  * Each delivered result costs $0.002 (a batch of pages, $0.002 per page); an address profile
  * costs $0.01. A page that can't be read, a failed check or a refused call costs nothing. Logs go to stderr; stdout is the protocol.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { call, creditsFetch, guardInferrailPrices, ORIGIN, PRICE_ATOMIC, ROUTES, type Fetch, type Result } from "./core.js";
+import { call, creditsFetch, ORIGIN, PRICE_ATOMIC, PREPAID_PATHS, ROUTES, type Fetch, type Result } from "./core.js";
+import { createPrepaidPayer, type PrepaidState, type PrepaidStore } from "./prepaid.js";
 
-export const SERVER_VERSION = "0.4.0";
+export const SERVER_VERSION = "0.5.0";
 /** How the services count requests from this server (no personal data). */
 export const SOURCE = "mcp-local";
 
@@ -238,6 +247,26 @@ export function fileBudget(cap: bigint, file: string, now: () => Date = () => ne
   };
 }
 
+/** Prepaid state (it can hold a purchased key) in a file only its owner can read. */
+export function filePrepaidStore(file: string): PrepaidStore {
+  return {
+    load(): PrepaidState {
+      try {
+        return JSON.parse(readFileSync(file, "utf8")) as PrepaidState;
+      } catch {
+        return {};
+      }
+    },
+    save(state) {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      const tmp = `${file}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
+      chmodSync(tmp, 0o600);
+      renameSync(tmp, file);
+    },
+  };
+}
+
 const NOT_PAID =
   "Not paid: this MCP server has no way to pay. Set INFERRAIL_API_KEY to an Inferrail workspace " +
   "key with prepaid credits (funded once by card), or INFERRAIL_WALLET_KEY to a wallet holding a " +
@@ -291,7 +320,9 @@ export function createServer({
       // e.g. the budget hook refused to sign: nothing was paid
       r = { ok: false, charged: false, status: 0, error: "not_paid", detail: String((e as Error)?.message ?? e).slice(0, 300) };
     }
-    if (budget) (r.ok ? budget.commit : budget.release)(cost);
+    // A result paid from prepaid credits spent nothing today: the purchase was counted when made.
+    const fromCredits = (r as { receipt?: { rail?: string } }).receipt?.rail === "credits";
+    if (budget) (r.ok && !fromCredits ? budget.commit : budget.release)(cost);
     return text(r, !r.ok);
   }
 
@@ -326,8 +357,14 @@ export function createServer({
 
 const OPTIONAL = "npx -y @inferrail/ai-sdk-tools (npm installs @x402/fetch, @x402/evm and viem with it)";
 
-/** A paying fetch from INFERRAIL_WALLET_KEY: price guard plus "never above this call's cost". */
-async function payingFetch(key: string, origin: string, expected: AsyncLocalStorage<bigint>): Promise<Fetch> {
+/** A paying fetch from INFERRAIL_WALLET_KEY: price guard, "never above this call's cost", and
+ * the prepaid order (credits held first; the bundle only with INFERRAIL_PREPAID_MAX_USD_PER_DAY). */
+async function payingFetch(
+  key: string,
+  origin: string,
+  expected: AsyncLocalStorage<bigint>,
+  prepaid: { maxUsdPerDay: string; stateFile: string; budget: Budget },
+): Promise<Fetch> {
   let x402: typeof import("@x402/fetch"), evm: typeof import("@x402/evm/exact/client"), accounts: typeof import("viem/accounts");
   try {
     [x402, evm, accounts] = await Promise.all([import("@x402/fetch"), import("@x402/evm/exact/client"), import("viem/accounts")]);
@@ -335,15 +372,28 @@ async function payingFetch(key: string, origin: string, expected: AsyncLocalStor
     throw new Error(`paying needs @x402/fetch, @x402/evm and viem next to this package. Start it with: ${OPTIONAL}`);
   }
   const client = new x402.x402Client();
-  evm.registerExactEvmScheme(client, { signer: accounts.privateKeyToAccount(key as `0x${string}`) });
-  guardInferrailPrices(client, origin);
-  client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+  const signer = accounts.privateKeyToAccount(key as `0x${string}`);
+  evm.registerExactEvmScheme(client, { signer });
+  client.onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+    const url = paymentRequired.resource?.url ?? "";
+    // A prepaid purchase is checked by the guard against the exact purchase it authorized.
+    if (url.startsWith(`${origin}/`) && PREPAID_PATHS.includes(new URL(url).pathname)) return;
     const most = expected.getStore();
     if (most === undefined || BigInt(selectedRequirements.amount) > most) {
       return { abort: true, reason: "inferrail-mcp: offer above this call's cost" };
     }
   });
-  return x402.wrapFetchWithPayment(fetch, client) as Fetch;
+  // The guard (with prepaid grants) is installed by the payer.
+  const payer = createPrepaidPayer({
+    client,
+    signer,
+    prepaidMaxUsdPerDay: prepaid.maxUsdPerDay,
+    store: filePrepaidStore(prepaid.stateFile),
+    spend: prepaid.budget,
+    origin,
+    onEvent: (event, reason) => console.error(`inferrail-mcp: prepaid ${event}${reason ? ` (${reason})` : ""}`),
+  });
+  return payer.fetch;
 }
 
 export async function main(env: NodeJS.ProcessEnv = process.env) {
@@ -364,10 +414,19 @@ export async function main(env: NodeJS.ProcessEnv = process.env) {
     );
   }
   if (key) {
-    fetchFn = await payingFetch(key, origin, expected);
     const cap = toAtomic(env.INFERRAIL_MAX_USD_PER_DAY?.trim() || "0.10");
-    budget = fileBudget(cap, join(env.INFERRAIL_STATE_DIR?.trim() || join(homedir(), ".inferrail"), "spend.json"));
+    budget = fileBudget(cap, stateFile());
+    const prepaidMax = env.INFERRAIL_PREPAID_MAX_USD_PER_DAY?.trim() || "0";
+    toAtomic(prepaidMax); // a malformed allowance stops startup instead of being read as 0
+    fetchFn = await payingFetch(key, origin, expected, {
+      maxUsdPerDay: prepaidMax,
+      stateFile: join(dirname(stateFile()), "prepaid.json"),
+      budget,
+    });
     console.error(`inferrail-mcp: paying from your wallet, up to $${Number(cap) / 1e6} per UTC day`);
+    if (toAtomic(prepaidMax) > 0n) {
+      console.error(`inferrail-mcp: prepaid Web Read credits authorized, up to $${prepaidMax} per UTC day`);
+    }
   } else {
     console.error("inferrail-mcp: no INFERRAIL_WALLET_KEY, so calls are not paid (they return 'not paid')");
   }
