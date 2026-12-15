@@ -93,7 +93,8 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1
   -m POST -H "Content-Type: application/json" -b '{}' --max-amount 1
 ```
 
-- `status: settled`, `credits: 1000` and `api_key`: done. The key is shown once: store it
+- `status: settled`, `credits` (the live offer's total, bonus included: 1,200 while it
+  says so) and `api_key`: done. The key is shown once: store it
   where your user can find it, tell them where, and never print it in logs, commit it or put it
   in a URL. Read on the credits route with it. Paying again from the same wallet with no key
   adds to the same credits and returns no new key: keep using the one you have.
@@ -127,7 +128,8 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1
   -b '{}' --max-amount 1
 ```
 
-- `status: settled` and `credits: 1000`: done. Read on the credits route.
+- `status: settled` and `credits` (the live offer's total, bonus included): done. Read on
+  the credits route.
 - Refused before paying (`amount_exceeds_max_amount`, `insufficient_balance`, HTTP 401 for a
   bad key, 503 at a daily sales limit): nothing was charged. Pay per page.
 - Lost, timed out, or a 402 after you paid (either way of buying): **don't pay again.** In

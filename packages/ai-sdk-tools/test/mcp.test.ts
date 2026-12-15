@@ -208,3 +208,25 @@ describe("stdio, paying a local stand-in", () => {
     expect(paid).toEqual([]);
   }, 20000);
 });
+
+describe("mcp prepaid accounting", () => {
+  test("a result paid from prepaid credits doesn't count against today's wallet budget", async () => {
+    const svc = mock(200, { url: "https://a.test/", content_markdown: "x", receipt: { rail: "credits", credits_remaining: 10 } });
+    const budget = budgetIn(tmp(), "0.01");
+    const handle = createServer({ fetch: svc.fetch, budget, origin: ORIGIN });
+    const out: any = await handle(callTool("read_page", { url: "https://a.test/" }));
+    expect(out.result.isError).toBe(false);
+    expect(budget.spentToday()).toBe(0n);
+  });
+
+  test("the prepaid state file is readable by its owner only", async () => {
+    const { filePrepaidStore } = await import("../src/mcp");
+    const { statSync } = await import("node:fs");
+    const file = join(tmp(), "nested", "prepaid.json");
+    const store = filePrepaidStore(file);
+    expect(store.load()).toEqual({});
+    store.save({ apiKey: "irw_secret", credits: 5 });
+    expect(store.load()).toEqual({ apiKey: "irw_secret", credits: 5 });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+});

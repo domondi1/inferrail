@@ -278,3 +278,47 @@ def test_choose_runs_from_the_command_line(capsys):
     assert ex.main(["choose", "--prepaid-allowance-usd", "2", "--client-max-usd", "5",
                     "--base-usdc", "3", "--can-store-key"]) == 0  # fmt: skip
     assert '"action": "buy_bundle"' in capsys.readouterr().out
+
+
+def _pricing(rails):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/pricing")
+        return httpx.Response(200, json={"credits": rails})
+
+    return httpx.MockTransport(handler)
+
+
+def _rail(path, **extra):
+    return {"url": ex.HOSTED + path, "pay_to": ex.PAY_TO, "network": ex.BASE_MAINNET,
+            "asset": "USDC", "price_usd": "1.00", **extra}  # fmt: skip
+
+
+def test_live_offers_states_the_bundle_credits_the_live_offer_grants():
+    """The bundle's credits come from the live offer (1,200 with the bonus), never a constant."""
+    rails = {"x402_bundle": _rail(ex.BUNDLE.path, credits=1200),
+             "x402": _rail(ex.PACK.path, governed_runs=1000)}  # fmt: skip
+    bundle, pack = asyncio.run(ex.live_offers(transport=_pricing(rails)))
+    assert (bundle.name, bundle.credits, bundle.atomic) == ("bundle", 1200, 1_000_000)
+    assert (pack.name, pack.credits) == ("pack", 1000)
+    choice = ex.choose(S(prepaid_allowance_usd=D(1), client_max_usd=D(5), base_usdc=D(3),
+                         can_store_key=True), (bundle, pack))  # fmt: skip
+    assert choice.action == "buy_bundle" and "1,200 credits (600 pages)" in choice.reason
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"pay_to": "0x" + "1" * 40}, {"network": "eip155:84532"}, {"credits": 999},
+     {"url": "https://elsewhere.test/v1/credits/x402/bundle"}, {"price_usd": "one"}],
+)  # fmt: skip
+def test_live_offers_leaves_out_an_offer_it_cant_trust(bad):
+    rails = {"x402_bundle": {**_rail(ex.BUNDLE.path, credits=1200), **bad}}
+    assert asyncio.run(ex.live_offers(transport=_pricing(rails))) == ()
+
+
+def test_live_offers_failing_lookup_means_pay_per_page():
+    def down(request):
+        raise httpx.ConnectError("down")
+
+    assert asyncio.run(ex.live_offers(transport=httpx.MockTransport(down))) == ()
+    assert ex.choose(S(prepaid_allowance_usd=D(5), client_max_usd=D(5), base_usdc=D(5),
+                       can_store_key=True), ()).action == "pay_per_page"  # fmt: skip

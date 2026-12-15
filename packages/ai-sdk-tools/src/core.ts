@@ -121,24 +121,78 @@ export async function call(
   };
 }
 
+/** Prepaid credits are sold on Base in USDC to this address (the bundle and the keyed pack). */
+export const PREPAID_PAY_TO = "0xe6177736853CED6E958ae4F6d1B885098D46a7fb";
+export const BASE_NETWORK = "eip155:8453";
+export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+/** The prepaid purchase routes. Never paid unless the payer granted this exact purchase. */
+export const BUNDLE_PATH = "/hosted/v1/credits/x402/bundle";
+export const PACK_PATH = "/hosted/v1/credits/x402";
+export const PREPAID_PATHS: readonly string[] = [BUNDLE_PATH, PACK_PATH];
+
+/** One authorized prepaid purchase: this route, exactly this amount (USDC base units). */
+export interface PrepaidGrant {
+  path: string;
+  amount: bigint;
+}
+
+export interface GuardOptions {
+  /** The prepaid purchase authorized right now for `path`, if any. Without one, a prepaid
+   * route is refused like any unknown route: the guard is never wider than before. */
+  prepaidGrant?: (path: string) => PrepaidGrant | undefined;
+}
+
+type Offer = { amount: string; payTo: string; network?: string; asset?: string };
+
 /** Minimal shape of an @x402/core x402Client (or x402HTTPClient) that the guard needs. */
 export interface HookableClient {
   onBeforePaymentCreation(
     hook: (ctx: {
       paymentRequired: { resource?: { url?: string } };
-      selectedRequirements: { amount: string; payTo: string };
+      selectedRequirements: Offer;
     }) => Promise<void | { abort: true; reason: string }>,
   ): unknown;
+}
+
+function checkPrepaidOffer(
+  path: string,
+  requirements: Offer,
+  options: GuardOptions,
+): void | { abort: true; reason: string } {
+  const grant = options.prepaidGrant?.(path);
+  if (!grant || grant.path !== path) {
+    return { abort: true, reason: `inferrail: prepaid purchase at ${path} not authorized` };
+  }
+  if (requirements.payTo.toLowerCase() !== PREPAID_PAY_TO.toLowerCase()) {
+    return { abort: true, reason: `inferrail: ${path} must pay ${PREPAID_PAY_TO}` };
+  }
+  if (requirements.network !== BASE_NETWORK) {
+    return { abort: true, reason: `inferrail: ${path} is paid on ${BASE_NETWORK} only` };
+  }
+  if (requirements.asset?.toLowerCase() !== BASE_USDC.toLowerCase()) {
+    return { abort: true, reason: `inferrail: ${path} is paid in USDC on Base only` };
+  }
+  let amount: bigint;
+  try {
+    amount = BigInt(requirements.amount);
+  } catch {
+    return { abort: true, reason: "inferrail: unreadable amount" };
+  }
+  if (amount !== grant.amount) {
+    return { abort: true, reason: `inferrail: ${path} offer is ${amount}, authorized ${grant.amount}` };
+  }
 }
 
 /** The guard's decision for one offer (exported for tests and for clients with other hooks). */
 export function checkOffer(
   resourceUrl: string | undefined,
-  requirements: { amount: string; payTo: string },
+  requirements: Offer,
   origin: string = ORIGIN,
+  options: GuardOptions = {},
 ): void | { abort: true; reason: string } {
   if (!resourceUrl?.startsWith(`${origin}/`)) return; // another seller: not ours to judge
   const path = new URL(resourceUrl).pathname;
+  if (PREPAID_PATHS.includes(path)) return checkPrepaidOffer(path, requirements, options);
   const route = ROUTES[path];
   if (!route) return { abort: true, reason: `inferrail: unknown paid route ${path}` };
   if (requirements.payTo.toLowerCase() !== route.payTo.toLowerCase()) {
@@ -156,10 +210,15 @@ export function checkOffer(
   }
 }
 
-/** Make `client` refuse any Inferrail offer above the listed price or to another address. */
-export function guardInferrailPrices<T extends HookableClient>(client: T, origin: string = ORIGIN): T {
+/** Make `client` refuse any Inferrail offer above the listed price or to another address. A
+ * prepaid purchase is signed only while `options.prepaidGrant` authorizes that exact one. */
+export function guardInferrailPrices<T extends HookableClient>(
+  client: T,
+  origin: string = ORIGIN,
+  options: GuardOptions = {},
+): T {
   client.onBeforePaymentCreation(async (ctx) =>
-    checkOffer(ctx.paymentRequired.resource?.url, ctx.selectedRequirements, origin),
+    checkOffer(ctx.paymentRequired.resource?.url, ctx.selectedRequirements, origin, options),
   );
   return client;
 }

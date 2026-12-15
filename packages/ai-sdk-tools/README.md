@@ -126,6 +126,43 @@ page separately: delivered pages are charged, and failed ones are listed under `
 per check or lookup from the same key, and from 0.4.0 `profileAddress`, at 10 credits ($0.01)
 per delivered profile.
 
+## Prepaid Web Read credits from your wallet (optional)
+
+`createPrepaidPayer` gives `inferrailTools` a fetch that pays each Web Read call the cheapest
+way you have authorized:
+
+1. credits you already hold are spent first (a workspace key from an earlier purchase, or
+   credits your wallet bought with no key, by signing in with the same wallet; no payment);
+2. a purchase whose outcome isn't known yet is checked before anything else is bought: never
+   paid twice;
+3. the $1 bundle (1,200 credits, 600 pages, while the live offer says so) is bought once when
+   you authorized prepaid purchases and the offer is exactly the expected one (amount, address,
+   USDC on Base);
+4. otherwise, and whenever any of that can't run, the page is paid per page ($0.002) in the
+   same call, as before.
+
+```ts
+import { createPrepaidPayer, inferrailTools } from "@inferrail/ai-sdk-tools";
+
+const account = privateKeyToAccount(process.env.EVM_PRIVATE_KEY as `0x${string}`);
+const client = new x402Client();
+registerExactEvmScheme(client, { signer: account });
+const payer = createPrepaidPayer({ client, signer: account, prepaidMaxUsdPerDay: "1.00" });
+const tools = inferrailTools({ fetch: payer.fetch });
+```
+
+- **Authorization is explicit.** Nothing prepaid is bought unless `prepaidMaxUsdPerDay` allows
+  it; a wallet balance is never taken as permission. Your client's own spending limits are
+  left as you set them: a client capped below $1 keeps paying per page.
+- **The price guard stays on.** `createPrepaidPayer` installs `guardInferrailPrices` with one
+  addition: the bundle route is signed only while this payer has authorized that exact
+  purchase. Without it, it is refused like any unknown route.
+- **The key is a secret.** A bundle bought with no key returns one, kept in `store` (memory by
+  default). Pass a store that keeps it safe across runs; lost, it is recovered by signing in
+  with the same wallet.
+- `payer.status()` shows what the payer knows (without the key); `onEvent` reports each step
+  (offer seen, eligible or not and why, purchase, fallback), with no wallet, URL or amount.
+
 ## Use it from an MCP client (Claude Code, Claude Desktop, Cursor)
 
 The package also ships `inferrail-mcp`, a local MCP server (stdio) for clients that can't pay
@@ -163,6 +200,12 @@ For Claude Desktop (`claude_desktop_config.json`) or Cursor (`.cursor/mcp.json`)
   "Pay with an API key" above) and leave out `INFERRAIL_WALLET_KEY`. The server then offers
   `read_page`, `read_pages`, `check_packages`, `lookup_domain` and (from 0.4.0) `profile_address`, paid from the workspace balance, still under
   `INFERRAIL_MAX_USD_PER_DAY`.
+- **Prepaid credits from the wallet (from 0.5.0):** credits the wallet already holds are used
+  before any payment. To let the server buy the $1 bundle when they run out, set
+  `INFERRAIL_PREPAID_MAX_USD_PER_DAY=1.00` (unset or `0`: never buys). A purchase must also fit
+  `INFERRAIL_MAX_USD_PER_DAY`, so raise that to at least `1.10` too; pages read from credits
+  don't count against it. The key for purchased credits is kept in `prepaid.json` next to
+  `spend.json`, readable by you only.
 - **Without a key** the tools still run, and every call answers "not paid" with no charge.
 - **Charged only on delivery:** a page that can't be read, a failed check or a refused call
   costs nothing, and the tool result says so.
