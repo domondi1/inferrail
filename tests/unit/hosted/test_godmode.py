@@ -939,3 +939,86 @@ def test_the_reporting_token_cannot_read_per_wallet_rejections(tmp_path):
     assert c.get("/v1/operator/rejections", headers=operator).status_code == 200
     stats = c.get("/v1/operator/stats", headers=reporting)
     assert stats.status_code == 200 and "reads_by_payer" not in stats.json()
+
+
+# -- prepaid conversion ---------------------------------------------------------------------------
+
+
+def _paid_read(c: TestClient, url: str, prepaid: str | None):
+    headers = {"PAYMENT-SIGNATURE": _sign(c, url)}
+    if prepaid is not None:
+        headers["x-inferrail-prepaid"] = prepaid
+    return c.post("/v1/page", json={"url": url}, headers=headers)
+
+
+def _client_paths(settings) -> dict[str, int]:
+    db = sqlite3.connect(settings.data_dir / "web_read.sqlite3")
+    try:
+        rows = db.execute(
+            "SELECT code, COUNT(*) FROM events WHERE kind='prepaid_client' GROUP BY code"
+        ).fetchall()
+    finally:
+        db.close()
+    return dict(rows)
+
+
+def test_a_clients_reported_prepaid_path_is_counted_on_paid_requests_only(tmp_path):
+    c, store, settings = _x402_app(tmp_path)
+    # a price check carrying the header is not a purchasing decision
+    told = {"x-inferrail-prepaid": "per_page:not_authorized"}
+    assert c.post("/v1/page", json={"url": "https://news.test/a"}, headers=told).status_code == 402
+    assert _paid_read(c, "https://news.test/a", "per_page:not_authorized").status_code == 200
+    assert _paid_read(c, "https://news.test/b", "per_page:0xabc-wallet").status_code == 200
+    assert _paid_read(c, "https://news.test/c", "anything else").status_code == 200
+    assert _paid_read(c, "https://news.test/d", "per_page:http_402").status_code == 200
+    assert _paid_read(c, "https://news.test/e", None).status_code == 200
+    assert _client_paths(settings) == {
+        "per_page:not_authorized": 1, "per_page:other": 1, "other": 1, "per_page:http_402": 1,
+    }  # fmt: skip
+    p = _evidence(store, settings).summary()["prepaid"]
+    assert p["client_paths"]["per_page:not_authorized"] == 1
+    assert p["hosted_ledger"] == "not configured" and p["bundle_purchases_settled"] == 0
+
+
+def _hosted_ledger(tmp_path: Path):
+    spec = importlib.util.spec_from_file_location(
+        "bg_workspaces_for_godmode",
+        Path(__file__).resolve().parents[3] / "hosted" / "budget_gateway" / "workspaces.py",
+    )
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # dataclasses resolve their module by name
+    spec.loader.exec_module(mod)
+    return mod.WorkspaceLedger(tmp_path / "workspaces.sqlite3", free_runs_per_month=0)
+
+
+def test_god_mode_shows_the_prepaid_conversion_funnel_from_both_ledgers(tmp_path):
+    c, store, settings = _x402_app(tmp_path)
+    hosted = _hosted_ledger(tmp_path)
+    wallets = ["0x" + "a" * 40, "0x" + "b" * 40, "0x" + "c" * 40]
+    for i, wallet in enumerate(wallets):
+        ws, _key = hosted.wallet_workspace_for_purchase(wallet)
+        hosted.count_event("", "x402_bundle_challenge")
+        hosted.count_event(ws, "x402_bundle_keyless_recorded")
+        assert hosted.record_pending("x402", f"ref{i}", ws, 1000, 100, authorizer=wallet,
+                                     nonce=f"n{i}", valid_before=2**40, bonus=200)  # fmt: skip
+        if i < 2:  # the third never settled
+            assert hosted.settle_pending("x402", f"ref{i}")
+            hosted.count_event(ws, "prepaid_read", now=1_800_000_000)
+        if i == 0:  # used again on another day
+            hosted.count_event(ws, "prepaid_read", now=1_800_000_000 + 86_400)
+    hosted.count_event("ws_x", "x402_purchase_pending_refused")
+    g = gmod.GodModeSettings(login_secret=SECRET, payer_classes={wallets[0]: "independent",
+                                                                  wallets[1]: "test"})  # fmt: skip
+    ev = gmod.Evidence(store, settings.data_dir / "web_read.sqlite3", settings, g,
+                       tmp_path / "workspaces.sqlite3")  # fmt: skip
+    p = ev.summary()["prepaid"]
+    assert p["hosted_ledger"] == "read"
+    assert p["bundle_price_checks"] == 3 and p["bundle_purchases_signed"] == 3
+    assert p["bundle_purchases_settled"] == 2 and p["bundle_purchasers"] == 2
+    assert p["bundle_purchasers_independent"] == 1
+    assert p["bundle_purchasers_affiliated_or_test"] == 1
+    assert p["duplicate_purchases_refused"] == 1
+    assert p["workspaces_with_a_prepaid_read"] == 2
+    assert p["workspaces_with_repeat_prepaid_use"] == 1
+    html = gmod.overview_html(ev.summary(), [], "csrf")
+    assert "Prepaid conversion" in html and wallets[0] not in html

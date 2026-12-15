@@ -622,7 +622,10 @@ def godmode_from_env(web_read: Any, env: dict[str, str] | None = None) -> Any:
         store = app.state.commerce_events
         if not hasattr(store, "append"):
             raise RuntimeError("God Mode needs READ_COMMERCE_EVENTS=1")
-        return mod.create_app(store, app.state.ledger_path, read_settings, settings)
+        hosted_dir = e.get("BG_DATA_DIR")
+        hosted_ledger = Path(hosted_dir) / "workspaces.sqlite3" if hosted_dir else None
+        return mod.create_app(store, app.state.ledger_path, read_settings, settings,
+                              hosted_ledger_path=hosted_ledger)  # fmt: skip
     except Exception:
         log.exception("God Mode not mounted: configuration error")
         return None

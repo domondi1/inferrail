@@ -7,6 +7,7 @@ workspaces stay out of the report."""
 from __future__ import annotations
 
 import importlib.util
+import sqlite3
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -154,3 +155,73 @@ def test_the_report_follows_a_source_to_funding_repeat_use_and_cash(mods, tmp_pa
             "net_cash_cents": 2000,
         }
     }
+
+
+def test_paid_credit_reads_mark_prepaid_read_days_and_the_clients_path(tmp_path):
+    """First and repeat prepaid use, per paying workspace and UTC day; trial reads never count."""
+    pytest.importorskip("x402")
+    svc = _load("web_read_service", ROOT / "hosted" / "web_read" / "service.py")
+    fetch = sys.modules["web_read_fetch"]
+    ws = _load("workspaces", HOSTED / "workspaces.py")
+    article = "<html><head><title>T</title></head><body><main><p>Body.</p></main></body></html>"
+
+    def site(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return httpx.Response(200, text=article, headers={"content-type": "text/html"})
+
+    async def dns(host: str, port: int) -> list[str]:
+        return ["93.184.216.34"]
+
+    ledger = ws.WorkspaceLedger(tmp_path / "w.sqlite3", free_runs_per_month=1000)
+    paid_ws, paid_key = ledger.create_workspace()
+    trial_ws, trial_key = ledger.create_workspace()
+    ledger.grant("x402", "0xpaid", paid_ws, 10, 100)
+    ledger.grant("trial", "t1", trial_ws, 10, 0)
+
+    class Credits:
+        units_per_result = 2
+        top_up = {"card": "POST https://h.test/hosted/v1/credits/checkout"}
+        authenticate = staticmethod(ledger.authenticate)
+
+        def hold(self, w, ref, units, fresh_after_s=None):
+            return ledger.hold_spend(w, ref, units, fresh_after_s)
+
+        def finish(self, ref, delivered):
+            ledger.finish_spend(ref, delivered)
+
+        def paid(self, w):
+            return ledger.has_paid_grant(w)
+
+        def mark(self, w, kind):
+            ledger.count_event(w, kind)
+
+    settings = svc.Settings(pay_to="0x" + "7" * 40, resource_url="http://testserver/v1/page",
+                            data_dir=tmp_path / "read", operator_token="op")  # fmt: skip
+    reader = fetch.Fetcher(settings.user_agent, transport=httpx.MockTransport(site), resolve=dns)
+    c = TestClient(svc.create_app(settings, fetcher=reader, credits=Credits()))
+
+    def read(key, url, **headers):
+        return c.post("/credits/v1/page", json={"url": url},
+                      headers={"authorization": f"Bearer {key}", **headers})  # fmt: skip
+
+    told = {"x-inferrail-prepaid": "credits"}
+    assert read(paid_key, "https://news.test/a", **told).status_code == 200
+    assert read(paid_key, "https://news.test/b").status_code == 200
+    assert read(trial_key, "https://news.test/c").status_code == 200
+
+    def days(w):
+        with ledger._lock:
+            return ledger._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(count), 0) FROM usage_events "
+                "WHERE workspace_id=? AND kind='prepaid_read'", (w,)
+            ).fetchone()  # fmt: skip
+
+    assert days(paid_ws) == (1, 2) and days(trial_ws) == (0, 0)
+    db = sqlite3.connect(settings.data_dir / "web_read.sqlite3")
+    try:
+        assert db.execute(
+            "SELECT code, COUNT(*) FROM events WHERE kind='prepaid_client' GROUP BY code"
+        ).fetchall() == [("credits", 1)]
+    finally:
+        db.close()
