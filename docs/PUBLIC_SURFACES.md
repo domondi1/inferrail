@@ -27,6 +27,19 @@ canonical URLs, inventory evidence and essential payment/discovery consistency. 
 does not depend on live services or assert that static documentation proves deployment.
 The optional live mode sends no credentials and cannot authorize a purchase.
 
+## Verification: 2026-12-15
+
+- Released: npm `@inferrail/ai-sdk-tools` 0.5.0 (trusted publishing with provenance; the
+  workflow's clean install checked integrity, signatures, the tools and the MCP server), MCP
+  Registry entries 1.2.4 for Web Read (listing npm 0.5.0), Robust Read and Address Intelligence
+  (all three latest), and Desktop extension 0.5.0, built from npm 0.5.0. PyPI stays 0.4.18.
+- 0.5.0 wallet mode uses Web Read credits the wallet already holds first, and buys the $1 bundle
+  only under an explicit prepaid allowance (`INFERRAIL_PREPAID_MAX_USD_PER_DAY`, default 0);
+  otherwise it pays $0.002 per page. The Desktop extension exposes that allowance as a setting
+  with default 0.
+- Web Read's per-page offer is unchanged ($0.002 on Base, same recipient); its description
+  now ends with the bundle's terms ("Or prepay $1 for 600 pages."). No purchase was made.
+
 ## Verification: 2026-12-14
 
 - Bundle bonus live: `POST /hosted/v1/credits/x402/bundle` is the same one x402 offer of $1.00 on
