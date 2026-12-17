@@ -1,0 +1,476 @@
+{
+ "$schema": "https://tryinferrail.com/machine-economy/schema/index-v3.json",
+ "name": "Inferrail Open Machine Economy Index",
+ "schema_version": "3.0",
+ "methodology_version": "3.0.0",
+ "snapshot_id": "2026-12-10",
+ "window": {
+  "start": "2026-11-10T00:00:00+00:00",
+  "days": 30
+ },
+ "sources": [
+  {
+   "rail": "x402-base",
+   "source": "AWS Public Blockchain Data, v1.1/sonarx/base (transactions, transfers)",
+   "url": "https://registry.opendata.aws/aws-public-blockchain/",
+   "facilitator_list_sha256": "18f90aeada97a62767c1b82de77ffb7ab555d360efaeae586afd6402a480efe2"
+  },
+  {
+   "rail": "mpp-tempo",
+   "source": "Tempo public JSON-RPC",
+   "url": "https://rpc.tempo.xyz"
+  }
+ ],
+ "pairs_sha256": "58009b6942be22d9b933f1f78a298128c0676ba00e0c12420f6509be2889b933",
+ "license": "CC-BY-4.0",
+ "methodology": "https://tryinferrail.com/machine-economy/methodology/",
+ "citation": "Inferrail Open Machine Economy Index, snapshot 2026-12-10, methodology 3.0.0. https://tryinferrail.com/machine-economy/",
+ "data_lag": {
+  "typical_days": "7 to 14",
+  "meaning": "Historical. Nothing after the window is reflected. Suits trends and background checks, not decisions that depend on what happened this week."
+ },
+ "units": "USD, call-sized payments only (0 < amount <= $1), stablecoins at par",
+ "totals": {
+  "gross": 146663.87,
+  "moderate": 47416.37,
+  "conservative": 40908.34
+ },
+ "scenarios": {
+  "as_published": {
+   "gross": 146663.87,
+   "moderate": 47416.37,
+   "conservative": 40908.34
+  },
+  "dominant_seller_kept": {
+   "gross": 146663.87,
+   "moderate": 119926.31,
+   "conservative": 113416.96
+  },
+  "one_time_same_amount_kept": {
+   "gross": 146663.87,
+   "moderate": 48416.68,
+   "conservative": 41908.4
+  },
+  "same_pattern_kept": {
+   "gross": 146663.87,
+   "moderate": 53854.19,
+   "conservative": 47344.43
+  },
+  "two_way_kept": {
+   "gross": 146663.87,
+   "moderate": 48165.48,
+   "conservative": 41211.11
+  },
+  "many_sellers_from_10": {
+   "gross": 146663.87,
+   "moderate": 47416.37,
+   "conservative": 39687.56
+  },
+  "many_sellers_from_50": {
+   "gross": 146663.87,
+   "moderate": 47416.37,
+   "conservative": 43023.52
+  },
+  "single_payer_sellers_removed": {
+   "gross": 146663.87,
+   "moderate": 33626.96,
+   "conservative": 31996.55
+  },
+  "fixed_price_sellers_removed": {
+   "gross": 146663.87,
+   "moderate": 36031.67,
+   "conservative": 30552.74
+  },
+  "strictest": {
+   "gross": 146663.87,
+   "moderate": 23266.52,
+   "conservative": 20534.65
+  }
+ },
+ "by_rail": {
+  "mpp-tempo": {
+   "as_published": {
+    "gross": 6833.26,
+    "moderate": 4247.35,
+    "conservative": 3327.64
+   },
+   "dominant_seller_kept": {
+    "gross": 6833.26,
+    "moderate": 4247.35,
+    "conservative": 3327.64
+   },
+   "one_time_same_amount_kept": {
+    "gross": 6833.26,
+    "moderate": 4247.35,
+    "conservative": 3327.64
+   },
+   "same_pattern_kept": {
+    "gross": 6833.26,
+    "moderate": 6326.02,
+    "conservative": 5405.04
+   },
+   "two_way_kept": {
+    "gross": 6833.26,
+    "moderate": 4748.16,
+    "conservative": 3391.31
+   },
+   "many_sellers_from_10": {
+    "gross": 6833.26,
+    "moderate": 4247.35,
+    "conservative": 3293.02
+   },
+   "many_sellers_from_50": {
+    "gross": 6833.26,
+    "moderate": 4247.35,
+    "conservative": 3418.69
+   },
+   "single_payer_sellers_removed": {
+    "gross": 6833.26,
+    "moderate": 2585.94,
+    "conservative": 2526.21
+   },
+   "fixed_price_sellers_removed": {
+    "gross": 6833.26,
+    "moderate": 3896.35,
+    "conservative": 2976.64
+   },
+   "strictest": {
+    "gross": 6833.26,
+    "moderate": 2234.94,
+    "conservative": 2162.68
+   }
+  },
+  "x402-base": {
+   "as_published": {
+    "gross": 139830.61,
+    "moderate": 43169.02,
+    "conservative": 37580.71
+   },
+   "dominant_seller_kept": {
+    "gross": 139830.61,
+    "moderate": 115678.96,
+    "conservative": 110089.32
+   },
+   "one_time_same_amount_kept": {
+    "gross": 139830.61,
+    "moderate": 44169.33,
+    "conservative": 38580.77
+   },
+   "same_pattern_kept": {
+    "gross": 139830.61,
+    "moderate": 47528.18,
+    "conservative": 41939.39
+   },
+   "two_way_kept": {
+    "gross": 139830.61,
+    "moderate": 43417.32,
+    "conservative": 37819.81
+   },
+   "many_sellers_from_10": {
+    "gross": 139830.61,
+    "moderate": 43169.02,
+    "conservative": 36394.53
+   },
+   "many_sellers_from_50": {
+    "gross": 139830.61,
+    "moderate": 43169.02,
+    "conservative": 39604.83
+   },
+   "single_payer_sellers_removed": {
+    "gross": 139830.61,
+    "moderate": 31041.02,
+    "conservative": 29470.34
+   },
+   "fixed_price_sellers_removed": {
+    "gross": 139830.61,
+    "moderate": 32135.32,
+    "conservative": 27576.11
+   },
+   "strictest": {
+    "gross": 139830.61,
+    "moderate": 21031.58,
+    "conservative": 18371.97
+   }
+  }
+ },
+ "patterns_by_rail": {
+  "mpp-tempo": {
+   "self_payment": {
+    "pairs": 8,
+    "usd": 6.41
+   },
+   "dominant_seller": {
+    "pairs": 0,
+    "usd": 0.0
+   },
+   "one_time_same_amount": {
+    "pairs": 0,
+    "usd": 0.0
+   },
+   "two_way": {
+    "pairs": 246,
+    "usd": 500.83
+   },
+   "same_pattern": {
+    "pairs": 3763,
+    "usd": 2078.69
+   },
+   "single_payer_seller": {
+    "pairs": 6610,
+    "usd": 1950.33
+   },
+   "fixed_price_seller": {
+    "pairs": 2230,
+    "usd": 2148.48
+   }
+  },
+  "x402-base": {
+   "self_payment": {
+    "pairs": 141,
+    "usd": 33.97
+   },
+   "dominant_seller": {
+    "pairs": 6103,
+    "usd": 91019.85
+   },
+   "one_time_same_amount": {
+    "pairs": 20211,
+    "usd": 1000.31
+   },
+   "two_way": {
+    "pairs": 416,
+    "usd": 248.3
+   },
+   "same_pattern": {
+    "pairs": 7935,
+    "usd": 22869.07
+   },
+   "single_payer_seller": {
+    "pairs": 12502,
+    "usd": 12302.32
+   },
+   "fixed_price_seller": {
+    "pairs": 2384,
+    "usd": 13549.59
+   }
+  }
+ },
+ "patterns_note": "Pairs can match several patterns, so these rows overlap.",
+ "participants_by_rail": {
+  "x402-base": {
+   "scope": "payments left by the conservative filter",
+   "buyer_wallets": 9778,
+   "buyer_wallets_on_2plus_days": 5563,
+   "seller_addresses": 3391,
+   "seller_addresses_at_100usd_plus": 32,
+   "top_10_buyer_share": 0.33,
+   "top_10_seller_share": 0.74,
+   "first_week_buyers": 4350,
+   "first_week_buyers_active_in_last_week": 2078,
+   "note": "A wallet is not a customer."
+  },
+  "mpp-tempo": {
+   "scope": "payments left by the conservative filter",
+   "buyer_wallets": 1686,
+   "buyer_wallets_on_2plus_days": 1067,
+   "seller_addresses": 2893,
+   "seller_addresses_at_100usd_plus": 6,
+   "top_10_buyer_share": 0.78,
+   "top_10_seller_share": 0.93,
+   "first_week_buyers": 1017,
+   "first_week_buyers_active_in_last_week": 685,
+   "note": "A wallet is not a customer."
+  }
+ },
+ "daily": [
+  {
+   "date": "2026-11-10",
+   "gross": 2326.15,
+   "moderate": 1259.37,
+   "conservative": 1044.14
+  },
+  {
+   "date": "2026-11-11",
+   "gross": 1825.99,
+   "moderate": 1382.43,
+   "conservative": 1115.44
+  },
+  {
+   "date": "2026-11-12",
+   "gross": 2330.58,
+   "moderate": 1141.19,
+   "conservative": 994.91
+  },
+  {
+   "date": "2026-11-13",
+   "gross": 3522.64,
+   "moderate": 1132.98,
+   "conservative": 1001.78
+  },
+  {
+   "date": "2026-11-14",
+   "gross": 5197.6,
+   "moderate": 1158.07,
+   "conservative": 1068.83
+  },
+  {
+   "date": "2026-11-15",
+   "gross": 5003.8,
+   "moderate": 1041.25,
+   "conservative": 936.52
+  },
+  {
+   "date": "2026-11-16",
+   "gross": 12877.54,
+   "moderate": 1461.23,
+   "conservative": 1263.18
+  },
+  {
+   "date": "2026-11-17",
+   "gross": 4033.87,
+   "moderate": 2185.56,
+   "conservative": 1731.34
+  },
+  {
+   "date": "2026-11-18",
+   "gross": 3191.23,
+   "moderate": 2106.86,
+   "conservative": 1851.8
+  },
+  {
+   "date": "2026-11-19",
+   "gross": 4121.54,
+   "moderate": 1696.89,
+   "conservative": 1451.4
+  },
+  {
+   "date": "2026-11-20",
+   "gross": 4876.4,
+   "moderate": 1816.4,
+   "conservative": 1648.28
+  },
+  {
+   "date": "2026-11-21",
+   "gross": 4963.89,
+   "moderate": 1529.68,
+   "conservative": 1413.08
+  },
+  {
+   "date": "2026-11-22",
+   "gross": 5955.28,
+   "moderate": 1977.25,
+   "conservative": 1835.24
+  },
+  {
+   "date": "2026-11-23",
+   "gross": 8006.42,
+   "moderate": 1906.06,
+   "conservative": 1755.93
+  },
+  {
+   "date": "2026-11-24",
+   "gross": 4013.44,
+   "moderate": 1695.56,
+   "conservative": 1563.1
+  },
+  {
+   "date": "2026-11-25",
+   "gross": 5158.55,
+   "moderate": 1750.36,
+   "conservative": 1582.99
+  },
+  {
+   "date": "2026-11-26",
+   "gross": 5138.03,
+   "moderate": 1162.5,
+   "conservative": 1042.91
+  },
+  {
+   "date": "2026-11-27",
+   "gross": 4598.4,
+   "moderate": 1307.39,
+   "conservative": 1104.28
+  },
+  {
+   "date": "2026-11-28",
+   "gross": 4365.83,
+   "moderate": 1141.1,
+   "conservative": 995.84
+  },
+  {
+   "date": "2026-11-29",
+   "gross": 3798.73,
+   "moderate": 1034.29,
+   "conservative": 958.45
+  },
+  {
+   "date": "2026-11-30",
+   "gross": 3964.96,
+   "moderate": 1325.86,
+   "conservative": 1132.08
+  },
+  {
+   "date": "2026-12-01",
+   "gross": 12557.0,
+   "moderate": 5705.87,
+   "conservative": 4397.09
+  },
+  {
+   "date": "2026-12-02",
+   "gross": 5895.52,
+   "moderate": 1779.13,
+   "conservative": 1544.14
+  },
+  {
+   "date": "2026-12-03",
+   "gross": 3855.59,
+   "moderate": 1296.09,
+   "conservative": 1109.66
+  },
+  {
+   "date": "2026-12-04",
+   "gross": 3649.09,
+   "moderate": 1048.48,
+   "conservative": 867.28
+  },
+  {
+   "date": "2026-12-05",
+   "gross": 4611.08,
+   "moderate": 1424.48,
+   "conservative": 1256.92
+  },
+  {
+   "date": "2026-12-06",
+   "gross": 3866.06,
+   "moderate": 1303.65,
+   "conservative": 1139.61
+  },
+  {
+   "date": "2026-12-07",
+   "gross": 5576.56,
+   "moderate": 1322.56,
+   "conservative": 1106.22
+  },
+  {
+   "date": "2026-12-08",
+   "gross": 3099.06,
+   "moderate": 1119.31,
+   "conservative": 940.17
+  },
+  {
+   "date": "2026-12-09",
+   "gross": 4283.02,
+   "moderate": 1204.53,
+   "conservative": 1055.74
+  }
+ ],
+ "limitations": [
+  "A wallet is not a customer, and a settlement is not proof of delivery.",
+  "Patterns describe transactions. They are not findings about ownership or intent, and a matched pattern can have an ordinary explanation.",
+  "Thresholds were set by judgment after seeing data, so no error rate is known.",
+  "One seller can dominate a rail. The rule that sets it apart moves the result more than any other; compare dominant_seller_kept.",
+  "x402 on Base means a USDC transfer submitted by an address on the published facilitator list. Facilitators missing from the list are missing from every figure.",
+  "The publisher's own payments are not removed. They change no figure materially.",
+  "Other networks, MPP sessions and card or API-key sales are not observed."
+ ]
+}
