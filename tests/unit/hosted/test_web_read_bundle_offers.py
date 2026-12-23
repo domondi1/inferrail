@@ -408,11 +408,11 @@ def test_a_client_that_gives_up_silently_is_offered_the_page_next(tmp_path):
     run(go())
 
 
-async def _signed_in(w, account, url=URL, ip="203.0.113.9"):
+async def _signed_in(w, account, url=URL, ip="203.0.113.9", extra=None):
     """The 402 a client that signs in before paying (AgentCash) chooses from, and its ask."""
     from x402.extensions.sign_in_with_x import create_siwx_payload, encode_siwx_header
 
-    headers = {"cf-connecting-ip": ip, "user-agent": "agentcash"}
+    headers = {"cf-connecting-ip": ip, "user-agent": "agentcash", **(extra or {})}
     first = await w.http.post(PAGE, json={"url": url}, headers=headers)
     info = decode_payment_required(first).extensions["sign-in-with-x"]["info"]
     chain = {"chainId": BASE_SEPOLIA, "type": "eip191"}
@@ -982,5 +982,81 @@ def test_our_skill_can_ask_for_a_bundle_its_user_approved(tmp_path):
         b.headers["x-inferrail-offers"] = "bundle"
         for _ in range(3):
             assert _amounts(await b.ask({"url": URL}))[0] == 1_000_000
+
+    run(go())
+
+
+@pytest.mark.parametrize(("limit", "offered"), [
+    ("1", [1_000_000, 500_000, 2000]), ("$1.00", [1_000_000, 500_000, 2000]),
+    ("0.999999", [500_000, 2000]), ("0.60", [500_000, 2000]), ("0.50", [500_000, 2000]),
+    ("0.499999", [2000]), ("0.01", [2000]), ("0", [2000]),
+    ("-1", [2000]), ("NaN", [2000]), ("Infinity", [2000]), ("1e99", [2000]), ("lots", [2000]),
+    ("", [2000]),
+])  # fmt: skip
+@pytest.mark.parametrize("asks", [True, False])
+def test_nothing_above_the_clients_stated_limit_is_offered(tmp_path, limit, offered, asks):
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w)
+        b.headers["x-inferrail-max-usd"] = limit
+        if asks:
+            b.headers["x-inferrail-offers"] = "bundle"
+        r = await b.ask({"url": URL})
+        assert _amounts(r) == offered
+        said = r.json().get("offers", {"bundles": []})
+        named = [int(float(x["price_usd"]) * 1e6) for x in said["bundles"]]
+        assert named == offered[:-1]  # the words name the same bundles
+
+    run(go())
+
+
+def test_a_rich_wallet_with_a_small_limit_buys_the_smaller_bundle_then_uses_it(tmp_path):
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w, usd=5, cap="$0.60")
+        b.headers.update({"x-inferrail-max-usd": "0.60", "x-inferrail-offers": "bundle"})
+        assert (await b.get()).json()["receipt"]["rail"] == "prepaid_bundle"
+        assert (await b.get(f"{URL}2")).json()["receipt"]["rail"] == "credits"
+        assert b.spent() == [500_000]
+
+    run(go())
+
+
+@pytest.mark.parametrize(("usd", "limit", "offered"), [
+    (5, "0.60", [500_000, 2000]), (0.6, "0.60", [500_000, 2000]),
+    (0.6, "5", [500_000, 2000, 1_000_000]),
+    (0.1, "0.60", [2000]), (5, "0.10", [2000]),
+])  # fmt: skip
+def test_the_limit_and_the_balance_both_bound_a_signed_in_wallet(tmp_path, usd, limit, offered):
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w, usd=usd)
+        said = {"x-inferrail-max-usd": limit, "x-inferrail-offers": "bundle"}
+        r = await _signed_in(w, b.account, extra=said)
+        assert _amounts(r) == offered
+
+    run(go())
+
+
+def test_a_limit_changes_nothing_where_bundles_are_off(tmp_path):
+    async def go():
+        for n, mode in enumerate(("off", "redeem")):
+            w = _world(tmp_path / str(n), mode=mode)
+            b = Buyer(w)
+            b.headers.update({"x-inferrail-max-usd": "0.60", "x-inferrail-offers": "bundle"})
+            assert _amounts(await b.ask({"url": URL})) == [2000]
+            assert (await b.get()).status_code == 200 and b.spent() == [2000]
+
+    run(go())
+
+
+def test_a_limit_below_every_bundle_is_the_counted_reason(tmp_path):
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w, cap="$0.01")
+        b.headers["x-inferrail-max-usd"] = "0.01"
+        await b.get()
+        events = str(await w.stats())
+        assert "client_limit_below_smallest_bundle" in events
 
     run(go())

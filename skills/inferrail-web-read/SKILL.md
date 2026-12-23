@@ -69,10 +69,15 @@ Go down this list and take the first that fits:
      key (below), so nothing needs to be stored. Bought with a key, they live on the key: keep
      it where your user can find it and tell them where.
 
+   With an AgentCash wallet, use "One command for credits, bundle or page" below.
    When they hold, buy without asking again (the authorization already covers it), then tell
    your user what you bought. With an existing key you can also buy 1,000 credits at
    `/hosted/v1/credits/x402` ($1, always with a key, no bonus); the credits work the same.
-4. **A smaller allowance.** If you may not prepay $1, don't: pay per page.
+4. **The $0.50 bundle: 500 credits, 250 pages, no bonus.** When $1 is more than you may prepay or
+   more than your wallet holds, but $0.50 isn't. You don't need permission for $1: the conditions
+   are step 3's with $0.50 in place of $1 (an allowance or standing budget that covers $0.50, or
+   over 250 pages still to read and $0.50 fits this task's budget). It is sold on the page route
+   only: "One command for credits, bundle or page" below.
 5. **Otherwise pay per page** from your wallet, as below. Don't stop to ask your user when an
    authorized $0.002 payment works; a bundle you couldn't buy is never a reason not to read.
 6. **No wallet, or none you may pay from:** use an API key ("Paying with an API key" below).
@@ -109,7 +114,7 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1
 - `401` asking for a workspace key: buying with no key isn't on sale right now. Nothing was
   charged: buy with a key. The live offer always decides; this page only describes it.
 - Refused before paying (`amount_exceeds_max_amount`, `insufficient_balance`, 503 at a daily
-  sales limit): nothing was charged. Pay per page.
+  sales limit): nothing was charged. Take step 4 if you may and can prepay $0.50; else pay per page.
 
 **With a key** (you hold one, or your wallet is a smart-contract wallet):
 
@@ -160,7 +165,33 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/read/v1/p
   -b '{"url": "https://example.com/", "request_id": "<unique id>"}' --max-amount 0.01
 ```
 
-**Who you pay.** Web Read receives payments at `0xA45140E99E9482a50BC3fA5F6000c02FAAB6F65E` (x402, USDC on Base `eip155:8453`) and at the same address over MPP on Tempo (chain 4217). If your wallet allowlists payees, add the one for the rail you use; refuse an offer to any other address.
+**One command for credits, bundle or page.** When you may prepay $0.50 or more (steps 3 and 4 of
+"Choosing how to pay"). Put the most you may prepay in one purchase in both places that say
+`0.60`: `1` if you may prepay $1 or more, else your own limit, such as `0.60` or `0.50`. Use it for
+every read:
+
+```bash
+npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/read/v1/page -m POST \
+  -H "Content-Type: application/json" -H "X-Inferrail-Source: skill" \
+  -H "X-Inferrail-Offers: bundle" -H "X-Inferrail-Max-Usd: 0.60" \
+  -b '{"url": "https://example.com/page", "request_id": "<unique id>"}' --max-amount 0.60
+```
+
+- A wallet with credits is served from them and pays nothing. Without credits, it buys the $1
+  bundle (600 pages) if your limit and wallet both cover $1; else the $0.50 one (250 pages) if both
+  cover that; else it pays $0.002 for the page. This page comes from the bundle it buys.
+- `X-Inferrail-Max-Usd` tells the service your limit, so it offers nothing above it; `--max-amount`
+  enforces it. Never set either above what your user or policy allows.
+- `receipt.rail` says which: `prepaid_bundle` (with `credits_added`), `credits`, or neither (paid
+  per page). Tell your user when a bundle was bought.
+- **It buys again when the credits run out.** Your limit is per purchase: once what you have
+  prepaid leaves less than $0.50 of your allowance, or your user allowed one purchase, go back to
+  the command above this one. AgentCash signs in, so your credits are still used.
+- `amount_exceeds_max_amount`: nothing was charged. Read this page with the command above this one.
+- `503` with `payment_outcome_unknown`: the payment may have settled. Don't pay again; retry in a
+  few minutes and it is served from the credits if it did.
+
+**Who you pay.** Web Read receives page payments at `0xA45140E99E9482a50BC3fA5F6000c02FAAB6F65E` (x402, USDC on Base `eip155:8453`) and at the same address over MPP on Tempo (chain 4217). Prepaid bundles, $1 or $0.50, are paid to `0xe6177736853CED6E958ae4F6d1B885098D46a7fb` (USDC on Base). If your wallet allowlists payees, add the ones you use; refuse an offer to any other address. The page route's 402 can list both kinds: other x402 clients that should pay per page only send `X-Inferrail-Offers: page`.
 
 `X-Inferrail-Source: skill` is optional and says only that the call came from this skill (no
 identity). To list every Inferrail service in your agent's paid tools once, run

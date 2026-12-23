@@ -1728,7 +1728,7 @@ def create_app(
         menu: payment_middleware(
             {f"{m} {settings.mount_prefix}{task.path}": offer(m, menu) for m in methods}, server
         )
-        for menu in (("first", "smaller", "listed") if offers and offers.tiers else ())
+        for menu in (("first", "smaller", "capped", "listed") if offers and offers.tiers else ())
     }
     app = FastAPI(title=task.service_name)
     app.state.commerce_events = events

@@ -37,6 +37,9 @@ need a page's text to finish a task: research, citation checks, docs lookups, ex
     send `x-inferrail-offers: page`. The JSON body of the 402 says the same under `offers`, and
     each bundle offer says in `extra.offer` how many pages it buys.
   - **To be offered the bundles first every time:** send `x-inferrail-offers: bundle`.
+  - **To say the most you may pay at once:** send `x-inferrail-max-usd: 0.60`. Nothing above it is
+    offered, so a wallet that holds more than its owner allows is led with the $0.50 bundle, not
+    the $1 one. It authorizes nothing: keep your client's own spending limit.
   - **Two receiving addresses:** a bundle is paid to the credits address, a page to Web Read's. A
     client that allows only Web Read's address should send `x-inferrail-offers: page`.
   - **A wallet with enough credits is never charged.** Sign any x402 offer as usual: the signature
