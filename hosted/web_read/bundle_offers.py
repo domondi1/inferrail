@@ -1,0 +1,479 @@
+"""Prepaid bundles offered in Web Read's own 402 (READ_BUNDLE_OFFERS, default off).
+
+An automatic x402 client chooses between the offers in one 402's PAYMENT-REQUIRED header, and
+signs one of them. A bundle sold only at another URL is never part of that choice. With this on,
+the page route's 402 lists the prepaid bundles next to the per-page price, and one signed payment
+buys the bundle, adds its credits to the paying wallet and reads the page from them.
+
+Modes (READ_BUNDLE_OFFERS):
+- `off` (default): nothing here runs; the route is exactly as before.
+- `listed`: the per-page offer stays first and the bundles follow it. A client that takes the first
+  offer pays per page as before; one that compares offers can choose a bundle.
+- `first`: the bundles come first, largest first, then the per-page offer. A client that takes the
+  first offer its own spending limit allows buys the largest bundle within that limit. The answer
+  and the 402's body say so in words.
+- `redeem`: the way back once bundles have been sold. The 402 is the page price only, as with
+  `off`, but a wallet that holds credits is still served from them whatever it signs. With `off`
+  only a sign-in or a key uses them, so an ordinary client would pay again for pages it prepaid.
+
+What holds in every mode but `off`:
+- A buyer pays only what it signed. The server never turns one authorization into another amount.
+- **A wallet that holds enough credits is never charged.** Whatever offer it signs, the signature
+  shows which wallet is asking; the page is served from its credits and the payment is not
+  submitted. So a client that knows nothing about credits still uses the ones it bought, and can
+  never buy a second bundle by accident. A signature used this way is marked used and is never
+  submitted later.
+- Who is asking decides what leads. A wallet that signed in (AgentCash does, before it pays) is
+  known, so its public balance picks the bundle it can pay: the largest one, else the smaller one,
+  else the page. Other clients show their wallet only by signing, so they are remembered by a keyed
+  hash of address and user agent, in memory.
+- A lead that wasn't taken is not repeated at once: the page price leads on the next try, for an
+  hour, then a day (a client's own limit can stop it without telling us). Buying a bundle resets
+  it. Several wallets behind one address and user agent (a proxy, a shared host) are recognised as
+  soon as two of them pay; one client's refusal then holds the others back for minutes, not hours.
+- While the wallet last seen buying from a client has credits, the page price leads there: whatever
+  it signs isn't charged, and it needn't sign a large amount for nothing. Once they are used up the
+  bundles lead again.
+- A wallet refused a bundle for lack of funds is offered a smaller one next, when its balance
+  covers it.
+- Balances are public and only choose which offer leads: they authorize nothing. One is looked up
+  for a verified sign-in without credits (cached, bounded, and skipped when slow), after a refusal
+  for funds, and in the background after a page payment. Never for a plain price check.
+- A price check that names no page, or the documented example, gets the page price first: catalogs
+  keep showing the page's price, and it doesn't use up the client's turn.
+- Nothing is charged for a page that isn't delivered: the page is read first, then the bundle
+  settles, then its credits are added and the page is taken from them.
+- One wallet's bundle payments are handled one at a time, so concurrent requests buy one bundle and
+  read the rest from its credits.
+- A wallet that can't sign in (a smart-contract wallet) couldn't get back to credits it bought with
+  no key, so its bundle payment is refused, uncharged, and it is offered the page price.
+- The per-page payment path itself is untouched: a $0.002 payment from a wallet without credits
+  goes through the same gate as before.
+- One signed payment is used one way, once, on every route that takes it: it settles, or it shows
+  whose credits to use (`claim_payment`). A settled signature is public on the chain, so it never
+  identifies a wallet; one that was used for credits is never submitted.
+- Inferrail's own clients name themselves (`x-inferrail-source`) and refuse any other price than
+  the page's, so they get the per-page 402 unchanged. Any client can ask for the same with
+  `x-inferrail-offers: page`, or for the bundles first every time with `x-inferrail-offers: bundle`.
+
+Counts only (no wallet, URL or client), in Web Read's events: `bundle_offer` (what a 402 showed),
+`bundle` (selected, settled, refused, served from held credits) and `bundle_fallback` (why a
+per-page payment was made while bundles are on sale).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import contextlib
+import hashlib
+import hmac
+import json
+import logging
+import secrets
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+MODES = ("off", "redeem", "listed", "first")
+BACKOFF_S = (3600, 86_400, 7 * 86_400)  # after the 1st, 2nd... lead in a row that wasn't taken
+SHARED_BACKOFF_S = 900  # the same, where several wallets were seen behind one client
+BALANCE_CACHE_S = 60.0
+HINT_MAX_AGE_S = 3600.0  # how old a balance may be to choose for a client by its last wallet
+BALANCE_WAIT_S = 0.8  # a sign-in never waits longer than this for its wallet's balance
+MAX_BALANCE_LOOKUPS = 4  # at once; one more is skipped, not queued
+MAX_CLIENTS = 50_000
+OPEN_CACHE_S = 5.0  # how long "bundles can be sold now" is reused by unpaid price checks
+
+
+def mode_from_env(value: str | None) -> str:
+    v = (value or "off").strip().strip("\"'").strip().lower()
+    if v not in MODES:
+        log.error("READ_BUNDLE_OFFERS=%r is not one of %s: no bundle offers",
+                  (value or "")[:32], ", ".join(MODES))  # fmt: skip
+        return "off"
+    return v
+
+
+class Seen:
+    """What is remembered about one client or one signed-in wallet."""
+
+    __slots__ = ("bought_by", "last", "state", "strikes", "until", "wallets")
+
+    def __init__(self) -> None:
+        self.state = ""  # "", shown, refused or smaller (offer the smaller bundle next)
+        self.until = 0.0
+        self.strikes = 0  # leads in a row that weren't taken
+        self.last = ""  # what its latest 402 led with, and why
+        self.wallets: tuple[str, ...] = ()  # up to two wallets that signed from here
+        self.bought_by: str | None = None  # the wallet last seen here buying or using credits
+
+    @property
+    def shared(self) -> bool:
+        return len(self.wallets) > 1
+
+    def signed_by(self, wallet: str) -> None:
+        if wallet not in self.wallets and len(self.wallets) < 2:
+            self.wallets += (wallet,)
+
+
+class ClientMemory:
+    """`Seen` by a keyed hash of address and user agent, or of a wallet; in memory only."""
+
+    def __init__(self, now: Callable[[], float] = time.time) -> None:
+        self._salt = secrets.token_bytes(16)
+        self._seen: OrderedDict[bytes, Seen] = OrderedDict()
+        self._now = now
+
+    def _hash(self, text: str) -> bytes:
+        return hmac.new(self._salt, text.encode(), hashlib.sha256).digest()
+
+    def _get(self, key: bytes) -> Seen:
+        seen = self._seen.setdefault(key, Seen())
+        self._seen.move_to_end(key)
+        while len(self._seen) > MAX_CLIENTS:
+            self._seen.popitem(last=False)
+        return seen
+
+    def client(self, headers: Any, host: str) -> Seen:
+        hops = [h.strip() for h in headers.get("x-forwarded-for", "").split(",") if h.strip()]
+        address = headers.get("cf-connecting-ip", "").strip() or (hops[-1] if hops else host)
+        return self._get(self._hash(f"client\n{address}\n{headers.get('user-agent', '')}"))
+
+    def wallet(self, address: str) -> Seen:
+        return self._get(self._hash(f"wallet\n{address.lower()}"))
+
+    def state(self, seen: Seen) -> str:
+        return seen.state if seen.until > self._now() else ""
+
+    def led(self, seen: Seen, state: str = "shown") -> None:
+        """A bundle led (or was refused): hold the next lead back until it is taken or time
+        passes. `refused` is about the lead already counted by `shown`."""
+        if state == "shown" or not seen.strikes:
+            seen.strikes += 1
+        wait = SHARED_BACKOFF_S if seen.shared else BACKOFF_S[min(seen.strikes, len(BACKOFF_S)) - 1]
+        seen.state, seen.until = state, self._now() + wait
+
+    def clear(self, seen: Seen) -> None:
+        seen.state, seen.until, seen.strikes = "", 0.0, 0
+
+
+class WalletLocks:
+    """One lock per wallet, kept only while someone holds or waits for it."""
+
+    def __init__(self) -> None:
+        self._locks: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    @contextlib.asynccontextmanager
+    async def hold(self, wallet: str) -> Any:
+        lock, users = self._locks.get(wallet, (asyncio.Lock(), 0))
+        self._locks[wallet] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, users = self._locks[wallet]
+            if users <= 1:
+                del self._locks[wallet]
+            else:
+                self._locks[wallet] = (lock, users - 1)
+
+
+class BundleOffers:
+    """The decisions, without any HTTP: which offers lead, and what a signed payment is."""
+
+    def __init__(
+        self, mode: str, sales: Any, event: Callable[[str, str], None],
+        has_credits: Callable[[str], bool] = lambda _wallet: False,
+    ) -> None:  # fmt: skip
+        self.mode = mode
+        self.sales = sales
+        # `redeem` needs no sales: it must keep working when they are switched off.
+        self.tiers = tuple(sorted(sales.tiers, key=lambda t: -t.atomic)) if sales else ()
+        self.event = event
+        self.has_credits = has_credits  # whether a wallet can pay a page from credits (local)
+        self.clients = ClientMemory()
+        self.locks = WalletLocks()
+        self._open = (0.0, False)
+        self._balances: OrderedDict[str, tuple[float, int]] = OrderedDict()
+        self._looking = 0
+        self._pool = concurrent.futures.ThreadPoolExecutor(
+            MAX_BALANCE_LOOKUPS, thread_name_prefix="bundle-balance"
+        )
+        self._tasks: set[Any] = set()
+
+    def count(self, kind: str, code: str) -> None:
+        try:  # telemetry never changes an answer
+            self.event(kind, code)
+        except Exception:  # noqa: BLE001
+            log.warning("bundle offer not counted", exc_info=True)
+
+    def _on_sale(self) -> bool:
+        at, is_open = self._open
+        if time.monotonic() - at > OPEN_CACHE_S or not at:
+            try:
+                is_open = bool(self.sales.is_open())
+            except Exception:  # noqa: BLE001 -- the page is still sold at its own price
+                log.exception("bundle sales state unreadable; offering the page price only")
+                is_open = False
+            self._open = (time.monotonic(), is_open)
+        return is_open
+
+    # -- public balances (they choose which offer leads, and authorize nothing) ---------------
+    def _known_balance(self, wallet: str, max_age: float) -> int | None:
+        hit = self._balances.get(wallet.lower())
+        return hit[1] if hit and time.monotonic() - hit[0] <= max_age else None
+
+    async def balance(self, wallet: str, fresh: bool = False) -> int | None:
+        """The wallet's public balance, or None when it isn't known quickly."""
+        if not fresh and (known := self._known_balance(wallet, BALANCE_CACHE_S)) is not None:
+            return known
+        if self._looking >= MAX_BALANCE_LOOKUPS:
+            self.count("bundle_balance", "skipped_busy")
+            return None
+        self._looking += 1
+
+        def done(_future: Any) -> None:  # on the loop, whether it ended, failed or was cancelled
+            self._looking -= 1
+
+        try:
+            lookup = asyncio.get_running_loop().run_in_executor(
+                self._pool, self.sales.balance, wallet
+            )
+            lookup.add_done_callback(done)
+        except RuntimeError:  # shutting down
+            self._looking -= 1
+            return None
+        try:
+            # Shielded: a slow lookup keeps its slot until its thread really ends.
+            found = await asyncio.wait_for(asyncio.shield(lookup), BALANCE_WAIT_S)
+        except Exception:  # noqa: BLE001 -- slow or failing: unknown
+            log.info("wallet balance not read", exc_info=True)
+            found = None
+        self.count("bundle_balance", "unknown" if found is None else "read")
+        if found is not None:
+            self._balances[wallet.lower()] = (time.monotonic(), found)
+            self._balances.move_to_end(wallet.lower())
+            while len(self._balances) > MAX_CLIENTS:
+                self._balances.popitem(last=False)
+        return found
+
+    # -- what happened -------------------------------------------------------------------------
+    def paid_per_page(self, headers: Any, host: str, wallet: str) -> None:
+        """A wallet paid for a page here: learn it, and its balance in the background."""
+        self.clients.client(headers, host).signed_by(wallet.lower())
+        if self.mode == "first" and self._known_balance(wallet, BALANCE_CACHE_S) is None:
+            task = asyncio.get_running_loop().create_task(self.balance(wallet))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    def used_credits(self, headers: Any, host: str, wallet: str) -> None:
+        """A wallet bought a bundle here, or was served from its credits."""
+        seen = self.clients.client(headers, host)
+        seen.signed_by(wallet.lower())
+        seen.bought_by = wallet
+        self._balances.pop(wallet.lower(), None)  # a purchase changed it
+        for one in (seen, self.clients.wallet(wallet)):
+            self.clients.clear(one)
+
+    async def refused(
+        self, headers: Any, host: str, tier: Any, payer: str | None, reason: str
+    ) -> str:
+        """A bundle payment wasn't taken: what is offered next, `smaller` or `page`."""
+        menu = await self.after_refusal(tier, payer, reason)
+        known = [self.clients.client(headers, host)]
+        if payer:
+            known[0].signed_by(payer.lower())
+            known.append(self.clients.wallet(payer))
+        for seen in known:
+            self.clients.led(seen, "smaller" if menu == "smaller" else "refused")
+        return menu
+
+    # -- the choice ----------------------------------------------------------------------------
+    def _lead(self, balance: int | None) -> str:
+        if balance is None or balance >= self.tiers[0].atomic:
+            return "first"
+        if len(self.tiers) > 1 and balance >= self.tiers[1].atomic:
+            return "smaller"
+        return "listed:wallet_short"
+
+    def choosing(self, headers: Any) -> bool:
+        """Whether this ask's offers depend on who is asking (else no balance is needed)."""
+        asked = headers.get("x-inferrail-offers", "").strip().lower()
+        if self.mode not in ("listed", "first") or asked == "page" or not self._on_sale():
+            return False
+        return asked == "bundle" or (self.mode == "first" and not (
+            headers.get("x-inferrail-source") or headers.get("x-inferrail-prepaid")
+        ))  # fmt: skip
+
+    def menu(
+        self, headers: Any, host: str, wallet: str | None = None, balance: int | None = None,
+        probe: bool = False,
+    ) -> str:  # fmt: skip
+        """The 402 an unpaid request gets: `first`, `smaller`, `listed` or `page` (today's).
+
+        `wallet` and `balance`: from a verified sign-in that opened no credits. `probe`: the
+        request names no page of its own."""
+        asked = headers.get("x-inferrail-offers", "").strip().lower()
+        if asked == "bundle" and self.mode in ("listed", "first") and self._on_sale():
+            shown = self._lead(balance)  # its buyer wants one: nothing to hold back
+            self.clients.client(headers, host).last = shown
+        elif headers.get("x-inferrail-source") or headers.get("x-inferrail-prepaid"):
+            shown = "page:own_client"
+        elif asked == "page":
+            shown = "page:asked"
+        elif self.mode == "redeem":
+            shown = "page:redeem_only"
+        elif not self._on_sale():
+            shown = "page:sales_closed"
+        elif self.mode == "listed":
+            shown = "listed"
+        elif probe:
+            shown = "listed:probe"
+        else:
+            client = self.clients.client(headers, host)
+            seen = client
+            if wallet:
+                seen = self.clients.wallet(wallet)
+                if client.last.split(":")[0] in ("first", "smaller") and client.strikes:
+                    # The ask just before this one is the same request, so it wasn't declined.
+                    client.strikes -= 1
+                    client.state, client.until = "", 0.0
+            elif len(client.wallets) == 1:
+                balance = self._known_balance(client.wallets[0], HINT_MAX_AGE_S)
+            state = self.clients.state(seen)
+            if (not wallet and client.bought_by and not client.shared
+                    and self.has_credits(client.bought_by)):  # fmt: skip
+                shown = "listed:has_credits"
+            elif state == "smaller":
+                shown = "smaller"
+            elif state:
+                shown = f"listed:already_{state}"
+            else:
+                shown = self._lead(balance)
+            if not shown.startswith("listed"):
+                self.clients.led(seen)
+            seen.last = client.last = shown
+        self.count("bundle_offer", shown + (":signed_in" if wallet else ""))
+        return shown.split(":")[0]
+
+    def in_order(self, menu: str) -> tuple[list[Any], list[Any]]:
+        """(bundles before the page offer, bundles after it) for a menu."""
+        if menu == "first":
+            return list(self.tiers), []
+        if menu == "smaller":
+            return list(self.tiers[1:]), [self.tiers[0]]
+        return [], list(self.tiers)
+
+    async def after_refusal(self, tier: Any, payer: str | None, reason: str) -> str:
+        """`smaller` when the payer was short of funds for the largest bundle and its balance
+        covers the next one, else `page`."""
+        if self.mode != "first" or not payer or "insufficient" not in reason:
+            return "page"
+        if tier is not self.tiers[0] or len(self.tiers) < 2:
+            return "page"
+        balance = await self.balance(payer, fresh=True)
+        return "smaller" if balance is not None and balance >= self.tiers[1].atomic else "page"
+
+    def fallback_reason(self, headers: Any, host: str, wallet: str | None = None) -> str:
+        """Why a per-page payment was made while bundles are on sale, as far as we can see it."""
+        if headers.get("x-inferrail-source") or headers.get("x-inferrail-prepaid"):
+            return "own_client"
+        if headers.get("x-inferrail-offers", "").strip().lower() == "page":
+            return "client_asked_for_page_price"
+        if self.mode == "redeem":
+            return "not_offered"
+        if not self._on_sale():
+            return "sales_closed"
+        if self.mode == "listed":
+            return "page_price_listed_first"
+        last = (self.clients.wallet(wallet).last if wallet else "") or self.clients.client(
+            headers, host
+        ).last
+        if last in ("first", "smaller"):
+            return "client_limit_or_choice"  # a bundle led and it signed the page offer
+        return {
+            "listed:already_shown": "bundle_not_taken_earlier",
+            "listed:already_refused": "bundle_payment_refused_earlier",
+            "listed:wallet_short": "balance_below_smallest_bundle",
+            "listed:has_credits": "other_wallet_or_credits_just_used_up",
+        }.get(last, "unknown")
+
+    def tier_of(self, payload: Any) -> Any:
+        """The bundle this payment names (by receiving address and amount), or None."""
+        if not self.tiers:
+            return None
+        try:
+            accepted = payload.accepted
+            if str(accepted.pay_to).lower() != self.sales.pay_to.lower():
+                return None
+            return next((t for t in self.tiers if str(t.atomic) == str(accepted.amount)), None)
+        except Exception:  # noqa: BLE001 -- not a payment of ours
+            return None
+
+
+def current(payload: Any, now: float | None = None) -> bool:
+    """Whether the signed authorization is inside its own validity window."""
+    try:
+        auth = payload.payload["authorization"]
+        t = time.time() if now is None else now
+        return int(auth["validAfter"]) <= t < int(auth["validBefore"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def for_credits(body: bytes) -> str:
+    """The claim of a signed payment that shows whose credits pay for exactly this request."""
+    return f"credits:{hashlib.sha256(body).hexdigest()}"
+
+
+def valid_before(payload: Any) -> int:
+    return int(payload.payload["authorization"]["validBefore"])
+
+
+def label(tier: Any, per_page: int) -> str:
+    """What this offer buys, inside the offer itself: a client may show only the one it signs."""
+    return f"Prepaid bundle: {tier.total // per_page:,} pages, not one page"
+
+
+def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> dict[str, Any]:
+    """The bundles in words, for the 402's JSON body."""
+    return {
+        "order": (
+            "The PAYMENT-REQUIRED header lists the prepaid bundles first. A client that signs the "
+            "first offer it can afford buys a bundle; to pay for this page only, choose the "
+            f"${price_usd} offer, set your client's spending limit, or send "
+            "'x-inferrail-offers: page'. A bundle is paid to "
+            f"{offers.sales.pay_to}, not to the page's address."
+            if shown in ("first", "smaller")
+            else f"The ${price_usd} offer for this page is first; the prepaid bundles follow it."
+        ),
+        "bundles": [
+            {"price_usd": t.price_usd, "credits": t.total, "pages": t.total // per_page,
+             "bonus_credits": t.bonus}
+            for t in offers.tiers
+        ],
+        "then": "Credits belong to the paying wallet and don't expire; unused credits aren't "
+        "refunded. Later requests here from the same wallet use them: sign any x402 offer as "
+        "usual, and while the wallet has enough credits the payment is not submitted and nothing "
+        "is charged.",
+    }  # fmt: skip
+
+
+def without_payment(scope: Any) -> Any:
+    """The same request with its payment removed, asking for JSON (the x402 library answers a
+    browser's Accept with a web page), to get the page gate's unpaid 402."""
+    drop = (b"payment-signature", b"x-payment", b"accept")
+    kept = [(k, v) for k, v in scope["headers"] if k.lower() not in drop]
+    return {**scope, "headers": [*kept, (b"accept", b"application/json")]}
+
+
+def refused_json(content: dict[str, Any], reason: str) -> bytes:
+    return json.dumps({**content, "bundle": {
+        "status": "not_bought", "reason": reason,
+        "next": "No page was delivered and nothing was charged. Pay an offer in this response "
+                "instead.",
+    }}).encode()  # fmt: skip

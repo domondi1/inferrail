@@ -73,6 +73,17 @@ def _topic_address(topic: str) -> str:
     return "0x" + topic.lower().removeprefix("0x")[-40:]
 
 
+def usdc_balance(rpc_url: str, network: str, address: str, client: httpx.Client) -> int | None:
+    """The address's public USDC balance in base units, or None when it can't be read in time."""
+    data = "0x70a08231" + address.lower().removeprefix("0x").rjust(64, "0")  # balanceOf(address)
+    try:
+        body = {"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                "params": [{"to": USDC[network], "data": data}, "latest"]}  # fmt: skip
+        return int(client.post(rpc_url, json=body).json()["result"], 16)
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def usdc_refund_cents(
     rpc_url: str,
     network: str,

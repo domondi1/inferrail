@@ -142,7 +142,9 @@ def create_combined_app(
     if web_read == "env":
         read_credits = read_credits_from_env(hosted_app, hosted_settings)
         web_read = web_read_from_env(hosted_settings, credits=read_credits, market=market)
-    read_batch = web_read_batch_from_env(hosted_settings) if web_read is not None else None
+    read_batch = web_read_batch_from_env(
+        hosted_settings, claim_payment=hosted_app.state.ledger.claim_payment
+    ) if web_read is not None else None  # fmt: skip
     if web_search == "env":
         web_search = web_search_from_env(hosted_settings, credits=read_credits)
     if finder == "env":
@@ -335,8 +337,10 @@ class HostedCredits:
         bundle: tuple[str, int] | None = None,
         keyless: bool = False,
         wallet_key: bool = False,
+        sales: Any = None,
     ) -> None:
         self._ledger = ledger
+        self.sales = sales  # service.WalletSales: keyless bundles another route may sell
         # Where a wallet that bought with no key signs in for a new key, while that is served.
         self.wallet_key_url = f"POST {origin}{PREFIX}/v1/wallet/key" if wallet_key else None
         # Where a wallet that bought with no key gets a new key (keyless bundle sales on).
@@ -390,6 +394,10 @@ class HostedCredits:
         """Mark a sign-in nonce used (persistent, shared by every worker); False on a replay."""
         return bool(self._ledger.use_nonce(nonce))
 
+    def claim_payment(self, ref: str, use: str, valid_before: int, **kw: bool) -> bool:
+        """Whether a signed payment may be used this way (WorkspaceLedger.claim_payment)."""
+        return bool(self._ledger.claim_payment(ref, use, valid_before, **kw))
+
     def paid(self, workspace_id: str) -> bool:
         return self._ledger.has_paid_grant(workspace_id)
 
@@ -426,6 +434,7 @@ def read_credits_from_env(
     return HostedCredits(
         ledger, origin, units_per_result=per_page, card=card, trial=trial, bundle=bundle,
         keyless=keyless, wallet_key=bool(getattr(hosted_app.state, "wallet_key_recovery", False)),
+        sales=getattr(hosted_app.state, "wallet_sales", None),
     )
 
 
@@ -477,7 +486,9 @@ def web_read_from_env(
         return None
 
 
-def web_read_batch_from_env(hosted_settings: Any, env: dict[str, str] | None = None) -> Any:
+def web_read_batch_from_env(
+    hosted_settings: Any, env: dict[str, str] | None = None, claim_payment: Any = None
+) -> Any:
     """(app, settings) for Web Read's batch (`POST /read/v1/pages`) when READ_BATCH=1, else None.
 
     The same product, price per page and receiving addresses as Web Read (READ_* settings), with
@@ -514,7 +525,12 @@ def web_read_batch_from_env(hosted_settings: Any, env: dict[str, str] | None = N
         if settings.pay_to.lower() in taken:
             raise RuntimeError("READ_PAY_TO must differ from Hosted's and Search's payTo")
         reader = mod.fetch.Fetcher(settings.user_agent, pdf=settings.pdf)
-        return mod.create_app(settings, task=batch.batch_task(mod, reader)), settings
+        if settings.bundle_offers == "off":
+            claim_payment = None  # signatures identify nobody, so there is nothing to keep apart
+        settings = dataclasses.replace(settings, bundle_offers="off")  # the page route's only
+        return mod.create_app(
+            settings, task=batch.batch_task(mod, reader), claim_payment=claim_payment
+        ), settings
     except Exception:
         log.exception("Web Read batch not mounted: configuration error")
         return None

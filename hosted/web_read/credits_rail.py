@@ -84,6 +84,12 @@ def _api_key(request: Request) -> str:
     return request.headers.get("x-api-key", "").strip()
 
 
+def spend_ref(task: Any, workspace: str, idem: str) -> str:
+    """The ledger's name for one result bought by one workspace: a retry maps to the same one."""
+    prefix = getattr(task, "credits_ref", "web-read")
+    return f"{prefix}:" + hashlib.sha256(f"{workspace}\n{idem}".encode()).hexdigest()[:40]
+
+
 def build(
     *,
     task: Any,
@@ -110,6 +116,7 @@ def build(
         **({"or_pay_per_result": per_result_elsewhere} if per_result_elsewhere else {}),
     }
     results = ResultStore(data_dir / "credit_results.sqlite3")
+    app.state.results = results
     recovery = max(recovery_s, 600.0)
 
     def need_key(detail: str) -> JSONResponse:
@@ -144,8 +151,7 @@ def build(
                 status_code=402,
             )  # fmt: skip
         idem = task.idem(body)
-        prefix = getattr(task, "credits_ref", "web-read")
-        ref = f"{prefix}:" + hashlib.sha256(f"{workspace}\n{idem}".encode()).hexdigest()[:40]
+        ref = spend_ref(task, workspace, idem)
         stored = results.get(ref, recovery)
         if stored is not None:  # a retry within the recovery window: the same result, free
             event("credits", "recovered")
@@ -198,6 +204,8 @@ def build(
             row["receipt"]["paid_with"] = (
                 "prepaid credits held by the signing wallet (no payment was taken)"
             )
+            if request.scope.get("inferrail.signed_payment"):  # it signed a payment, not a sign-in
+                row["receipt"]["signed_payment"] = "not submitted: nothing was charged to it"
         row.pop("bytes", None)
         if balance < per_result:  # this key can't pay for another result
             row["credits_used_up"] = used_up

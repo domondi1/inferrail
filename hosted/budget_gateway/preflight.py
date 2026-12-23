@@ -35,6 +35,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -222,6 +223,7 @@ def check(
     problems += _check_package(cohost, settings, env, expect_read_pay_to, expect_pkg_x402_pay_to)
     problems += check_offers(cohost, settings, env)
     problems += check_bundle_offer(cohost, settings)
+    problems += check_read_bundle_offers(cohost, settings, env)
     if env.get("CDP_WALLET_SECRET"):
         problems.append(
             "CDP_WALLET_SECRET is set: remove it; this service never signs for a wallet"
@@ -410,6 +412,74 @@ def check_bundle_offer(
                  for p in found]  # fmt: skip
     if not problems:
         print("prepaid bundle: offer passes the facilitator's verify schema")
+    return problems
+
+
+def check_read_bundle_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
+    """Web Read's own 402 with the bundles in it (READ_BUNDLE_OFFERS=listed or first): it must
+    really be on, and each offer order must pass the same facilitator schema and listing rules.
+    `check_offers` builds Web Read without Hosted's credits, so it only ever sees the page offer.
+    `redeem` must be on too.
+    No network call and no payment."""
+    asked = env.get("READ_BUNDLE_OFFERS", "off").strip().lower()
+    if asked in ("", "off") or not env.get("READ_PAY_TO"):
+        return []
+    from fastapi.testclient import TestClient
+
+    name = "web read bundle offers"
+    contract = cohost._load("web_read_x402_contract",
+                            cohost.HOSTED_DIR.parent / "web_read" / "x402_contract.py")  # fmt: skip
+    with tempfile.TemporaryDirectory() as tmp:  # never touch the real disk here
+        hosted_settings = dataclasses.replace(settings, data_dir=Path(tmp) / "hosted")
+        _, hosted_mod = cohost.load_modules()
+        with _offline_facilitator(SimpleNamespace(network=settings.x402_network)):
+            hosted = hosted_mod.create_app(hosted_settings)
+            try:
+                credits = cohost.read_credits_from_env(hosted, hosted_settings, env)
+                mounted = cohost.web_read_from_env(
+                    hosted_settings, {**env, "READ_DATA_DIR": tmp + "/r"}, credits=credits
+                )
+                if mounted is None:
+                    return [f"{name}: Web Read would not mount"]
+                app, s = mounted
+                offers = app.state.bundle_offers
+                if offers is None:  # `redeem` included: buyers would pay again for what they hold
+                    return [f"{name}: READ_BUNDLE_OFFERS={asked} is not running; the reason is "
+                            "logged above"]  # fmt: skip
+                if asked == "redeem":
+                    print(f"{name}: redeem; the page price only, and held credits still work")
+                    return []
+                if not offers.sales.is_open():  # sales paused on purpose: never stop that deploy
+                    print(f"{name}: {asked}, but credit sales are paused by these settings; the "
+                          "402 is the page price only")  # fmt: skip
+                    return []
+                client = TestClient(app)
+                url = f"{s.mount_prefix}{app.state.task.path}"
+                # An ordinary ask, its repeat, and a catalog's (the documented example).
+                asks = ({"url": "https://example.com/a"},) * 2 + (app.state.task.input_example,)
+                answers = [client.post(url, json=ask) for ask in asks]
+            finally:
+                hosted.state.release_instance_lock()
+    problems: list[str] = []
+    for r in answers:
+        header = r.headers.get("payment-required")
+        if r.status_code != 402 or not header:
+            return [f"{name}: the unpaid request got HTTP {r.status_code}, not a 402 offer"]
+        required = contract.decode_payment_required(header)
+        if len(required["accepts"]) < 2:
+            return [f"{name}: READ_BUNDLE_OFFERS={asked} but the 402 has no bundle in it; the "
+                    "reason is logged above"]  # fmt: skip
+        try:
+            found = [*contract.listing_problems(required), *contract.offer_problems(required)]
+        except ImportError:
+            return [f"{name}: cdp-sdk is missing, so the offers can't be checked"]
+        problems += [f"{name}: {p}" for p in found]
+    leads = [contract.decode_payment_required(r.headers["payment-required"])["accepts"][0]
+             for r in answers]  # fmt: skip
+    if [o["payTo"].lower() == s.pay_to.lower() for o in leads] != [asked != "first", True, True]:
+        problems.append(f"{name}: the offers are not in the order READ_BUNDLE_OFFERS={asked} means")
+    if not problems:
+        print(f"{name}: {asked}; every offer passes the facilitator's verify schema")
     return problems
 
 

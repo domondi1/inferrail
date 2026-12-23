@@ -27,6 +27,27 @@ need a page's text to finish a task: research, citation checks, docs lookups, ex
   order given, each as above. The 402 quotes N x $0.002 (x402 `exact` and MPP); it settles only
   when every page is delivered. If any page fails, nothing is charged, no content is returned,
   and `results` says which URLs failed so you can send again without them (`batch.py`).
+- **Prepaid bundles in the same 402 (off by default, `READ_BUNDLE_OFFERS=listed` or `first`):**
+  the `PAYMENT-REQUIRED` header also offers prepaid bundles (for example $1.00 for 600 pages), so
+  a client can choose one there. One signed payment buys the bundle, adds the credits to the
+  paying wallet and reads the page from them. `listed` keeps the page price first; `first` puts
+  the bundles first; a client that doesn't take one gets the page price first on its next try.
+    A wallet that signs in before it pays is shown the bundle it can afford first.
+  - **To pay for one page only:** choose the $0.002 offer, set your client's spending limit, or
+    send `x-inferrail-offers: page`. The JSON body of the 402 says the same under `offers`, and
+    each bundle offer says in `extra.offer` how many pages it buys.
+  - **To be offered the bundles first every time:** send `x-inferrail-offers: bundle`.
+  - **Two receiving addresses:** a bundle is paid to the credits address, a page to Web Read's. A
+    client that allows only Web Read's address should send `x-inferrail-offers: page`.
+  - **A wallet with enough credits is never charged.** Sign any x402 offer as usual: the signature
+    shows whose credits to use, and the payment is not submitted. (MPP payments don't use credits.)
+  - A bundle payment that can't be taken charges nothing, and the answer offers the page price.
+  - **To stop offering bundles after some were sold, use `READ_BUNDLE_OFFERS=redeem`, not `off`.**
+    The 402 is the page price only, and wallets that hold credits still use them by signing as
+    usual. With `off` they need a sign-in or their key, so an ordinary client would pay again.
+  - Needs `BG_X402_BUNDLE_KEYLESS=1`, `READ_CREDITS=1` and `READ_SIWX_CREDITS=accept` or `on`.
+    `BG_X402_SMALL_BUNDLE_PRICE_USD=0.50` adds a second, smaller bundle (500 credits, no bonus).
+    Preflight checks the resulting offers (`bundle_offers.py`).
 - **You pay only for a delivered page.** The payment settles after the page has been fetched
   and converted. Refusals return an error and nothing is charged:
   - 422 (retrying the same URL won't help): `unsupported_url`, `non_public_address`,

@@ -134,7 +134,7 @@ jobs:
           tests/unit/hosted/test_package_check.py
           tests/unit/hosted/test_domain_check.py
           tests/unit/hosted/test_web_read_meta.py
-          tests/unit/hosted/test_web_read_prepaid_offer.py
+          tests/unit/hosted/test_web_read_prepaid_offer.py tests/unit/hosted/test_web_read_bundle_offers.py
           tests/unit/hosted/test_web_read_prepaid_example.py
           tests/unit/hosted/test_web_read_batch.py
           tests/unit/hosted/test_web_read_credits.py
@@ -200,7 +200,7 @@ jobs:
             tests/unit/hosted/test_package_check.py \
             tests/unit/hosted/test_domain_check.py \
             tests/unit/hosted/test_web_read_meta.py \
-            tests/unit/hosted/test_web_read_prepaid_offer.py \
+            tests/unit/hosted/test_web_read_prepaid_offer.py tests/unit/hosted/test_web_read_bundle_offers.py \
             tests/unit/hosted/test_web_read_prepaid_example.py \
             tests/unit/hosted/test_web_read_batch.py \
             tests/unit/hosted/test_web_read_credits.py \
