@@ -15,7 +15,7 @@ marketplaces are integration or distribution mechanisms, not separate customer o
 |---|---|---|
 | Web Read | Public webpage/text-layer PDF to Markdown, metadata, hash, retrieval time, receipt. HTML 2 MB; PDF 5 MB, first 50 pages, pages over 2 MB of drawing instructions skipped; no OCR/JS. | Live: $0.002/delivery, prepaid API key or x402 Base/MPP Tempo |
 | Wallet batch | 1–10 URLs; all delivered or no charge. | Live: N × $0.002 |
-| API-key SDK batch | Individual page reads, successful ones billed separately. | Published 0.5.0, with per-item failure reporting |
+| API-key SDK batch | Individual page reads, successful ones billed separately. | Published 0.6.0, with per-item failure reporting |
 | Package Check | OSV known advisories for up to 20 package versions; no security certification. | Live: $0.002/check, prepaid API key or wallet |
 | Domain Check | DNS/SPF/DMARC and available RDAP registration; no trust verdict. | Live: $0.002/lookup, prepaid API key or wallet |
 | x402 Finder | Selected Bazaar resources ranked by text match weighted by 30-day unique payers; no exhaustive coverage/quality guarantee. | Live wallet: $0.002/delivered answer; no match free |
@@ -49,7 +49,7 @@ purchased credits retain their terms.
   is required before activation. The configured price applies to wallet and credit payments
   alike; credit prices must be whole $0.001 units. Successful contact responses are temporarily
   retained for paid-result recovery under the same lazy cleanup limits described above.
-- Published: npm tools 0.5.0, MCP Registry entries 1.2.4, Desktop extension 0.5.0, PyPI 0.4.18.
+- Published: npm tools 0.6.0, MCP Registry entries 1.2.5, Desktop extension 0.6.0, PyPI 0.4.18.
   API-key SDK/MCP offers Web Read, Package Check, Domain Check and Address Intelligence;
   wallet SDK also includes Finder.
 - Machine Economy Intelligence is built offline from public chain data (no seller
