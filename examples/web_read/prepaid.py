@@ -20,8 +20,9 @@ Two ways to pay for the same page, at the same $0.002:
   an explicit prepaid allowance from your user or policy (they have already weighed future use),
   or a standing budget for web reading when you expect more reads with the key. There is no page
   minimum: expected future use is weighed, not counted;
-- the $1 bundle is preferred, the $1 pack (same credits, always with a key) is next, and paying
-  per page is always the fallback.
+- the $1 bundle is preferred, the $1 pack (same credits, always with a key) is next, then the $0.50
+  bundle (250 pages) when $1 doesn't fit, and paying per page is always the fallback. The $0.50
+  bundle is sold in the page route's own 402, to the paying wallet: `choose()` says how to ask.
   Nothing here makes a page that can be bought per page unbuyable;
 - a purchase whose settlement isn't known yet is reconciled before any other prepaid purchase.
 
@@ -49,6 +50,7 @@ HOSTED = "https://inferrail-cost-gateway.onrender.com/hosted"
 BASE_MAINNET = "eip155:8453"
 PAY_TO = "0xe6177736853CED6E958ae4F6d1B885098D46a7fb"  # bundle and pack, USDC on Base
 PAGE_USD = Decimal("0.002")
+SMALL_USD = Decimal("0.50")  # 500 credits, no bonus
 CREDITS_PER_PAGE = 2
 
 
@@ -117,7 +119,8 @@ class Situation:
 
 @dataclass(frozen=True)
 class Choice:
-    action: str  # use_credits | reconcile | buy_bundle | buy_pack | pay_per_page | stop
+    # use_credits | reconcile | buy_bundle | buy_pack | buy_small_bundle | pay_per_page | stop
+    action: str
     reason: str
 
 
@@ -144,6 +147,11 @@ def choose(s: Situation, offers: tuple[Offer, ...] = OFFERS) -> Choice:
                 pages = offer.credits // CREDITS_PER_PAGE
                 return Choice(f"buy_{offer.name}", f"${offer.usd} for {offer.credits:,} credits "
                               f"({pages:,} pages) is authorized and kept on your key")  # fmt: skip
+        if offers and limit >= SMALL_USD:
+            return Choice("buy_small_bundle", f"${SMALL_USD} for 500 credits (250 pages): read "
+                          "this page on /read/v1/page with the headers 'x-inferrail-offers: "
+                          "bundle' and 'x-inferrail-max-usd: 0.50', and sign the first "
+                          "offer")  # fmt: skip
     if s.can_pay_per_page:
         return Choice("pay_per_page", f"${PAGE_USD} per delivered page, nothing prepaid")
     return Choice("stop", "no authorized way to pay: tell your user")

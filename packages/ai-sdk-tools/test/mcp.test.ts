@@ -219,6 +219,17 @@ describe("mcp prepaid accounting", () => {
     expect(budget.spentToday()).toBe(0n);
   });
 
+  test("nor does the page that came with a bundle, or a batch read from credits", async () => {
+    const one = { url: "https://a.test/", content_markdown: "x", receipt: { rail: "prepaid_bundle" } };
+    const many = { pages: [{ ...one, receipt: { rail: "credits" } }], count: 1 };
+    const budget = budgetIn(tmp(), "0.01");
+    await createServer({ fetch: mock(200, one).fetch, budget, origin: ORIGIN })(callTool("read_page", { url: "https://a.test/" }));
+    await createServer({ fetch: mock(200, many).fetch, budget, origin: ORIGIN })(callTool("read_pages", { urls: ["https://a.test/"] }));
+    expect(budget.spentToday()).toBe(0n);
+    await createServer({ fetch: mock().fetch, budget, origin: ORIGIN })(callTool("read_pages", { urls: ["https://a.test/"] }));
+    expect(budget.spentToday()).toBe(2000n); // paid from the wallet: counted
+  });
+
   test("the prepaid state file is readable by its owner only", async () => {
     const { filePrepaidStore } = await import("../src/mcp");
     const { statSync } = await import("node:fs");

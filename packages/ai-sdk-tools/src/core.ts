@@ -129,6 +129,12 @@ export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const BUNDLE_PATH = "/hosted/v1/credits/x402/bundle";
 export const PACK_PATH = "/hosted/v1/credits/x402";
 export const PREPAID_PATHS: readonly string[] = [BUNDLE_PATH, PACK_PATH];
+/** Web Read's page route also sells the $0.50 bundle, to the same address, in its own 402. */
+export const PAGE_PATH = "/read/v1/page";
+export const SMALL_BUNDLE_ATOMIC = 500_000n;
+/** Whether an offer pays the prepaid-credits address (never a page's own payment). */
+export const paysForCredits = (o: { payTo?: string } | undefined): boolean =>
+  o?.payTo?.toLowerCase() === PREPAID_PAY_TO.toLowerCase();
 
 /** One authorized prepaid purchase: this route, exactly this amount (USDC base units). */
 export interface PrepaidGrant {
@@ -192,7 +198,9 @@ export function checkOffer(
 ): void | { abort: true; reason: string } {
   if (!resourceUrl?.startsWith(`${origin}/`)) return; // another seller: not ours to judge
   const path = new URL(resourceUrl).pathname;
-  if (PREPAID_PATHS.includes(path)) return checkPrepaidOffer(path, requirements, options);
+  if (PREPAID_PATHS.includes(path) || (path === PAGE_PATH && paysForCredits(requirements))) {
+    return checkPrepaidOffer(path, requirements, options);
+  }
   const route = ROUTES[path];
   if (!route) return { abort: true, reason: `inferrail: unknown paid route ${path}` };
   if (requirements.payTo.toLowerCase() !== route.payTo.toLowerCase()) {
