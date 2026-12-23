@@ -6,7 +6,7 @@ Customer paths: [Web Read](https://tryinferrail.com/web-read/) ·
 The implementation below includes optional rails; only production-generated contracts and
 live endpoint behavior establish their activation. AWS and extra networks are not advertised
 as live. Package/Domain credit routes are verified live after the concurrent deployment.
-Published SDK 0.5.0 pays Web Read, Package Check, Domain Check and Address Intelligence from credits.
+Published SDK 0.6.0 pays Web Read, Package Check, Domain Check and Address Intelligence from credits.
 
 # Inferrail Web Read
 

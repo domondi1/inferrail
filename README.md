@@ -58,7 +58,7 @@ a developer preview on sale at **$0.01 per delivered profile** (x402 on Base or 
 
 Package/Domain credit routes are live: `POST /pkg/credits/v1/check` and
 `POST /domain/credits/v1/lookup`, the same workspace key and 2 credits per delivery.
-Published SDK 0.5.0 and paid MCP also support these two with the same prepaid key.
+Published SDK 0.6.0 and paid MCP also support these two with the same prepaid key.
 
 ## Web Read quickstart
 
@@ -176,14 +176,14 @@ labelled a miss. This small sample is not a completeness or workflow-savings gua
 
 ## SDK and paid execution MCP
 
-Published npm **0.5.0** supports prepaid Web Read, Package Check, Domain Check and Address
+Published npm **0.6.0** supports prepaid Web Read, Package Check, Domain Check and Address
 Intelligence ($0.01 per profile), wallet-based tools with optional prepaid Web Read credits, and explicit credit-batch failure reporting. Pin the verified release
 when reproducing these examples.
 
 Use Node.js 22+ with the current AI SDK releases. The tools package itself supports Node.js 18+.
 
 ```bash
-npm install @inferrail/ai-sdk-tools@0.5.0 ai zod @x402/fetch @x402/evm viem
+npm install @inferrail/ai-sdk-tools@0.6.0 ai zod @x402/fetch @x402/evm viem
 ```
 
 ```ts
@@ -200,13 +200,13 @@ x402 client. `guardInferrailPrices(client)` checks Inferrail offer prices/recipi
 `creditsFetch(apiKey)` is the API-key HTTP helper.
 [Complete setup](packages/ai-sdk-tools/README.md) · [working agents](examples/ai_sdk/).
 
-**Paid local MCP:** run `npx -y @inferrail/ai-sdk-tools@0.5.0` in your MCP client with
+**Paid local MCP:** run `npx -y @inferrail/ai-sdk-tools@0.6.0` in your MCP client with
 `INFERRAIL_API_KEY` (prepaid credits), or `INFERRAIL_WALLET_KEY` (USDC on Base).
 Both modes offer `read_page`, `read_pages`, `check_packages`, `lookup_domain` and `profile_address`. Set `INFERRAIL_MAX_USD_PER_DAY`
-(default $0.10). With `INFERRAIL_WALLET_KEY`, credits the wallet already holds are used first; buying the $1 Web Read bundle (1,200 credits) needs `INFERRAIL_PREPAID_MAX_USD_PER_DAY` set (default 0: never), and without it each page is paid at $0.002. The daily budget enforces that server's daily spending record, persisted locally across
+(default $0.10). With `INFERRAIL_WALLET_KEY`, credits the wallet already holds are used first; buying a Web Read bundle ($1 for 1,200 credits, or $0.50 for 500 when $1 doesn't fit) needs `INFERRAIL_PREPAID_MAX_USD_PER_DAY` set (default 0: never), and without it each page is paid at $0.002. The daily budget enforces that server's daily spending record, persisted locally across
 restarts; it is not an account-wide cap across independent clients. Treat client config as
-secret. Published **[Desktop extension 0.5.0](https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.5.0)**
-offers secure client configuration. MCP Registry entries **1.2.4** are published for Web Read,
+secret. Published **[Desktop extension 0.6.0](https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.6.0)**
+offers secure client configuration. MCP Registry entries **1.2.5** are published for Web Read,
 Robust Read and Address Intelligence.
 
 **Read-only gateway MCP is separate:** `inferrail mcp` provides `get_spend` and `get_health`;
