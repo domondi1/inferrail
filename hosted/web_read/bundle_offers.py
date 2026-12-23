@@ -31,6 +31,13 @@ What holds in every mode but `off`:
   hour, then a day (a client's own limit can stop it without telling us). Buying a bundle resets
   it. Several wallets behind one address and user agent (a proxy, a shared host) are recognised as
   soon as two of them pay; one client's refusal then holds the others back for minutes, not hours.
+- That wait ends early when the client can buy more than it could: a wallet that was short is seen
+  to hold enough (by the balances read anyway, see below), or the client states a limit that covers
+  a bigger bundle than before. Each happens once per wait, so a balance or limit that goes up and
+  down isn't met with a new lead every time.
+- A refusal is remembered by its kind. Short of funds: until the funds are seen. A wallet that can't
+  use a bundle: an hour, a day, a week. Our own or a passing failure: minutes, not counted against
+  the client. Any other: an hour, a day. Paying per page is never held against anyone.
 - While the wallet last seen buying from a client has credits, the page price leads there: whatever
   it signs isn't charged, and it needn't sign a large amount for nothing. Once they are used up the
   bundles lead again.
@@ -83,8 +90,9 @@ log = logging.getLogger(__name__)
 
 MODES = ("off", "redeem", "listed", "first")
 LED = ("first", "smaller", "capped")  # menus with a bundle in front
-BACKOFF_S = (3600, 86_400, 7 * 86_400)  # after the 1st, 2nd... lead in a row that wasn't taken
-SHARED_BACKOFF_S = 900  # the same, where several wallets were seen behind one client
+BACKOFF_S = (3600, 86_400)  # after the 1st, 2nd... lead in a row that wasn't taken
+TECHNICAL_BACKOFF_S = (3600, 86_400, 7 * 86_400)  # the wallet can't use a bundle at all
+SHORT_BACKOFF_S = 900  # several wallets behind one client, or a refusal that was ours or passing
 BALANCE_CACHE_S = 60.0
 HINT_MAX_AGE_S = 3600.0  # how old a balance may be to choose for a client by its last wallet
 BALANCE_WAIT_S = 0.8  # a sign-in never waits longer than this for its wallet's balance
@@ -105,12 +113,20 @@ def mode_from_env(value: str | None) -> str:
 class Seen:
     """What is remembered about one client or one signed-in wallet."""
 
-    __slots__ = ("bought_by", "last", "state", "strikes", "until", "wallets")
+    __slots__ = (
+        "bought_by", "cause", "funds", "last", "limit", "state", "strikes", "until", "wallets",
+    )  # fmt: skip
 
     def __init__(self) -> None:
         self.state = ""  # "", shown, refused or smaller (offer the smaller bundle next)
         self.until = 0.0
         self.strikes = 0  # leads in a row that weren't taken
+        # Why the next lead is held back: "" (passed up, and we weren't told why), funds,
+        # technical, temporary or other. Then what the client could buy at the time, as a number
+        # of tiers: by its stated limit (-1: it stated none) and by its balance (None: not known).
+        self.cause = ""
+        self.limit = -1
+        self.funds: int | None = None
         self.last = ""  # what its latest 402 led with, and why
         self.wallets: tuple[str, ...] = ()  # up to two wallets that signed from here
         self.bought_by: str | None = None  # the wallet last seen here buying or using credits
@@ -119,9 +135,11 @@ class Seen:
     def shared(self) -> bool:
         return len(self.wallets) > 1
 
-    def signed_by(self, wallet: str) -> None:
+    def signed_by(self, wallet: str, now: float) -> None:
         if wallet not in self.wallets and len(self.wallets) < 2:
             self.wallets += (wallet,)
+            if self.shared:  # what one of them passed up says little about the others
+                self.until = min(self.until, now + SHORT_BACKOFF_S)
 
 
 class ClientMemory:
@@ -153,16 +171,43 @@ class ClientMemory:
     def state(self, seen: Seen) -> str:
         return seen.state if seen.until > self._now() else ""
 
-    def led(self, seen: Seen, state: str = "shown") -> None:
-        """A bundle led (or was refused): hold the next lead back until it is taken or time
-        passes. `refused` is about the lead already counted by `shown`."""
-        if state == "shown" or not seen.strikes:
-            seen.strikes += 1
-        wait = SHARED_BACKOFF_S if seen.shared else BACKOFF_S[min(seen.strikes, len(BACKOFF_S)) - 1]
-        seen.state, seen.until = state, self._now() + wait
+    def signed(self, headers: Any, host: str, wallet: str) -> Seen:
+        """The client a wallet's signed payment came from, which now knows that wallet."""
+        seen = self.client(headers, host)
+        seen.signed_by(wallet.lower(), self._now())
+        return seen
+
+    def led(self, seen: Seen, limit: int, funds: int | None) -> None:
+        """A bundle led: hold the next lead back until it is taken, time passes, or the client
+        can buy more than it could. `limit` and `funds`: see `Seen`."""
+        if self.state(seen):  # led again before the time was up: keep the most it could buy, so
+            seen.limit = max(seen.limit, limit)  # going up and down leads once, not every time
+            known = [f for f in (seen.funds, funds) if f is not None]
+            seen.funds = max(known) if known else None
+        else:
+            seen.limit, seen.funds = limit, funds
+        seen.strikes += 1
+        self._hold(seen, "shown", "")
+
+    def refused(self, seen: Seen, state: str, cause: str, limit: int, funds: int | None) -> None:
+        """A bundle payment was refused. The lead it answered is already counted by `led`."""
+        if not self.state(seen):
+            seen.limit = limit
+        seen.limit, seen.funds = max(seen.limit, limit), funds
+        if cause == "temporary":  # not the client's doing
+            seen.strikes = max(0, seen.strikes - 1)
+        else:
+            seen.strikes = max(1, seen.strikes)
+        self._hold(seen, state, cause)
+
+    def _hold(self, seen: Seen, state: str, cause: str) -> None:
+        waits = TECHNICAL_BACKOFF_S if cause == "technical" else BACKOFF_S
+        short = seen.shared or cause == "temporary"
+        wait = SHORT_BACKOFF_S if short else waits[min(seen.strikes, len(waits)) - 1]
+        seen.state, seen.cause, seen.until = state, cause, self._now() + wait
 
     def clear(self, seen: Seen) -> None:
-        seen.state, seen.until, seen.strikes = "", 0.0, 0
+        seen.state, seen.cause, seen.until, seen.strikes = "", "", 0.0, 0
 
 
 class WalletLocks:
@@ -268,7 +313,7 @@ class BundleOffers:
     # -- what happened -------------------------------------------------------------------------
     def paid_per_page(self, headers: Any, host: str, wallet: str) -> None:
         """A wallet paid for a page here: learn it, and its balance in the background."""
-        self.clients.client(headers, host).signed_by(wallet.lower())
+        self.clients.signed(headers, host, wallet)
         if self.mode == "first" and self._known_balance(wallet, BALANCE_CACHE_S) is None:
             task = asyncio.get_running_loop().create_task(self.balance(wallet))
             self._tasks.add(task)
@@ -276,8 +321,7 @@ class BundleOffers:
 
     def used_credits(self, headers: Any, host: str, wallet: str) -> None:
         """A wallet bought a bundle here, or was served from its credits."""
-        seen = self.clients.client(headers, host)
-        seen.signed_by(wallet.lower())
+        seen = self.clients.signed(headers, host, wallet)
         seen.bought_by = wallet
         self._balances.pop(wallet.lower(), None)  # a purchase changed it
         for one in (seen, self.clients.wallet(wallet)):
@@ -288,15 +332,36 @@ class BundleOffers:
     ) -> str:
         """A bundle payment wasn't taken: what is offered next, `smaller` or `page`."""
         menu = await self.after_refusal(tier, payer, reason)
+        cause, funds = refusal_cause(reason), None
+        if cause == "funds":  # when its balance can't be read, any later reading is news
+            balance = self._known_balance(payer, BALANCE_CACHE_S) if payer else None
+            funds = 0 if balance is None else self._can_buy(balance)
         known = [self.clients.client(headers, host)]
         if payer:
-            known[0].signed_by(payer.lower())
-            known.append(self.clients.wallet(payer))
+            known = [self.clients.signed(headers, host, payer), self.clients.wallet(payer)]
+        state = "smaller" if menu == "smaller" else "refused"
         for seen in known:
-            self.clients.led(seen, "smaller" if menu == "smaller" else "refused")
+            self.clients.refused(seen, state, cause, self._stated(own_limit(headers)), funds)
         return menu
 
     # -- the choice ----------------------------------------------------------------------------
+    def _can_buy(self, atomic: int) -> int:
+        """How many of the bundles this amount covers."""
+        return sum(atomic >= t.atomic for t in self.tiers)
+
+    def _stated(self, limit: int | None) -> int:
+        return -1 if limit is None else self._can_buy(limit)
+
+    def _can_buy_more(self, seen: Seen, limit: int, funds: int | None) -> bool:
+        """Whether a client whose next lead is held back can now buy a bundle it couldn't then:
+        its wallet was short and no longer is, or it states a limit that covers more. A refusal
+        for any other reason isn't undone by either."""
+        if funds is not None and seen.funds is not None and funds > seen.funds:
+            return True
+        # A higher limit doesn't help a wallet that was short, unless its balance is known.
+        short = seen.funds is not None and seen.funds < len(self.tiers) and funds is None
+        return not seen.cause and not short and limit > max(0, seen.limit)
+
     def _lead(self, balance: int | None) -> str:
         if balance is None or balance >= self.tiers[0].atomic:
             return "first"
@@ -361,18 +426,25 @@ class BundleOffers:
             elif len(client.wallets) == 1:
                 balance = self._known_balance(client.wallets[0], HINT_MAX_AGE_S)
             state = self.clients.state(seen)
+            stated = self._stated(limit)
+            funds = None if balance is None else self._can_buy(balance)
+            if state and self._can_buy_more(seen, stated, funds):
+                state = ""
+            elif state == "shown" and seen.funds is None:
+                seen.funds = funds  # first known now: the start to compare later balances with
             if (not wallet and client.bought_by and not client.shared
                     and self.has_credits(client.bought_by)):  # fmt: skip
                 shown = "listed:has_credits"
             elif state == "smaller":
                 shown = "smaller"
             elif state:
-                shown = f"listed:already_{state}"
+                why = f"_{seen.cause}" if state == "refused" and seen.cause != "other" else ""
+                shown = f"listed:already_{state}{why}"
             else:
                 shown = self._lead(balance)
             shown = self._within(shown, limit)
             if shown in LED:
-                self.clients.led(seen)
+                self.clients.led(seen, stated, funds)
             seen.last = client.last = shown
         self.count("bundle_offer", shown + (":signed_in" if wallet else ""))
         return shown.split(":")[0]
@@ -390,7 +462,7 @@ class BundleOffers:
     async def after_refusal(self, tier: Any, payer: str | None, reason: str) -> str:
         """`smaller` when the payer was short of funds for the largest bundle and its balance
         covers the next one, else `page`."""
-        if self.mode != "first" or not payer or "insufficient" not in reason:
+        if self.mode != "first" or not payer or refusal_cause(reason) != "funds":
             return "page"
         if tier is not self.tiers[0] or len(self.tiers) < 2:
             return "page"
@@ -418,6 +490,9 @@ class BundleOffers:
             "listed:own_limit": "client_limit_below_smallest_bundle",
             "listed:already_shown": "bundle_not_taken_earlier",
             "listed:already_refused": "bundle_payment_refused_earlier",
+            "listed:already_refused_funds": "wallet_was_short_of_the_bundle",
+            "listed:already_refused_technical": "wallet_cannot_use_bundles",
+            "listed:already_refused_temporary": "bundle_sale_failed_for_now",
             "listed:wallet_short": "balance_below_smallest_bundle",
             "listed:has_credits": "other_wallet_or_credits_just_used_up",
         }.get(last.replace("page:", "listed:", 1), "unknown")
@@ -433,6 +508,19 @@ class BundleOffers:
             return next((t for t in self.tiers if str(t.atomic) == str(accepted.amount)), None)
         except Exception:  # noqa: BLE001 -- not a payment of ours
             return None
+
+
+def refusal_cause(reason: str) -> str:
+    """What kind of refusal this is, from its code: funds, technical, temporary, or other when the
+    code doesn't say."""
+    said = reason.lower()
+    if "insufficient_funds" in said or "insufficient_balance" in said:
+        return "funds"
+    if said == "wallet_cannot_sign_in":
+        return "technical"
+    passing = ("unavailable", "unexpected", "timeout", "expired", "daily credit sales", "paused",
+               "capacity")  # fmt: skip
+    return "temporary" if any(p in said for p in passing) else "other"
 
 
 def current(payload: Any, now: float | None = None) -> bool:

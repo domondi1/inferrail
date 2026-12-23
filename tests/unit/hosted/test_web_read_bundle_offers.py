@@ -362,7 +362,7 @@ def test_a_short_wallet_gets_the_page_price_and_keeps_buying(tmp_path):
         assert (await b.get(f"{URL}2")).status_code == 200
         assert b.signed == [1_000_000, 2000, 2000] and b.spent() == [2000, 2000]
         events = (await w.stats())["events"]
-        assert events["bundle_fallback:bundle_payment_refused_earlier"] == 2
+        assert events["bundle_fallback:wallet_was_short_of_the_bundle"] == 2
 
     run(go())
 
@@ -524,6 +524,247 @@ def test_a_returning_short_wallet_is_offered_what_it_can_pay_without_a_failed_ca
         clock[0] += 3601
         assert (await b.get(f"{URL}1")).status_code == 200
         assert b.spent() == [2000, 500_000]
+
+    run(go())
+
+
+# -- returning clients: what held a bundle back, and when it stops doing so ----------------------
+
+
+def _fund(w, buyer, usd):
+    w.chain.balance[buyer.account.address.lower()] = int(usd * 1_000_000)
+
+
+def _clocks(w, monkeypatch):
+    """One clock for the backoff and the balance cache, moved by hand."""
+    mod = svc.bundle_offers
+    clock = [time.time()]
+    w.app.state.bundle_offers.clients._now = lambda: clock[0]
+    monkeypatch.setattr(mod, "time", SimpleNamespace(
+        time=lambda: clock[0], monotonic=lambda: clock[0], sleep=time.sleep))  # fmt: skip
+    return clock
+
+
+async def _settle_reads(w):
+    while w.app.state.bundle_offers._tasks:
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize(("usd", "buys"), [(5.0, 1_000_000), (0.70, 500_000)])
+def test_a_topped_up_wallet_that_signs_in_is_led_with_a_bundle_at_once(
+    tmp_path, monkeypatch, usd, buys
+):
+    async def go():
+        w = _world(tmp_path)
+        clock = _clocks(w, monkeypatch)
+        b = Buyer(w, usd=0.10, ip="203.0.113.9")
+        b.headers["user-agent"] = "agentcash"
+        for i in range(3):  # a customer that has always paid per page
+            unpaid = await _signed_in(w, b.account, f"{URL}{i}")
+            assert (await b.ask({"url": f"{URL}{i}"}, b.sign(unpaid))).status_code == 200
+        _fund(w, b, usd)
+        clock[0] += 61  # the balance is read at most once a minute; no backoff is waited out
+        unpaid = await _signed_in(w, b.account, f"{URL}9")
+        assert _amounts(unpaid)[0] == buys
+        assert (await b.ask({"url": f"{URL}9"}, b.sign(unpaid))).status_code == 200
+        assert b.spent() == [2000] * 3 + [buys]
+
+    run(go())
+
+
+@pytest.mark.parametrize(("usd", "buys"), [(5.0, 1_000_000), (0.70, 500_000)])
+def test_a_wallet_refused_for_funds_is_led_again_once_they_are_seen(
+    tmp_path, monkeypatch, usd, buys
+):
+    async def go():
+        w = _world(tmp_path)
+        clock = _clocks(w, monkeypatch)
+        b = Buyer(w, usd=0.10)  # an ordinary client: only its payments show its wallet
+        assert (await b.get()).status_code == 402  # signed $1, refused, not charged
+        await b.get(f"{URL}1")
+        _fund(w, b, usd)
+        clock[0] += 61
+        await b.get(f"{URL}2")  # still per page, and its balance is read behind the answer
+        await _settle_reads(w)
+        assert (await b.get(f"{URL}3")).status_code == 200  # two minutes in, not an hour
+        assert b.spent() == [2000, 2000, buys]
+        assert len(w.chain.looked_up) == 2
+
+    run(go())
+
+
+def test_a_wallet_seen_short_after_passing_a_bundle_up_is_led_again_when_funded(
+    tmp_path, monkeypatch
+):
+    async def go():
+        w = _world(tmp_path)
+        clock = _clocks(w, monkeypatch)
+        b = Buyer(w, usd=0.10, cap="$0.01")  # it picks the page itself
+        for i in range(2):
+            await b.get(f"{URL}{i}")
+            await _settle_reads(w)
+        _fund(w, b, 5)
+        b.client.set_spend_controls({"max_amount_per_payment": "$1"})
+        clock[0] += 61
+        await b.get(f"{URL}2")
+        await _settle_reads(w)
+        await b.get(f"{URL}3")
+        assert b.spent() == [2000] * 3 + [1_000_000]
+
+    run(go())
+
+
+def test_a_balance_that_goes_up_and_down_is_not_met_with_a_lead_each_time(tmp_path, monkeypatch):
+    async def go():
+        w = _world(tmp_path)
+        clock = _clocks(w, monkeypatch)
+        b = Buyer(w)  # signs in and never buys: its owner's limit is not told to us
+        led = []
+        for usd in (0.6, 5, 0.6, 5, 0.1, 5):
+            _fund(w, b, usd)
+            clock[0] += 61
+            led.append(_amounts(await _signed_in(w, b.account))[0])
+        assert led == [500_000, 1_000_000, 2000, 2000, 2000, 2000]
+
+    run(go())
+
+
+@pytest.mark.parametrize(("before", "after", "leads"), [
+    ("0.60", "1.00", 1_000_000), (None, "1.00", 1_000_000), (None, "0.60", 500_000),
+    ("0.30", "0.60", 500_000), ("0.30", "1.00", 1_000_000),
+    ("1.00", "1.00", 2000), ("1.00", "5.00", 2000), ("1.00", "0.60", 2000), ("0.60", None, 2000),
+])  # fmt: skip
+@pytest.mark.parametrize("signs_in", [True, False])
+def test_a_higher_stated_limit_is_acted_on_at_once(tmp_path, before, after, leads, signs_in):
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w)
+
+        async def ask(limit):
+            said = {"x-inferrail-max-usd": limit} if limit else {}
+            if signs_in:
+                return _amounts(await _signed_in(w, b.account, extra=said))[0]
+            return _amounts(await w.http.post(PAGE, json={"url": URL}, headers=said))[0]
+
+        await ask(before)
+        assert await ask(after) == leads
+        assert await ask(after) == 2000  # passed up again: held back again
+
+    run(go())
+
+
+def test_a_higher_limit_does_not_help_a_wallet_known_to_be_short(tmp_path):
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w, usd=0.10)
+        assert (await b.get()).status_code == 402
+        b.headers["x-inferrail-max-usd"] = "5"  # allowed more, and still can't pay it
+        assert (await b.get(f"{URL}1")).status_code == 200
+        assert b.spent() == [2000]
+
+    run(go())
+
+
+def test_a_limit_raised_by_a_wallet_last_seen_short_waits_for_its_balance(tmp_path):
+    async def go():
+        offers = _world(tmp_path).app.state.bundle_offers
+        allowed = {"x-inferrail-max-usd": "1"}
+        assert offers.menu({}, "h", "0xa", 600_000) == "smaller"
+        assert offers.menu(allowed, "h", "0xa", None) == "listed"  # its balance wasn't read
+        assert offers.menu(allowed, "h", "0xa", 1_000_000) == "first"
+
+    run(go())
+
+
+def test_a_bundle_passed_up_with_the_funds_for_it_stays_passed_up(tmp_path):
+    async def go():
+        offers = _world(tmp_path).app.state.bundle_offers
+        allowed = {"x-inferrail-max-usd": "1"}
+        assert offers.menu({}, "h", "0xa", 5_000_000) == "first"
+        assert offers.menu(allowed, "h", "0xa", 600_000) == "smaller"  # now it states a limit
+        assert offers.menu(allowed, "h", "0xa", 5_000_000) == "listed"  # nothing new
+
+    run(go())
+
+
+def test_who_used_up_the_smaller_bundle_is_led_with_the_largest(tmp_path):
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w, usd=0.60)
+        await b.get()
+        await b.get()
+        assert b.spent() == [500_000]
+        ws = w.credits.wallet_workspace(b.account.address)
+        assert w.credits.hold(ws, "spend-the-rest", w.balance(b))[0] == "held"
+        w.credits.finish("spend-the-rest", True)
+        _fund(w, b, 5)
+        await b.get(f"{URL}9")
+        assert b.spent() == [500_000, 1_000_000] and w.balance(b) == 1198
+
+    run(go())
+
+
+def test_a_client_that_asks_for_the_page_price_always_gets_only_that(tmp_path, monkeypatch):
+    async def go():
+        w = _world(tmp_path)
+        clock = _clocks(w, monkeypatch)
+        b = Buyer(w)
+        b.headers["x-inferrail-offers"] = "page"
+        for i in range(4):
+            clock[0] += 8 * 86_400
+            assert _amounts(await b.ask({"url": f"{URL}{i}"})) == [2000]
+            clock[0] = time.time()
+            assert (await b.get(f"{URL}{i}")).status_code == 200
+        assert b.spent() == [2000] * 4
+
+    run(go())
+
+
+@pytest.mark.parametrize(("reason", "cause", "waits"), [
+    ("x402:invalid_exact_evm_insufficient_funds", "funds", [3600, 86_400, 86_400]),
+    ("wallet_cannot_sign_in", "technical", [3600, 86_400, 7 * 86_400]),
+    ("daily credit sales limit reached; try again tomorrow", "temporary", [900, 900, 900]),
+    ("x402:facilitator_unavailable", "temporary", [900, 900, 900]),
+    ("x402:unknown", "other", [3600, 86_400, 86_400]),
+    (None, "", [3600, 86_400, 86_400]),  # passed up, and we weren't told why
+])  # fmt: skip
+def test_each_kind_of_refusal_has_its_own_wait(tmp_path, reason, cause, waits):
+    async def go():
+        w = _world(tmp_path)
+        offers = w.app.state.bundle_offers
+        clock = [1000.0]
+        offers.clients._now = lambda: clock[0]
+        payer, got = Buyer(w, usd=0).account.address, []
+        for _ in waits:
+            assert offers.menu({}, "h") == "first"
+            if reason:
+                assert await offers.refused({}, "h", offers.tiers[0], payer, reason) == "page"
+            seen = offers.clients.client({}, "h")
+            assert seen.cause == cause
+            got.append(seen.until - clock[0])
+            assert offers.menu({}, "h") == "listed"
+            if cause in ("technical", "temporary", "other"):  # not undone by a limit
+                assert offers.menu({"x-inferrail-max-usd": "9"}, "h") == "listed"
+            clock[0] = seen.until + 1
+            offers._balances.clear()
+        assert got == waits
+
+    run(go())
+
+
+def test_the_second_wallet_behind_a_proxy_shortens_the_wait_the_first_one_caused(tmp_path):
+    async def go():
+        w = _world(tmp_path)
+        offers = w.app.state.bundle_offers
+        clock = [1000.0]
+        offers.clients._now = lambda: clock[0]
+        proxy = "192.0.2.7"
+        await Buyer(w, cap="$0.01", ip=proxy).get()
+        await Buyer(w, cap="$0.01", ip=proxy).get(f"{URL}1")  # so it is shared
+        clock[0] += 901
+        rich = Buyer(w, ip=proxy)
+        await rich.get(f"{URL}2")
+        assert rich.spent() == [1_000_000]
 
     run(go())
 
