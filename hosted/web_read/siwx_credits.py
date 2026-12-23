@@ -158,6 +158,7 @@ class SiwxCredits:
         max_units: int,
         batch: bool = False,
         event: Callable[[str, str], None],
+        signed_payment: Any = None,
     ) -> None:
         from x402.extensions.sign_in_with_x import normalize_configured_origin
 
@@ -176,6 +177,8 @@ class SiwxCredits:
         self.max_units = max_units
         self.batch = batch  # the task prices per URL (`urls`); else one result per request
         self.event = event
+        # With bundles offered in the 402 (bundle_offers.py): how a signed payment is handled.
+        self.signed_payment = signed_payment
 
     # -- the advertised challenge ------------------------------------------------------------
     def _challenge(self) -> dict[str, Any]:
@@ -242,6 +245,13 @@ class SiwxCredits:
         payer = str(verified.payer or "")
         return bool(verified.is_valid) and payer.lower() == claimed.lower()
 
+    async def _naming(self, plain: Any, signed: Any, claimed: str) -> Any:
+        """The request, naming the wallet that signed in with no credits to use: which offer
+        leads can then fit it (bundle_offers.py). It grants nothing."""
+        if self.signed_payment is None or not await self._signed_by(signed, claimed):
+            return plain
+        return {**plain, "inferrail.wallet": claimed}
+
     # -- ASGI ----------------------------------------------------------------------------------
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         path = scope.get("path", "") if scope.get("type") == "http" else ""
@@ -261,7 +271,11 @@ class SiwxCredits:
 
         if paying:  # never let a sign-in reach the x402 gate or the facilitator
             rest = [(k, self._strip(k, v)) for k, v in rest]
-            await self.app({**scope, "headers": rest}, receive, respond)
+            paid_scope = {**scope, "headers": rest}
+            if self.signed_payment is not None and get(b"payment-signature"):
+                await self.signed_payment(self, paid_scope, receive, send, respond)
+                return
+            await self.app(paid_scope, receive, respond)
             return
         if not siwx:
             await self.app(scope, receive, respond)
@@ -280,6 +294,7 @@ class SiwxCredits:
         workspace = self.credits.wallet_workspace(claimed)
         if workspace is None:
             self.event("prepaid", "siwx_no_wallet_credits")
+            plain = await self._naming(plain, signed, claimed)
             await self.app(plain, _replay(body), respond)
             return
         units = self._units(scope, body)
@@ -288,6 +303,7 @@ class SiwxCredits:
             or int(self.credits.workspace_balance(workspace) or 0) < units * self.per_result
         ):
             self.event("prepaid", "siwx_too_few_credits")
+            plain = await self._naming(plain, signed, claimed)
             await self.app(plain, _replay(body), respond)
             return
         # A grant: the claimed wallet must have signed it, and the nonce is used once.
@@ -300,14 +316,26 @@ class SiwxCredits:
             await self.app(plain, _replay(body), respond)
             return
 
+        await self.serve_from_credits(plain, body, workspace, send, respond, "siwx_credit")
+
+    async def serve_from_credits(
+        self, plain: Any, body: bytes, workspace: str, send: Any, respond: Any, kind: str,
+        mark: dict[str, Any] | None = None, otherwise: Callable[[], Any] | None = None,
+    ) -> None:  # fmt: skip
+        """Answer from the credits route for a wallet already shown to own `workspace`. If its
+        credits ran out meanwhile, `otherwise` answers; by default `plain` (the request as it
+        came) gets the paid route."""
+        path, rest = plain["path"], plain["headers"]
         token = self.tokens.mint(workspace)
         credit_path = path[: -len(self.task_path)] + "/credits" + self.task_path
         credit_scope = {
-            **scope,
+            **plain,
             SCOPE_MARK: True,
+            **(mark or {}),
             "path": credit_path,
             "raw_path": credit_path.encode(),
-            "headers": [(k, v) for k, v in rest if k not in (b"authorization", b"x-api-key")]
+            "headers": [(k, v) for k, v in rest
+                        if k not in (b"authorization", b"x-api-key", b"payment-signature")]
             + [(b"authorization", f"Bearer {token}".encode())],
         }
         held: list[Any] = []
@@ -322,7 +350,7 @@ class SiwxCredits:
             # credits route releases an undelivered hold, and a retry with the same request_id
             # is recovered free if the page was delivered.
             log.exception("siwx credits read failed")
-            self.event("prepaid", "siwx_credit_error")
+            self.event("prepaid", f"{kind}_error")
             held = []
             detail = (
                 "Retry with the same request_id: a delivered page is returned free, an "
@@ -337,11 +365,14 @@ class SiwxCredits:
             self.tokens.revoke(token)
         status = next((m.get("status") for m in held if m["type"] == "http.response.start"), 0)
         if status == 402:  # credits ran out between the check and the hold: nothing was spent
-            self.event("prepaid", "siwx_credit_fallback_paid")
-            await self.app(plain, _replay(body), respond)
+            self.event("prepaid", f"{kind}_fallback_paid")
+            if otherwise is not None:
+                await otherwise()
+            else:
+                await self.app(plain, _replay(body), respond)
             return
         if status == 200:
-            self.event("prepaid", "siwx_credit_read")
+            self.event("prepaid", f"{kind}_read")
         for message in held:
             await send(message)
 

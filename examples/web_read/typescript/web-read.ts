@@ -101,7 +101,7 @@ export async function readPage(paidFetch: Fetch, url: string, opts: ReadPageOpti
     try {
       res = await paidFetch(opts.endpoint ?? WEB_READ_ENDPOINT, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: PAGE_PRICE_HEADERS,
         body,
         signal: opts.signal,
       });
@@ -119,6 +119,10 @@ export async function readPage(paidFetch: Fetch, url: string, opts: ReadPageOpti
   throw lastError;
 }
 
+/** Ask for the per-page offer alone. The route can also offer prepaid bundles, and a stock x402
+ * client signs the first offer its spending limit allows; this tool promises $0.002 a page. */
+const PAGE_PRICE_HEADERS = { "content-type": "application/json", "x-inferrail-offers": "page" };
+
 function isNetworkError(err: unknown): boolean {
   return err instanceof TypeError || (err instanceof Error && /fetch failed|ECONNRESET|ETIMEDOUT|socket/i.test(err.message));
 }
@@ -134,7 +138,7 @@ export interface Quote {
 
 /** The unpaid offer for one read (no signing, no payment). */
 export async function quote(fetchImpl: Fetch = fetch, endpoint = WEB_READ_ENDPOINT): Promise<Quote> {
-  const res = await fetchImpl(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const res = await fetchImpl(endpoint, { method: "POST", headers: PAGE_PRICE_HEADERS, body: "{}" });
   const header = res.headers.get("payment-required");
   if (res.status !== 402 || !header) throw new Error(`expected a 402 offer, got ${res.status}`);
   const offer = JSON.parse(Buffer.from(header, "base64").toString("utf8")) as { accepts: Array<Record<string, unknown>> };

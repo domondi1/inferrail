@@ -42,8 +42,8 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, WithJsonSchema
 
 HERE = Path(__file__).resolve().parent
@@ -75,6 +75,7 @@ meta = _sibling("meta")
 fetch = _sibling("fetch")
 mpp_rail = _sibling("mpp_rail")
 commerce_events = _sibling("commerce_events")
+bundle_offers = _sibling("bundle_offers")
 
 OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -222,7 +223,9 @@ def credits_for(task: Any, credits: Any) -> int:
     return getattr(task, "credits_per_result", None) or getattr(credits, "units_per_result", 2)
 
 
-def listed_description(settings: Any, task: Any, credits: Any) -> str:
+def listed_description(
+    settings: Any, task: Any, credits: Any, tiers: tuple[Any, ...] = ()
+) -> str:
     """The offer and Bazaar description, naming the prepaid bundle while it is on sale.
 
     The Bazaar indexes the per-page route (agents' task search and Wallet MCP read this text before
@@ -238,7 +241,10 @@ def listed_description(settings: Any, task: Any, credits: Any) -> str:
     price, n = bundle
     dollars = f"{Decimal(str(price)):f}".rstrip("0").rstrip(".")
     pages = n // credits_for(task, credits)
-    text = f"{base} Or prepay ${dollars} for {pages:,} {task.result_noun}s."
+    text = f"{base} Or prepay ${dollars} for {pages:,} {task.result_noun}s"
+    for t in tiers[1:]:  # smaller bundles, only when this route's own 402 offers them
+        text += f", ${t.price_usd} for {t.total // credits_for(task, credits):,}"
+    text += "."
     return text if len(text) <= OFFER_DESCRIPTION_MAX else base
 
 
@@ -526,6 +532,8 @@ class Settings:
     # Prepaid credits on the paid route by Sign-In-With-X (siwx_credits.py): off, accept or on.
     siwx_credits: str = "off"
     siwx_credits_env: str = ""  # READ_SIWX_CREDITS as received (first 32 characters), for stats
+    # Prepaid bundles in this route's own 402 (bundle_offers.py): off, redeem, listed or first.
+    bundle_offers: str = "off"
     # Also sell over x402. Off means MPP only: an EIP-3009 transfer binds a merchant and amount,
     # not an endpoint, so a second x402 service needs its own receiving address.
     x402: bool = True
@@ -604,6 +612,9 @@ class Settings:
             allow_get=e.get(f"{prefix}ALLOW_GET") == "1",
             siwx_credits=_sibling("siwx_credits").mode_from_env(e.get(f"{prefix}SIWX_CREDITS")),
             siwx_credits_env=(e.get(f"{prefix}SIWX_CREDITS") or "")[:32],
+            bundle_offers=_sibling("bundle_offers").mode_from_env(
+                e.get(f"{prefix}BUNDLE_OFFERS")
+            ),
             x402=x402,
             unpaid_cap_usd=Decimal(e.get(f"{prefix}UNPAID_CAP_USD", "0.05")),
             commerce_events=e.get(f"{prefix}COMMERCE_EVENTS") == "1",
@@ -1004,8 +1015,11 @@ def _idem(url: str, request_id: str | None) -> str:
     return hashlib.sha256(f"{url.strip()}\n{request_id or ''}".encode()).hexdigest()
 
 
-def _signed_by_payer(payload: Any, settings: Settings, units: int = 1) -> str | None:
-    """The payer, if this is a valid EOA-signed EIP-3009 payment to us at our price.
+def _signed_by_payer(
+    payload: Any, settings: Settings, units: int = 1, bundle: tuple[str, int] | None = None
+) -> str | None:
+    """The payer, if this is a valid EOA-signed EIP-3009 payment to us at our price (or, with
+    `bundle`, of exactly that amount to that address: a prepaid bundle's).
 
     Checked locally (no facilitator call, nothing submitted), so a retry can prove it comes from
     the wallet that already paid without creating a second charge. Anything else (another
@@ -1024,6 +1038,8 @@ def _signed_by_payer(payload: Any, settings: Settings, units: int = 1) -> str | 
         auth = evm.authorization
         price_units = int(Decimal(settings.price_usd) * 10**6) * units
         ours = settings.pay_to_for(req.network)
+        if bundle is not None:
+            ours, price_units = bundle
         if (
             ours is None
             or EXTRA_NETWORKS.get(req.network, "evm") != "evm"
@@ -1403,6 +1419,46 @@ def page_task(reader: Any) -> Task:
     )
 
 
+def _host(request: Any) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _bundle_offers(
+    settings: Settings, task: Any, credits: Any, event: Callable[[str, str], None]
+) -> tuple[Any, dict[str, Any]]:
+    """(the bundle offers for this route or None, what the operator sees about them).
+
+    They need everything a buyer's credits need afterwards: a host that sells keyless bundles on
+    this route's network, and sign-in credits running, so the paying wallet can use them here."""
+    state: dict[str, Any] = {"configured": settings.bundle_offers, "active": False, "reason": "off"}
+    if settings.bundle_offers == "off" or not getattr(task, "prepaid_offer", False):
+        return None, state
+    sales = getattr(credits, "sales", None)
+    siwx = _sibling("siwx_credits")
+    if sales is None and settings.bundle_offers != "redeem":
+        state["reason"] = "the host sells no keyless bundle (BG_X402_BUNDLE_KEYLESS)"
+    elif not settings.x402 or (sales is not None and sales.network != settings.network):
+        state["reason"] = "x402 is off, or bundles are sold on another network"
+    elif settings.siwx_credits == "off" or not siwx.supported(credits):
+        state["reason"] = "sign-in credits are off (READ_SIWX_CREDITS)"
+    elif not settings.recovery_s:
+        state["reason"] = "retry recovery is off (READ_RECOVERY_S=0)"
+    else:
+        state.update(active=True, reason="running",
+                     prices=[t.price_usd for t in sales.tiers] if sales else [])  # fmt: skip
+        per_page = credits_for(task, credits)
+
+        def has_credits(wallet: str) -> bool:
+            workspace = credits.wallet_workspace(wallet)
+            return workspace is not None and credits.workspace_balance(workspace) >= per_page
+
+        offers = bundle_offers.BundleOffers(settings.bundle_offers, sales, event, has_credits)
+        return offers, state
+    log.error("READ_BUNDLE_OFFERS=%s but bundle offers are off on %s: %s",
+              settings.bundle_offers, settings.resource_url, state["reason"])  # fmt: skip
+    return None, state
+
+
 def create_app(
     settings: Settings,
     *,
@@ -1414,6 +1470,9 @@ def create_app(
     aws_verifier: Any = None,  # tests: a payment-token verifier for the AWS rail (aws_rail.build)
     credits: Any = None,  # prepaid workspace credits with an API key (credits_rail.Credits)
     market: Any = None,  # an API marketplace that bills its own subscribers (market_rail.Market)
+    # Where another route shares this one's receiving address and signed payments can identify a
+    # wallet there: claims each payment for settlement first (WorkspaceLedger.claim_payment).
+    claim_payment: Callable[..., bool] | None = None,
 ) -> FastAPI:
     from x402.extensions.bazaar import OutputConfig, declare_discovery_extension
     from x402.http import HTTPFacilitatorClient
@@ -1427,8 +1486,18 @@ def create_app(
     reader = fetcher or fetch.Fetcher(settings.user_agent, pdf=settings.pdf)
     task = task or page_task(reader)
     prepaid = prepaid_note(settings, task, credits)
+    # Prepaid bundles in this route's own 402 (bundle_offers.py); None is today's route.
+    offers, offers_state = _bundle_offers(settings, task, credits, ledger.event)
+    if offers is not None:
+        claim_payment = credits.claim_payment
     if prepaid is not None:
-        task = dataclasses.replace(task, description=listed_description(settings, task, credits))
+        task = dataclasses.replace(
+            task,
+            description=listed_description(
+                settings, task, credits,
+                offers.tiers if offers and offers.mode != "redeem" else (),
+            ),  # fmt: skip
+        )
     # Where a key holder whose credits ran out can still buy one result, with no key.
     per_result_elsewhere = (
         f"POST {settings.resource_url} with no key: ${settings.price_usd} per "
@@ -1561,8 +1630,23 @@ def create_app(
         built.on_before_settle(
             _discovery_on_settle(resource or _http_resource(settings, task), ledger.event)
         )
+        if claim_payment is not None:
+            built.on_before_settle(claim_for_settlement)
         built.on_after_settle(after_settle)
         return built
+
+    async def claim_for_settlement(context: Any) -> Any:
+        """A payment that already showed whose credits to use is never submitted, and one that is
+        submitted can't do that later (its signature is public once it settles)."""
+        from x402.schemas.hooks import AbortResult
+
+        payload = context.payment_payload
+        ref = _payment_ref(payload)
+        if ref is not None and not claim_payment(
+            ref[0], "settle", bundle_offers.valid_before(payload)
+        ):
+            return AbortResult(reason="payment_already_used")
+        return None
 
     if settings.x402:
         server = make_x402_server(ExplainedFacilitator(facilitator))
@@ -1573,14 +1657,18 @@ def create_app(
         """The x402 price of this request: units x price (units set by the middleware)."""
         return f"${price_for(settings.price_usd, units_var.get())}"
 
-    def offer(method: str) -> Any:
+    def offer(method: str, menu: str = "page") -> Any:
         body = {"body_type": "json"} if method == "POST" else {}  # GET takes the query string
         price: Any = unit_price if task.units else f"${settings.price_usd}"
+        accepts = [
+            PaymentOption(scheme="exact", pay_to=pay_to, price=price, network=net)
+            for net, pay_to in settings.accepted()
+        ]
+        if menu != "page":
+            before, after = offers.in_order(menu)
+            accepts = [*bundle_options(before), *accepts, *bundle_options(after)]
         return RouteConfig(
-            accepts=[
-                PaymentOption(scheme="exact", pay_to=pay_to, price=price, network=net)
-                for net, pay_to in settings.accepted()
-            ],
+            accepts=accepts,
             resource=settings.resource_url,
             description=task.description,
             mime_type="application/json",
@@ -1593,24 +1681,39 @@ def create_app(
                 output=OutputConfig(example=offer_example, schema=offer_schema),
                 **body,
             ),
-            unpaid_response_body=unpaid_body,
+            unpaid_response_body=lambda ctx: unpaid_body(ctx, menu),
         )
 
-    def unpaid_body(_ctx: Any) -> Any:
+    def bundle_options(tiers: Any) -> list[Any]:
+        return [
+            PaymentOption(scheme="exact", pay_to=offers.sales.pay_to, price=f"${t.price_usd}",
+                          network=offers.sales.network,
+                          extra={"offer": bundle_offers.label(t, credits_for(task, credits))})
+            for t in tiers
+        ]  # fmt: skip
+
+    def unpaid_body(_ctx: Any, menu: str = "page") -> Any:
         # A count only (no payer, URL or client): how many unpaid 402s this route served, and
         # so how many carried the prepaid note when one is sold. Crawlers and catalog
         # validators are included: an exposure count, never a buyer count.
         ledger.event("x402", "unpaid_challenge_prepaid" if prepaid else "unpaid_challenge")
         return HTTPResponseBody(
             content_type="application/json",
-            body=unpaid_guide(
-                settings,
-                task,
-                units_var.get() if task.units else 1,
-                credits=credits is not None,
-                prepaid=prepaid,
-            ),
-        )
+            body={
+                **unpaid_guide(
+                    settings,
+                    task,
+                    units_var.get() if task.units else 1,
+                    credits=credits is not None,
+                    prepaid=prepaid,
+                ),
+                **(
+                    {"offers": bundle_offers.explain(
+                        offers, menu, credits_for(task, credits), settings.price_usd)}
+                    if menu != "page" else {}
+                ),
+            },
+        )  # fmt: skip
 
     methods = ("POST", "GET") if settings.allow_get else ("POST",)
     gate = (
@@ -1620,6 +1723,13 @@ def create_app(
         if settings.x402
         else None
     )
+    # The unpaid 402s that also carry the bundles. A signed per-page payment never comes here.
+    menu_gates = {
+        menu: payment_middleware(
+            {f"{m} {settings.mount_prefix}{task.path}": offer(m, menu) for m in methods}, server
+        )
+        for menu in (("first", "smaller", "listed") if offers and offers.tiers else ())
+    }
     app = FastAPI(title=task.service_name)
     app.state.commerce_events = events
     app.state.task = task  # what the route sells (the pre-deploy offer check asks for its 402)
@@ -1998,6 +2108,12 @@ def create_app(
             ledger.event("challenge", client)
             events.count_challenge(product, client)
             return await mpp_challenge(request)
+        if offers is not None and page and signed:
+            if request.scope.get("inferrail_bundle") is not None:
+                return await sell_bundle(request, client)
+            who = x402_ref(request)
+            here = (request.headers, _host(request))
+            ledger.event("bundle_fallback", offers.fallback_reason(*here, who[1] if who else None))
         paying = x402_ref(request) if signed and page else None
         x402_fields: dict[str, Any] = {"client": client, "network": settings.network}
         if paying:
@@ -2013,7 +2129,16 @@ def create_app(
                     asset="USDC", **x402_fields)  # fmt: skip
                 ledger.event("payment_attempt", client)
         key = await _recover(request) if settings.recovery_s else None
-        if key is None:
+        if offers is not None and page and unpaid:
+            wallet = request.scope.get("inferrail.wallet")
+            menu = offers.menu(
+                request.headers, _host(request), wallet=wallet,
+                balance=await offers.balance(wallet) if wallet and offers.choosing(
+                    request.headers) else None,
+                probe=not await names_a_page(request),
+            )  # fmt: skip
+            response = await menu_gates.get(menu, gate)(request, call_next)
+        elif key is None:
             response = await gate(request, call_next)
         else:
             async with exclusive(key):
@@ -2021,6 +2146,9 @@ def create_app(
                 if stored is not None:
                     return recovered(stored, client, "x402")
                 response = await gate(request, call_next)
+        if offers is not None and signed and page and response.status_code == 200:
+            if who := x402_ref(request):  # verified and paid, so it is really this wallet
+                offers.paid_per_page(request.headers, _host(request), who[1])
         if signed and page and response.status_code == 402:
             ledger.event("attempt_failed", _x402_rejection(response))
         elif signed and page and response.status_code >= 400:  # a refused page or a bad body
@@ -2094,16 +2222,260 @@ def create_app(
     if settings.siwx_credits != "off" and not siwx_state["active"]:
         log.error("READ_SIWX_CREDITS=%s but sign-in credits are off on %s: %s",
                   settings.siwx_credits, settings.resource_url, siwx_state["reason"])
+    credits_app = None
     if credits is not None:
         try:  # fail-isolated, like the AWS rail
-            app.mount("/credits", _sibling("credits_rail").build(
+            credits_app = _sibling("credits_rail").build(
                 task=task, credits=rail_credits, price_usd=settings.price_usd,
                 data_dir=settings.data_dir, recovery_s=settings.recovery_s,
                 allow_get=settings.allow_get, event=ledger.event,
                 per_result_elsewhere=per_result_elsewhere,
-            ))  # fmt: skip
+            )  # fmt: skip
+            app.mount("/credits", credits_app)
         except Exception:
             log.exception("Credits rail not mounted")
+    if offers is not None and credits_app is None:  # nothing could be read from what they buy
+        offers = None
+        offers_state.update(active=False, reason="the credits route is not mounted")
+    app.state.bundle_offers = offers
+
+    # -- prepaid bundles bought on this route (bundle_offers.py) ---------------------------------
+    # Pages read for a bundle payment that is settling: payment ref -> what its credits pay for.
+    bought: dict[str, tuple[str, str, dict[str, Any]]] = {}
+
+    def make_bundle_gate() -> Any:
+        """The gate for bundle payments only, on its own x402 server: Hosted's hooks turn the
+        settled payment into credits, and Web Read's per-page accounting never sees it."""
+        sales = offers.sales
+        built = x402ResourceServer(ExplainedFacilitator(facilitator))
+        register_exact_evm_server(built, networks=[sales.network])
+
+        def no_listing(context: Any) -> None:
+            # The settle call can make the facilitator's catalogue list the route it names, at
+            # the settled price. This route's listing is the page's, so a bundle isn't one.
+            extensions = dict(getattr(context.payment_payload, "extensions", None) or {})
+            if extensions.pop("bazaar", None) is not None:
+                context.payment_payload.extensions = extensions or None
+
+        async def settled(context: Any) -> None:
+            await sales.after_settle(context)  # adds the credits (or marks the purchase failed)
+            ref = _payment_ref(context.payment_payload)
+            read = bought.pop(ref[0], None) if ref else None
+            if read is None or not getattr(context.result, "success", False):
+                return
+            workspace, spend, row = read
+            per_page = credits_for(task, credits)
+            state, _left = credits.hold(
+                workspace, spend, per_page, fresh_after_s=max(settings.recovery_s, 600.0)
+            )
+            if state == "held":
+                credits.finish(spend, True)
+            credits_app.state.results.put(spend, row, max(settings.recovery_s, 600.0))
+
+        async def failed(context: Any) -> None:
+            await sales.settle_failed(context)
+            if ref := _payment_ref(context.payment_payload):
+                bought.pop(ref[0], None)
+
+        built.on_before_settle(no_listing)
+        built.on_after_settle(settled)
+        built.on_settle_failure(failed)
+        return payment_middleware(
+            {f"{m} {settings.mount_prefix}{task.path}": RouteConfig(
+                accepts=bundle_options(offers.tiers), resource=settings.resource_url,
+                description=task.description, mime_type="application/json",
+            ) for m in methods},
+            built,
+        )  # fmt: skip
+
+    async def names_a_page(request: Request) -> bool:
+        """Whether an unpaid ask is for a page of its own, not an empty or example price check."""
+        if offers.mode != "first":
+            return True
+        try:
+            url = getattr(await page_request(request), "url", None)
+        except Exception:  # noqa: BLE001 -- an ask the route would refuse names no page
+            return False
+        return bool(url) and url != task.input_example.get("url")
+
+    bundle_gate = make_bundle_gate() if offers is not None and offers.tiers else None
+
+    async def not_bought(
+        request: Request, reason: str, tier: Any = None, payer: str | None = None
+    ) -> Any:
+        """A bundle payment that wasn't taken: what the wallet can buy instead, with why. Not
+        charged."""
+        offers.count("bundle", f"refused:{reason}")
+        menu = await offers.refused(request.headers, _host(request), tier, payer, reason)
+        unpaid = Request(bundle_offers.without_payment(request.scope), request.receive)
+
+        async def never(_request: Any) -> Any:  # an unpaid request never reaches the page
+            raise RuntimeError("unpaid request passed the page gate")
+
+        answer = await menu_gates.get(menu, gate)(unpaid, never)
+        body = bundle_offers.refused_json(json.loads(answer.body), reason)
+        headers = {k: v for k, v in answer.headers.items() if k.lower() != "content-length"}
+        return Response(body, status_code=402, headers=headers, media_type="application/json")
+
+    async def sell_bundle(request: Request, client: str) -> Any:
+        """One signed payment buys a bundle and reads this page from it. The page is read first:
+        if it can't be delivered nothing settles. Reached only for a payment whose signature
+        already matched one bundle's exact amount and address (on_signed_payment)."""
+        tier = request.scope["inferrail_bundle"]
+        offers.count("bundle", f"selected:{tier.price_usd}")
+        prepared: dict[str, Any] = {}
+
+        async def read_then_record(paid: Request) -> Any:
+            try:
+                body = await page_request(paid)
+            except Exception:
+                return JSONResponse({"error": "invalid_request", "charged": False}, status_code=422)
+            status, row = await task.deliver(body, ledger.event)
+            if status != 200:
+                offers.count("bundle", "page_not_delivered")
+                return JSONResponse({**row, "charged": False}, status_code=status)
+            payload = decode_payment_signature_header(paid.headers["payment-signature"])
+            try:
+                workspace, api_key, ref = offers.sales.begin(payload, tier)
+            except HTTPException as ex:
+                prepared["refused"] = str(ex.detail).split(":")[0]
+                return JSONResponse({"error": prepared["refused"], "charged": False},
+                                    status_code=ex.status_code)  # fmt: skip
+            per_page = credits_for(task, credits)
+            held = credits.workspace_balance(workspace)
+            row = {**row, "receipt": {
+                "rail": "prepaid_bundle", "payment_ref": ref, "price_usd": tier.price_usd,
+                "credits_added": tier.total, "credits_charged": per_page,
+                "credits_remaining": held + tier.total - per_page,
+                "request_id": getattr(body, "request_id", None),
+                "note": f"This payment bought {tier.total:,} prepaid credits "
+                        f"({tier.total // per_page:,} pages) for the paying wallet; this page "
+                        "used its first ones. Later requests here from this wallet are served "
+                        "from them and not charged, whatever offer it signs.",
+            }}  # fmt: skip
+            row.pop("bytes", None)
+            spend = _sibling("credits_rail").spend_ref(task, workspace, task.idem(body))
+            bought[ref] = (workspace, spend, row)
+            prepared["ref"] = ref
+            recover = getattr(credits, "keyless_recover", None)
+            answer = {**row, **({"api_key": api_key, "api_key_notice": "Optional: these credits "
+                                 "also work with this key. Shown once; sign in with the paying "
+                                 f"wallet at {recover} for a new one."} if api_key else {})}
+            return StreamingResponse(iter([json.dumps(answer).encode()]),
+                                     media_type="application/json")  # fmt: skip
+
+        try:
+            response = await bundle_gate(request, read_then_record)
+        finally:
+            if "ref" in prepared:
+                bought.pop(prepared["ref"], None)
+        if prepared.get("refused"):
+            return await not_bought(request, prepared["refused"])
+        if response.status_code == 402:
+            if "ref" in prepared:
+                # Submitted, and not confirmed. A failed settle call doesn't prove that nothing
+                # moved, so the purchase stays pending until the chain says (Hosted's
+                # reconciliation), and the buyer is told so: never "not charged, pay again".
+                offers.count("bundle", "settlement_unknown")
+                return JSONResponse(
+                    {"error": "payment_outcome_unknown", "charged": "unknown",
+                     "detail": f"Your ${tier.price_usd} payment for a prepaid bundle may have "
+                               "settled. Don't pay again: if it did, its credits reach the paying "
+                               "wallet within minutes, and this request is then served from them. "
+                               "If it didn't, nothing was charged."},
+                    status_code=503, headers={"Retry-After": "60"},
+                )  # fmt: skip
+            paying = x402_ref(request)
+            return await not_bought(request, _x402_rejection(response), tier,
+                                    paying[1] if paying else None)  # fmt: skip
+        if response.status_code == 200:
+            offers.count("bundle", f"settled:{tier.price_usd}")
+            if paid_by := x402_ref(request):
+                offers.used_credits(request.headers, _host(request), paid_by[1])
+        return response
+
+    async def on_signed_payment(
+        mw: Any, scope: Any, receive: Any, send: Any, respond: Any
+    ) -> None:
+        """A request that carries a signed x402 payment, before any gate. A wallet that holds
+        enough credits is answered from them and its payment is dropped. Otherwise a bundle
+        payment goes to `sell_bundle`, and anything else to the per-page route as before."""
+        siwx_mod = _sibling("siwx_credits")
+        body = await siwx_mod._read_all(receive)
+        request = Request(scope, siwx_mod._replay(body))
+
+        async def go(target: Any = None) -> None:
+            await mw.app(target or scope, siwx_mod._replay(body), respond)
+
+        payload = None
+        with contextlib.suppress(Exception):  # the per-page route refuses what it can't read
+            payload = decode_payment_signature_header(request.headers["payment-signature"])
+        ref = _payment_ref(payload) if payload is not None else None
+        tier = offers.tier_of(payload) if ref else None
+        if ref is None or (tier is None and credits.wallet_workspace(ref[1]) is None):
+            await go()  # not a payment we can read, or per page by a wallet with no credits here
+            return
+        # The signature check costs milliseconds, so it is made only where it decides something.
+        named = (offers.sales.pay_to, tier.atomic) if tier else None
+        payer = _signed_by_payer(payload, settings, bundle=named)
+        if payer is None or not bundle_offers.current(payload):
+            if tier is None:
+                await go()
+                return
+            why = "expired_or_not_yet_valid" if payer else "wallet_cannot_sign_in"
+            await (await not_bought(request, why))(scope, receive, respond)
+            return
+        ref_id, until = ref[0], bundle_offers.valid_before(payload)
+        sale = {**scope, "inferrail_bundle": tier} if tier else None
+        try:
+            asked = await page_request(request)
+            idem = task.idem(asked)
+        except Exception:  # noqa: BLE001 -- the route itself says what is wrong with the request
+            await go(sale)
+            return
+        async with offers.locks.hold(payer) if tier else contextlib.nullcontext():
+            stored = ledger.recoverable(payer, idem, settings.recovery_s)
+            if stored is not None:  # this wallet already paid for this page on its own
+                family = _client_class(request.headers.get("user-agent"))
+                await recovered(stored, family, "x402")(scope, receive, send)
+                return
+            workspace = credits.wallet_workspace(payer)
+            use = bundle_offers.for_credits(body)
+            kept = credits_app.state.results.get(
+                _sibling("credits_rail").spend_ref(task, workspace, idem),
+                max(settings.recovery_s, 600.0),
+            ) if workspace is not None else None  # fmt: skip
+            if kept is not None:  # it already bought this page with credits
+                ledger.event("credits", "recovered")
+                kept["receipt"] = {**kept.get("receipt", {}), "recovered": True}
+                await JSONResponse(kept, headers={"x-inferrail-recovered": "1"})(
+                    scope, receive, send
+                )
+                return
+            enough = workspace is not None and credits.workspace_balance(
+                workspace
+            ) >= credits_for(task, credits)
+            if not enough:
+                await go(sale)  # settles, unless this payment was already used for credits
+                return
+            if not credits.claim_payment(ref_id, use, until):
+                offers.count("bundle", "signature_reused")
+                await JSONResponse(
+                    {"error": "payment_already_used", "charged": False,
+                     "detail": "this signed payment was already used, for a purchase or for "
+                               "another request; sign a new one"}, status_code=409,
+                )(scope, receive, send)  # fmt: skip
+                return
+            offers.used_credits(request.headers, _host(request), payer)
+
+            async def pay_after_all() -> None:  # the credits went to another request meanwhile
+                credits.claim_payment(ref_id, "settle", until, hand_over=True)
+                await go(sale)
+
+            await mw.serve_from_credits(
+                scope, body, workspace, send, respond, "signed_payment_credit",
+                {"inferrail.signed_payment": True}, otherwise=pay_after_all,
+            )
 
     if market is not None:
         try:  # fail-isolated, like the credits rail
@@ -2154,6 +2526,14 @@ def create_app(
                 f"Funding and workspace creation: {json.dumps(credits.top_up)}. "
                 "A person completes card checkout when offered; no automatic replenishment.\n"
             )
+            if offers is not None and offers.mode != "redeem":
+                said = bundle_offers.explain(
+                    offers, settings.bundle_offers, credits_for(task, credits), settings.price_usd
+                )
+                text += (
+                    f"\n## Prepaid bundles in this route's 402\n{said['order']} Bundles: "
+                    f"{json.dumps(said['bundles'])}. {said['then']}\n"
+                )
             note = prepaid_note(settings, task, credits)
             if note:  # the 402 body's own words, so the guide and the payment response agree
                 text += (
@@ -2294,6 +2674,7 @@ def create_app(
             return JSONResponse({"detail": "operator token required"}, status_code=401)
         out = ledger.stats()
         out["siwx_credits"] = siwx_state
+        out["bundle_offers"] = offers_state
         if not full:  # the reporting credential gets counts only, never wallet addresses
             out.pop("reads_by_payer", None)
         return JSONResponse(json.loads(json.dumps(out, default=str)))
@@ -2306,5 +2687,6 @@ def create_app(
             resource_url=settings.resource_url, network=settings.network, credits=credits,
             tokens=siwx_tokens, per_result=credits_for(task, credits), max_units=10,
             batch=task.units is not None, event=ledger.event,
+            signed_payment=on_signed_payment if offers is not None else None,
         )  # fmt: skip
     return app

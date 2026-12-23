@@ -54,7 +54,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict, deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -236,6 +236,48 @@ def bundle_terms(settings: Any) -> tuple[int, int, int, str]:
     return paid, bonus, paid + bonus, said
 
 
+@dataclass(frozen=True)
+class BundleTier:
+    """One prepaid bundle: its price, the credits paid for and the bonus credits with them."""
+
+    price_usd: str
+    credits: int
+    bonus: int
+
+    @property
+    def total(self) -> int:
+        return self.credits + self.bonus
+
+    @property
+    def cents(self) -> int:
+        return int(Decimal(self.price_usd) * 100)
+
+    @property
+    def atomic(self) -> int:  # USDC has 6 decimals
+        return self.cents * 10_000
+
+
+@dataclass(frozen=True)
+class WalletSales:
+    """What another route on this deployment needs to sell a keyless bundle through this ledger,
+    under the same guards as the bundle's own route (sales caps, one unresolved purchase per
+    wallet, pending record before settlement, reconciliation from the chain).
+
+    `begin(payload, tier)` records the signed purchase as pending and returns (workspace, key or
+    None, payment ref); it raises HTTPException, with nothing charged, when it can't be sold.
+    `after_settle` / `settle_failed` are the x402 hooks the selling server must register.
+    `balance(address)` is a wallet's public USDC balance in base units, or None if unknown."""
+
+    pay_to: str
+    network: str
+    tiers: tuple[BundleTier, ...]
+    begin: Callable[[Any, BundleTier], tuple[str, str | None, str]]
+    is_open: Callable[[], bool]
+    after_settle: Callable[[Any], Any]
+    settle_failed: Callable[[Any], Any]
+    balance: Callable[[str], int | None] = lambda _address: None
+
+
 # Coarse client families for bundle price checks: the same table as Web Read's per-page funnel
 # (hosted/web_read/service.py _CLIENTS), where the family predicts who pays.
 BUNDLE_CLIENTS = (
@@ -278,6 +320,9 @@ class Settings:
     # wallet and the answer carries a key for a workspace bound to that wallet, recoverable by
     # signing in with the same wallet (POST /v1/wallet/key). Off by default.
     x402_bundle_keyless: bool = False
+    # A smaller bundle, sold only as an offer on Web Read's page route (READ_BUNDLE_OFFERS), at
+    # the same $0.001 a credit and with no bonus (BG_X402_SMALL_BUNDLE_PRICE_USD; unset = off).
+    x402_small_bundle_price_usd: str | None = None
     # Key recovery by wallet sign-in (POST /v1/wallet/key) is not part of selling: it is on while
     # keyless sales are on OR any wallet-bound workspace exists, so pausing sales (this flag or
     # the bundle) never locks a buyer out of credits it already paid for.
@@ -321,6 +366,15 @@ class Settings:
                     "a bundle must sell credits at $0.001 each: "
                     "BG_X402_BUNDLE_CREDITS = BG_X402_BUNDLE_PRICE_USD x 1000"
                 )
+        small_price = e.get("BG_X402_SMALL_BUNDLE_PRICE_USD", "").strip() or None
+        if small_price is not None:
+            cents = Decimal(small_price) * 100
+            if cents <= 0 or cents != int(cents):
+                raise ValueError("BG_X402_SMALL_BUNDLE_PRICE_USD must be a positive whole-cent "
+                                 "amount")  # fmt: skip
+            if bundle_price is None or cents >= Decimal(bundle_price) * 100:
+                raise ValueError("BG_X402_SMALL_BUNDLE_PRICE_USD needs a larger "
+                                 "BG_X402_BUNDLE_PRICE_USD")  # fmt: skip
         bundle_bonus = int(e.get("BG_X402_BUNDLE_BONUS_CREDITS", "0") or 0)
         if bundle_bonus and (bundle_price is None or not 0 < bundle_bonus <= bundle_credits):
             # Bonus credits exist only with a bundle, and never exceed the paid credits.
@@ -361,6 +415,7 @@ class Settings:
             x402_bundle_price_usd=bundle_price,
             x402_bundle_credits=bundle_credits,
             x402_bundle_bonus_credits=bundle_bonus,
+            x402_small_bundle_price_usd=small_price,
             x402_bundle_keyless=e.get("BG_X402_BUNDLE_KEYLESS", "").strip().lower()
             in ("1", "true", "yes"),
             wallet_key_recovery_off=e.get("BG_WALLET_KEY_RECOVERY", "").strip().lower()
@@ -1470,8 +1525,12 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                         log.warning("bundle client family not counted", exc_info=True)
             return response
 
+        def _signed_payload(request: Request) -> Any:
+            header = request.headers.get("payment-signature")
+            return decode_payment_signature_header(header) if header else None
+
         def _record_purchase(
-            request: Request, workspace_id: str, runs: int, cents: int, bonus: int = 0
+            payload: Any, workspace_id: str, runs: int, cents: int, bonus: int = 0
         ) -> str:
             """Record the signed payment as pending before settlement (see the module doc):
             the settle hook or chain reconciliation turns it into credits exactly once. While the
@@ -1480,13 +1539,17 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
             payer (a retry signed during a slow settlement), a new one is refused before
             settlement, so neither can become a second charge. Different payers' purchases
             in flight don't block each other."""
-            header = request.headers.get("payment-signature")
-            payload = decode_payment_signature_header(header) if header else None
             ref = _payment_ref(payload) if payload else None
             auth = _authorization(payload)
             if ref is None or not auth.get("validBefore"):
                 raise HTTPException(400, "missing x402 payment")
             _within_daily_sales_cap(cents)
+            if not ledger.claim_payment(ref, "settle", int(auth["validBefore"])):
+                raise HTTPException(
+                    409,
+                    "payment_already_used: this signed payment already showed whose credits to "
+                    "use for a page, and is never submitted. Nothing was charged; sign a new one.",
+                )
             if not ledger.record_pending(
                 "x402",
                 ref,
@@ -1514,7 +1577,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
         async def buy_credits_x402(
             request: Request, workspace_id: str = require_workspace
         ) -> dict[str, Any]:
-            ref = _record_purchase(request, workspace_id, settings.x402_pack_runs, pack_cents)
+            ref = _record_purchase(
+                _signed_payload(request), workspace_id, settings.x402_pack_runs, pack_cents
+            )
             # The payment middleware delivers this body only after the payment settled (a
             # failed settlement replaces it with a 402), and the settle hook has granted the
             # credits by then.
@@ -1534,12 +1599,10 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 header = request.headers.get("authorization", "").strip()
                 return bool(header or request.headers.get("x-api-key", "").strip())
 
-            def _keyless_workspace(request: Request) -> tuple[str, str | None, str]:
+            def _keyless_workspace(payload: Any, cents: int) -> tuple[str, str | None, str]:
                 """The paying wallet's own workspace. The payer is the `from` of the EIP-3009
                 authorization, whose signature the facilitator verified before this handler
                 runs; settlement then proves the funds moved from it."""
-                header = request.headers.get("payment-signature")
-                payload = decode_payment_signature_header(header) if header else None
                 payer = str(_authorization(payload).get("from") or "")
                 if not payer:
                     raise HTTPException(400, "missing x402 payment")
@@ -1555,7 +1618,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                         f"instead: POST {settings.public_base_url}/v1/workspaces, then pay this "
                         "route with 'Authorization: Bearer <key>'.",
                     )
-                _within_daily_sales_cap(bundle_cents)  # refuse before creating anything
+                _within_daily_sales_cap(cents)  # refuse before creating anything
                 if ledger.wallet_workspace(payer) is None:
                     if not settings.creation_enabled:
                         raise HTTPException(503, "workspace creation is paused")
@@ -1564,16 +1627,56 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 workspace_id, api_key = ledger.wallet_workspace_for_purchase(payer)
                 return workspace_id, api_key, payer
 
+            def _wallet_sales() -> WalletSales:
+                """This ledger's keyless sales, for a route that offers bundles itself."""
+                paid, bonus, _total, _said = bundle_terms(settings)
+                tiers = [BundleTier(str(settings.x402_bundle_price_usd), paid, bonus)]
+                if settings.x402_small_bundle_price_usd:
+                    small = str(settings.x402_small_bundle_price_usd)
+                    tiers.append(BundleTier(small, int(Decimal(small) * 1000), 0))
+
+                def begin(payload: Any, tier: BundleTier) -> tuple[str, str | None, str]:
+                    workspace_id, api_key, _ = _keyless_workspace(payload, tier.cents)
+                    ref = _record_purchase(
+                        payload, workspace_id, tier.credits, tier.cents, tier.bonus
+                    )
+                    ledger.count_event(workspace_id, "x402_bundle_keyless_recorded")
+                    return workspace_id, api_key, ref
+
+                def is_open() -> bool:
+                    try:
+                        _within_daily_sales_cap(max(t.cents for t in tiers))
+                    except HTTPException:
+                        return False
+                    return settings.creation_enabled and (
+                        ledger.count_workspaces() < settings.max_workspaces
+                    )
+
+                balances = httpx.Client(timeout=1.0)  # kept open: a lookup is one round trip
+
+                return WalletSales(
+                    pay_to=str(settings.x402_pay_to), network=settings.x402_network,
+                    tiers=tuple(tiers), begin=begin, is_open=is_open,
+                    after_settle=after_settle, settle_failed=settle_failed,
+                    balance=lambda address: chain_check.usdc_balance(
+                        settings.rpc_url, settings.x402_network, address, balances
+                    ) if settings.rpc_url else None,
+                )  # fmt: skip
+
             @app.post("/v1/credits/x402/bundle")
             async def buy_credit_bundle_x402(request: Request) -> dict[str, Any]:
                 api_key: str | None = None
                 payer: str | None = None
                 if settings.x402_bundle_keyless and not _presents_key(request):
-                    workspace_id, api_key, payer = _keyless_workspace(request)
+                    workspace_id, api_key, payer = _keyless_workspace(
+                        _signed_payload(request), bundle_cents
+                    )
                 else:
                     workspace_id = _workspace(request)  # a key sent must be valid (401)
                 paid, bonus, credits, _said = bundle_terms(settings)
-                ref = _record_purchase(request, workspace_id, paid, bundle_cents, bonus)
+                ref = _record_purchase(
+                    _signed_payload(request), workspace_id, paid, bundle_cents, bonus
+                )
                 kind = "x402_bundle_keyless_recorded" if payer else "x402_bundle_recorded"
                 ledger.count_event(workspace_id, kind)
                 key_fields: dict[str, Any] = {}
@@ -1606,6 +1709,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "they are not there yet, they arrive within a minute from on-chain "
                     "reconciliation; do not pay again.",
                 }
+
+            if settings.x402_bundle_keyless:
+                app.state.wallet_sales = _wallet_sales()
 
     # Whether POST /v1/wallet/key is served: catalogs list it exactly when it is (cohost).
     app.state.wallet_key_recovery = not settings.wallet_key_recovery_off and (

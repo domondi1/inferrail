@@ -279,6 +279,37 @@ class WorkspaceLedger:
             cur = self._db.execute("INSERT OR IGNORE INTO siwx_nonces VALUES (?,?)", (nonce, t))
             return cur.rowcount == 1
 
+    def claim_payment(
+        self, ref: str, use: str, valid_before: int, *, hand_over: bool = False
+    ) -> bool:
+        """Decide once what a signed payment is for: `settle` (it is submitted) or `credits:...`
+        (it only shows whose credits to use for one request). True when `use` may go ahead: the
+        first claim, or the same one again.
+
+        A settled payment's signature is public on the chain, so it must never identify a wallet
+        afterwards; and one the buyer was told isn't submitted must never settle. `hand_over`: the
+        request holding the claim found no credits to use after all, and may settle instead. Kept
+        until the authorization expires."""
+        now = int(time.time())
+        keep = max(now, min(int(valid_before), now + 10 * 365 * 86_400))
+        base = f"pay:{ref}"
+        with self._tx():
+            self._db.execute("DELETE FROM siwx_nonces WHERE used_at < ?", (now - 86_400,))
+
+            def add(name: str) -> bool:
+                sql = "INSERT OR IGNORE INTO siwx_nonces VALUES (?,?)"
+                return bool(self._db.execute(sql, (name, keep)).rowcount == 1)
+
+            def has(name: str) -> bool:
+                sql = "SELECT 1 FROM siwx_nonces WHERE nonce=?"
+                return self._db.execute(sql, (name,)).fetchone() is not None
+
+            if add(base):
+                return add(f"{base}:{use}")
+            if use == "settle":
+                return has(f"{base}:settle") or (hand_over and add(f"{base}:settle"))
+            return has(f"{base}:{use}") and not has(f"{base}:settle")
+
     def count_workspaces(self) -> int:
         return int(self._read("SELECT COUNT(*) FROM workspaces")[0][0])  # type: ignore[call-overload]
 
