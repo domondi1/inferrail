@@ -55,6 +55,8 @@ What holds in every mode but `off`:
 - Inferrail's own clients name themselves (`x-inferrail-source`) and refuse any other price than
   the page's, so they get the per-page 402 unchanged. Any client can ask for the same with
   `x-inferrail-offers: page`, or for the bundles first every time with `x-inferrail-offers: bundle`.
+- A client may say the most it may pay at once, `x-inferrail-max-usd: 0.60`. It is offered nothing
+  above that, so a wallet that holds more than its owner allows still finds the bundle it may buy.
 
 Counts only (no wallet, URL or client), in Web Read's events: `bundle_offer` (what a 402 showed),
 `bundle` (selected, settled, refused, served from held credits) and `bundle_fallback` (why a
@@ -74,11 +76,13 @@ import secrets
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 log = logging.getLogger(__name__)
 
 MODES = ("off", "redeem", "listed", "first")
+LED = ("first", "smaller", "capped")  # menus with a bundle in front
 BACKOFF_S = (3600, 86_400, 7 * 86_400)  # after the 1st, 2nd... lead in a row that wasn't taken
 SHARED_BACKOFF_S = 900  # the same, where several wallets were seen behind one client
 BALANCE_CACHE_S = 60.0
@@ -300,6 +304,15 @@ class BundleOffers:
             return "smaller"
         return "listed:wallet_short"
 
+    def _within(self, shown: str, limit: int | None) -> str:
+        """`shown`, without any offer above the client's own limit."""
+        if limit is None or limit >= self.tiers[0].atomic or shown.startswith("page"):
+            return shown
+        if len(self.tiers) < 2 or limit < self.tiers[1].atomic:
+            return "page:own_limit"
+        # A wallet too short for this bundle, or one that just passed it up, gets the page price.
+        return "capped" if shown in ("first", "smaller") else shown.replace("listed", "page", 1)
+
     def choosing(self, headers: Any) -> bool:
         """Whether this ask's offers depend on who is asking (else no balance is needed)."""
         asked = headers.get("x-inferrail-offers", "").strip().lower()
@@ -313,13 +326,16 @@ class BundleOffers:
         self, headers: Any, host: str, wallet: str | None = None, balance: int | None = None,
         probe: bool = False,
     ) -> str:  # fmt: skip
-        """The 402 an unpaid request gets: `first`, `smaller`, `listed` or `page` (today's).
+        """The 402 an unpaid request gets: `first`, `smaller`, `capped` (the smaller bundle, then
+        the page: nothing above the client's stated limit), `listed` or `page` (today's).
 
         `wallet` and `balance`: from a verified sign-in that opened no credits. `probe`: the
         request names no page of its own."""
         asked = headers.get("x-inferrail-offers", "").strip().lower()
+        limit = own_limit(headers)
         if asked == "bundle" and self.mode in ("listed", "first") and self._on_sale():
-            shown = self._lead(balance)  # its buyer wants one: nothing to hold back
+            # Its buyer wants one: nothing to hold back.
+            shown = self._within(self._lead(balance), limit)
             self.clients.client(headers, host).last = shown
         elif headers.get("x-inferrail-source") or headers.get("x-inferrail-prepaid"):
             shown = "page:own_client"
@@ -330,15 +346,15 @@ class BundleOffers:
         elif not self._on_sale():
             shown = "page:sales_closed"
         elif self.mode == "listed":
-            shown = "listed"
+            shown = self._within("listed", limit)
         elif probe:
-            shown = "listed:probe"
+            shown = self._within("listed:probe", limit)
         else:
             client = self.clients.client(headers, host)
             seen = client
             if wallet:
                 seen = self.clients.wallet(wallet)
-                if client.last.split(":")[0] in ("first", "smaller") and client.strikes:
+                if client.last.split(":")[0] in LED and client.strikes:
                     # The ask just before this one is the same request, so it wasn't declined.
                     client.strikes -= 1
                     client.state, client.until = "", 0.0
@@ -354,7 +370,8 @@ class BundleOffers:
                 shown = f"listed:already_{state}"
             else:
                 shown = self._lead(balance)
-            if not shown.startswith("listed"):
+            shown = self._within(shown, limit)
+            if shown in LED:
                 self.clients.led(seen)
             seen.last = client.last = shown
         self.count("bundle_offer", shown + (":signed_in" if wallet else ""))
@@ -366,6 +383,8 @@ class BundleOffers:
             return list(self.tiers), []
         if menu == "smaller":
             return list(self.tiers[1:]), [self.tiers[0]]
+        if menu == "capped":
+            return list(self.tiers[1:]), []
         return [], list(self.tiers)
 
     async def after_refusal(self, tier: Any, payer: str | None, reason: str) -> str:
@@ -393,14 +412,15 @@ class BundleOffers:
         last = (self.clients.wallet(wallet).last if wallet else "") or self.clients.client(
             headers, host
         ).last
-        if last in ("first", "smaller"):
+        if last in LED:
             return "client_limit_or_choice"  # a bundle led and it signed the page offer
         return {
+            "listed:own_limit": "client_limit_below_smallest_bundle",
             "listed:already_shown": "bundle_not_taken_earlier",
             "listed:already_refused": "bundle_payment_refused_earlier",
             "listed:wallet_short": "balance_below_smallest_bundle",
             "listed:has_credits": "other_wallet_or_credits_just_used_up",
-        }.get(last, "unknown")
+        }.get(last.replace("page:", "listed:", 1), "unknown")
 
     def tier_of(self, payload: Any) -> Any:
         """The bundle this payment names (by receiving address and amount), or None."""
@@ -423,6 +443,19 @@ def current(payload: Any, now: float | None = None) -> bool:
         return int(auth["validAfter"]) <= t < int(auth["validBefore"])
     except Exception:  # noqa: BLE001
         return False
+
+
+def own_limit(headers: Any) -> int | None:
+    """The most this client says it may pay at once (`x-inferrail-max-usd`), in USDC units; None
+    when it says nothing. One that can't be read counts as 0: the page price only."""
+    said = headers.get("x-inferrail-max-usd")
+    if said is None:
+        return None
+    try:
+        usd = Decimal(said.strip().removeprefix("$"))
+        return int(usd * 1_000_000) if usd.is_finite() and 0 <= usd < 1_000_000 else 0
+    except InvalidOperation:
+        return 0
 
 
 def for_credits(body: bytes) -> str:
@@ -448,13 +481,13 @@ def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> 
             f"${price_usd} offer, set your client's spending limit, or send "
             "'x-inferrail-offers: page'. A bundle is paid to "
             f"{offers.sales.pay_to}, not to the page's address."
-            if shown in ("first", "smaller")
+            if shown in LED
             else f"The ${price_usd} offer for this page is first; the prepaid bundles follow it."
         ),
         "bundles": [
             {"price_usd": t.price_usd, "credits": t.total, "pages": t.total // per_page,
              "bonus_credits": t.bonus}
-            for t in offers.tiers
+            for t in (offers.tiers[1:] if shown == "capped" else offers.tiers)
         ],
         "then": "Credits belong to the paying wallet and don't expire; unused credits aren't "
         "refunded. Later requests here from the same wallet use them: sign any x402 offer as "

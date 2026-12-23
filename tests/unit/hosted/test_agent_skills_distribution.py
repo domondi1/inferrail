@@ -117,9 +117,15 @@ def test_the_web_read_wallet_order_is_unchanged_and_the_key_path_comes_last():
     text = (ROOT / "skills" / "inferrail-web-read" / "SKILL.md").read_text()
     steps = text.split("## Choosing how to pay")[1].split("**Buying credits**")[0]
     order = ["1. **Credits you already have.**", "2. **A purchase that may still settle",
-             "3. **The $1 bundle", "4. **A smaller allowance.**", "5. **Otherwise pay per page**",
+             "3. **The $1 bundle", "4. **The $0.50 bundle", "5. **Otherwise pay per page**",
              "6. **No wallet, or none you may pay from:**"]  # fmt: skip
     assert [steps.index(s) for s in order] == sorted(steps.index(s) for s in order)
+    # Permission for $1 is never a condition for the $0.50 bundle; one limit goes in both places.
+    assert "You don't need permission for $1" in steps
+    command = text.split("**One command for credits, bundle or page.**")[1].split("```")[1]
+    said = re.search(r"X-Inferrail-Max-Usd: ([0-9.]+)", command)
+    assert said and command.rstrip().endswith(f"--max-amount {said[1]}")
+    assert 0.5 <= float(said[1]) <= 1
 
 
 def test_the_plugin_and_marketplace_manifests_agree():
