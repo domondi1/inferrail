@@ -15,11 +15,13 @@
  *                              would go past it is refused before anything is signed.
  *   INFERRAIL_PREPAID_MAX_USD_PER_DAY
  *                              with INFERRAIL_WALLET_KEY: explicit authorization to buy prepaid
- *                              Web Read credits (the $1 bundle: 1,200 credits, 600 pages, while
- *                              the live offer says so), at most this much per UTC day. Unset or
+ *                              Web Read credits, at most this much per UTC day: the $1 bundle
+ *                              (1,200 credits, 600 pages, while the live offer says so), or the
+ *                              $0.50 one (500 credits, 250 pages) when $1 doesn't fit. Unset or
  *                              0: nothing prepaid is ever bought. A purchase must also fit
- *                              INFERRAIL_MAX_USD_PER_DAY. Credits the wallet already holds are
- *                              used either way, before any payment.
+ *                              INFERRAIL_MAX_USD_PER_DAY, which needs $0.01 more than it.
+ *                              Credits the wallet already holds are used either way, before any
+ *                              payment.
  *   INFERRAIL_STATE_DIR        where today's spend is kept (default ~/.inferrail), and the key
  *                              to purchased credits (prepaid.json, readable by you only).
  *
@@ -32,10 +34,10 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { call, creditsFetch, ORIGIN, PRICE_ATOMIC, PREPAID_PATHS, ROUTES, type Fetch, type Result } from "./core.js";
+import { call, creditsFetch, ORIGIN, paysForCredits, PRICE_ATOMIC, PREPAID_PATHS, ROUTES, SMALL_BUNDLE_ATOMIC, type Fetch, type Result } from "./core.js";
 import { createPrepaidPayer, type PrepaidState, type PrepaidStore } from "./prepaid.js";
 
-export const SERVER_VERSION = "0.5.0";
+export const SERVER_VERSION = "0.6.0";
 /** How the services count requests from this server (no personal data). */
 export const SOURCE = "mcp-local";
 
@@ -321,7 +323,9 @@ export function createServer({
       r = { ok: false, charged: false, status: 0, error: "not_paid", detail: String((e as Error)?.message ?? e).slice(0, 300) };
     }
     // A result paid from prepaid credits spent nothing today: the purchase was counted when made.
-    const fromCredits = (r as { receipt?: { rail?: string } }).receipt?.rail === "credits";
+    type Paid = { receipt?: { rail?: string } };
+    const rail = ((r as Paid).receipt ?? (r as { pages?: Paid[] }).pages?.[0]?.receipt)?.rail;
+    const fromCredits = rail === "credits" || rail === "prepaid_bundle";
     if (budget) (r.ok && !fromCredits ? budget.commit : budget.release)(cost);
     return text(r, !r.ok);
   }
@@ -377,7 +381,8 @@ async function payingFetch(
   client.onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
     const url = paymentRequired.resource?.url ?? "";
     // A prepaid purchase is checked by the guard against the exact purchase it authorized.
-    if (url.startsWith(`${origin}/`) && PREPAID_PATHS.includes(new URL(url).pathname)) return;
+    if (url.startsWith(`${origin}/`) &&
+      (PREPAID_PATHS.includes(new URL(url).pathname) || paysForCredits(selectedRequirements))) return;
     const most = expected.getStore();
     if (most === undefined || BigInt(selectedRequirements.amount) > most) {
       return { abort: true, reason: "inferrail-mcp: offer above this call's cost" };
@@ -426,6 +431,12 @@ export async function main(env: NodeJS.ProcessEnv = process.env) {
     console.error(`inferrail-mcp: paying from your wallet, up to $${Number(cap) / 1e6} per UTC day`);
     if (toAtomic(prepaidMax) > 0n) {
       console.error(`inferrail-mcp: prepaid Web Read credits authorized, up to $${prepaidMax} per UTC day`);
+      if (toAtomic(prepaidMax) < SMALL_BUNDLE_ATOMIC) {
+        console.error("inferrail-mcp: the smallest bundle is $0.50, so nothing prepaid can be bought");
+      } else if (cap < toAtomic(prepaidMax) + 10_000n) {
+        console.error("inferrail-mcp: INFERRAIL_MAX_USD_PER_DAY also limits prepaid purchases; set it at least " +
+          "$0.01 above INFERRAIL_PREPAID_MAX_USD_PER_DAY to use all of that allowance");
+      }
     }
   } else {
     console.error("inferrail-mcp: no INFERRAIL_WALLET_KEY, so calls are not paid (they return 'not paid')");

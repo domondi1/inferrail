@@ -138,7 +138,10 @@ way you have authorized:
 3. the $1 bundle (1,200 credits, 600 pages, while the live offer says so) is bought once when
    you authorized prepaid purchases and the offer is exactly the expected one (amount, address,
    USDC on Base);
-4. otherwise, and whenever any of that can't run, the page is paid per page ($0.002) in the
+4. the $0.50 bundle (500 credits, 250 pages; from 0.6.0) is bought instead when $1 is more than
+   you allowed, more than your client's own limit or more than the wallet holds. It needs the
+   wallet's `signer`;
+5. otherwise, and whenever any of that can't run, the page is paid per page ($0.002) in the
    same call, as before.
 
 ```ts
@@ -153,10 +156,11 @@ const tools = inferrailTools({ fetch: payer.fetch });
 
 - **Authorization is explicit.** Nothing prepaid is bought unless `prepaidMaxUsdPerDay` allows
   it; a wallet balance is never taken as permission. Your client's own spending limits are
-  left as you set them: a client capped below $1 keeps paying per page.
+  left as you set them: a client capped below $1 is offered the $0.50 bundle, and one capped
+  below $0.50 keeps paying per page.
 - **The price guard stays on.** `createPrepaidPayer` installs `guardInferrailPrices` with one
-  addition: the bundle route is signed only while this payer has authorized that exact
-  purchase. Without it, it is refused like any unknown route.
+  addition: a bundle ($1 on its own route, $0.50 on the page route) is signed only while this
+  payer has authorized that exact purchase. Without it, it is refused like any unknown route.
 - **The key is a secret.** A bundle bought with no key returns one, kept in `store` (memory by
   default). Pass a store that keeps it safe across runs; lost, it is recovered by signing in
   with the same wallet.
@@ -202,8 +206,9 @@ For Claude Desktop (`claude_desktop_config.json`) or Cursor (`.cursor/mcp.json`)
   `INFERRAIL_MAX_USD_PER_DAY`.
 - **Prepaid credits from the wallet (from 0.5.0):** credits the wallet already holds are used
   before any payment. To let the server buy the $1 bundle when they run out, set
-  `INFERRAIL_PREPAID_MAX_USD_PER_DAY=1.00` (unset or `0`: never buys). A purchase must also fit
-  `INFERRAIL_MAX_USD_PER_DAY`, so raise that to at least `1.10` too; pages read from credits
+  `INFERRAIL_PREPAID_MAX_USD_PER_DAY=1.00`; from 0.6.0, `0.50` lets it buy the $0.50 bundle
+  (250 pages), which it also buys when the wallet holds less than $1. Unset or `0`: never buys.
+  A purchase must also fit `INFERRAIL_MAX_USD_PER_DAY`, so raise that to at least $0.01 more; pages read from credits
   don't count against it. The key for purchased credits is kept in `prepaid.json` next to
   `spend.json`, readable by you only.
 - **Without a key** the tools still run, and every call answers "not paid" with no charge.

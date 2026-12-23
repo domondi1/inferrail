@@ -24,15 +24,21 @@ const ORIGIN = "https://svc.test";
 const b64 = (o: unknown) => btoa(JSON.stringify(o));
 const unb64 = (s: string) => JSON.parse(atob(s));
 
-type BundleMode = "ok" | "lost" | "settle_fail" | "smart_wallet" | "busy";
+type BundleMode = "ok" | "lost" | "settle_fail" | "smart_wallet" | "busy" | "short";
+/** How the page route's own $0.50 bundle answers; "off": not offered. */
+type SmallMode = "ok" | "off" | "lost" | "unknown" | "short" | "unreadable" | "few_credits";
 
 /** A stand-in for the live services: page route (x402 + sign-in credits), credits route,
  * pricing, the keyless bundle, the keyed pack, the workspace, its ledger and wallet key recovery. */
-function origin(opts: { bundleMode?: BundleMode; bundleAmount?: string; signIn?: boolean } = {}) {
+function origin(opts: { bundleMode?: BundleMode; bundleAmount?: string; signIn?: boolean; small?: SmallMode } = {}) {
   const st = {
     pagesPaid: 0,
     bundleSigned: 0,
     bundleSettled: 0,
+    smallSigned: 0,
+    smallSettled: 0,
+    small: opts.small ?? "ok",
+    kept: new Map<string, unknown>(), // workspace + request -> a page already paid with credits
     pricingReads: 0,
     creditReads: 0,
     walletReads: 0,
@@ -82,8 +88,18 @@ function origin(opts: { bundleMode?: BundleMode; bundleAmount?: string; signIn?:
   };
   const workspaceOf = (req: Request) => st.keys.get((req.headers.get("authorization") ?? "").replace(/^Bearer /, ""));
 
+  const sent = new WeakSet<object>();
+  const NativeRequest = Request;
+  // Node throws when a request that was already sent is wrapped or sent again; Bun doesn't.
+  globalThis.Request = new Proxy(NativeRequest, {
+    construct(target, [input, init]) {
+      if (typeof input === "object" && sent.has(input)) throw new TypeError("Request object that has already been used");
+      return new target(input, init);
+    },
+  });
   const fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const req = new Request(input, init);
+    if (input instanceof NativeRequest) sent.add(input);
     const path = new URL(req.url).pathname;
     const hdrs = Object.fromEntries(req.headers.entries());
     st.headers.push(hdrs);
@@ -101,6 +117,23 @@ function origin(opts: { bundleMode?: BundleMode; bundleAmount?: string; signIn?:
       const sig = req.headers.get("payment-signature");
       if (sig) {
         const p = unb64(sig);
+        if (p.accepted.payTo === PREPAID_PAY_TO && p.accepted.amount === "500000") {
+          st.smallSigned++;
+          const wallet = String(p.payload.authorization.from).toLowerCase();
+          const no = { error: "payment_required", charged: false };
+          if (st.small === "short") return json({ ...no, bundle: { status: "not_bought", reason: "insufficient_funds" } }, 402);
+          if (st.small === "unreadable") return json({ error: "robots_disallowed", charged: false }, 422);
+          if (st.small === "unknown") return json({ error: "payment_outcome_unknown", charged: "unknown" }, 503);
+          const known = st.walletWorkspace.get(wallet);
+          const ws = known ?? `ws_${wallet.slice(2, 8)}`;
+          st.walletWorkspace.set(wallet, ws);
+          st.balance.set(ws, (st.balance.get(ws) ?? 0) + 498);
+          st.smallSettled++;
+          if (st.small === "lost") throw new TypeError("network connection lost");
+          const got = page(body.url, { rail: "prepaid_bundle", credits_added: 500, credits_remaining: st.balance.get(ws) });
+          st.kept.set(`${ws} ${JSON.stringify(body)}`, got);
+          return json({ ...got, ...(known ? {} : { api_key: newKey(ws) }) });
+        }
         if (p.accepted.amount !== "2000" || p.accepted.payTo !== PAY_TO.read) return json({ error: "bad" }, 400);
         st.pagesPaid++;
         return json(page(body.url, { rail: "x402", price_usd: "0.002" }));
@@ -113,13 +146,21 @@ function origin(opts: { bundleMode?: BundleMode; bundleAmount?: string; signIn?:
         return json(page(body.url, { rail: "credits", credits_remaining: st.balance.get(ws), paid_with: "prepaid credits held by the signing wallet" }));
       }
       const required = offer("/read/v1/page", "2000", PAY_TO.read);
+      const asks = req.headers.get("x-inferrail-offers") === "bundle" && st.small !== "off";
+      if (asks) {
+        expect(req.headers.get("x-inferrail-max-usd")).toBe("0.50");
+        required.accepts.unshift({ ...required.accepts[0], amount: "500000", payTo: PREPAID_PAY_TO });
+      }
       if (opts.signIn !== false) required.extensions["sign-in-with-x"] = challenge(req.url);
-      return json({ error: "payment_required", prepaid: { summary: "only in the body" } }, 402, { "PAYMENT-REQUIRED": b64(required) });
+      return json({ error: "payment_required", prepaid: { summary: "only in the body" },
+        ...(asks ? { offers: { bundles: [{ price_usd: "0.50", credits: st.small === "few_credits" ? 100 : 500 }] } } : {}) }, 402, { "PAYMENT-REQUIRED": b64(required) });
     }
     if (path === "/read/credits/v1/page") {
       const ws = workspaceOf(req);
       if (!ws) return json({ error: "workspace_key_required" }, 401);
       const body = await req.json() as { url: string };
+      const kept = st.kept.get(`${ws} ${JSON.stringify(body)}`) as { receipt: object } | undefined;
+      if (kept) return json({ ...kept, receipt: { rail: "credits", credits_remaining: st.balance.get(ws), recovered: true } });
       if ((st.balance.get(ws) ?? 0) < 2) return json({ error: "insufficient_credits", credits_needed: 2, credits_remaining: st.balance.get(ws) ?? 0 }, 402);
       st.balance.set(ws, st.balance.get(ws)! - 2);
       st.creditReads++;
@@ -130,6 +171,7 @@ function origin(opts: { bundleMode?: BundleMode; bundleAmount?: string; signIn?:
       if (!sig) return json({ error: "payment_required" }, 402, { "PAYMENT-REQUIRED": b64(offer(BUNDLE_PATH, opts.bundleAmount ?? "1000000", PREPAID_PAY_TO)) });
       const p = unb64(sig);
       st.bundleSigned++;
+      if (st.mode === "short") return json({}, 402, { "PAYMENT-REQUIRED": b64({ ...offer(BUNDLE_PATH, "1000000", PREPAID_PAY_TO), error: "insufficient_funds" }) });
       if (st.mode === "smart_wallet") return json({ detail: "keyless_needs_a_wallet_that_signs_for_itself: nothing was charged" }, 409);
       const wallet = String(p.payload.authorization.from).toLowerCase();
       const keyed = workspaceOf(req);
@@ -185,7 +227,7 @@ function origin(opts: { bundleMode?: BundleMode; bundleAmount?: string; signIn?:
 }
 
 function payer(svc: ReturnType<typeof origin>, opts: {
-  allow?: string; store?: ReturnType<typeof memoryStore>; balance?: bigint; maxPerPayment?: string; signer?: boolean; now?: () => number; account?: ReturnType<typeof privateKeyToAccount>;
+  allow?: string; spend?: any; store?: ReturnType<typeof memoryStore>; balance?: bigint; maxPerPayment?: string; signer?: boolean; now?: () => number; account?: ReturnType<typeof privateKeyToAccount>;
 } = {}) {
   const account = opts.account ?? privateKeyToAccount(generatePrivateKey());
   const client = new x402Client();
@@ -197,6 +239,7 @@ function payer(svc: ReturnType<typeof origin>, opts: {
     signer: opts.signer === false ? undefined : account,
     prepaidMaxUsdPerDay: opts.allow,
     store: opts.store,
+    spend: opts.spend,
     balance: opts.balance === undefined ? undefined : async () => opts.balance,
     origin: ORIGIN,
     fetch: svc.fetch,
@@ -209,7 +252,13 @@ function payer(svc: ReturnType<typeof origin>, opts: {
     });
     return { status: res.status, body: (await res.json()) as any };
   };
-  return { p, read, events, account };
+  const readMany = async (urls: string[]) => {
+    const res = await p.fetch(`${ORIGIN}/read/v1/pages`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ urls, request_id: "b1" }),
+    });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  return { p, read, readMany, events, account };
 }
 
 describe("prepaid-aware purchasing", () => {
@@ -244,9 +293,9 @@ describe("prepaid-aware purchasing", () => {
     await payer(rich, { allow: "0", balance: 100_000_000n }).read();
     expect(rich.st.bundleSigned).toBe(0);
     const poor = origin();
-    const { read, events } = payer(poor, { allow: "1.00", balance: 500_000n });
+    const { read, events } = payer(poor, { allow: "1.00", balance: 499_999n });
     expect((await read()).body.receipt.rail).toBe("x402");
-    expect(poor.st.bundleSigned).toBe(0);
+    expect(poor.st.bundleSigned + poor.st.smallSigned).toBe(0);
     expect(events).toContain("bundle_ineligible:insufficient_balance");
   });
 
@@ -311,17 +360,18 @@ describe("prepaid-aware purchasing", () => {
 
   test("the daily allowance is never exceeded and the client's own limit is never raised", async () => {
     const svc = origin();
-    const capped = payer(svc, { allow: "1.00", maxPerPayment: "$0.50" });
+    const capped = payer(svc, { allow: "1.00", maxPerPayment: "$0.49" });
     expect((await capped.read()).body.receipt.rail).toBe("x402");
-    expect(svc.st.bundleSigned).toBe(0);
+    expect(svc.st.bundleSigned + svc.st.smallSigned).toBe(0);
     expect(capped.events.some((e) => e.startsWith("payment_refused"))).toBe(true);
-    const half = payer(origin(), { allow: "0.50" });
-    expect((await half.read()).body.receipt.rail).toBe("x402");
-    expect(half.events).toContain("bundle_ineligible:over_allowance");
+    const under = payer(svc, { allow: "0.49" });
+    expect((await under.read()).body.receipt.rail).toBe("x402");
+    expect(svc.st.bundleSigned + svc.st.smallSigned).toBe(0);
+    expect(under.events).toContain("bundle_ineligible:over_allowance");
   });
 
   test("an offer that differs from the authorized purchase is refused before signing", async () => {
-    const svc = origin({ bundleAmount: "2000000" });
+    const svc = origin({ bundleAmount: "2000000", small: "off" });
     const { read } = payer(svc, { allow: "5.00" });
     expect((await read()).body.receipt.rail).toBe("x402");
     expect(svc.st.bundleSigned).toBe(0);
@@ -372,6 +422,113 @@ describe("prepaid-aware purchasing", () => {
   });
 });
 
+describe("the $0.50 bundle when $1 doesn't fit", () => {
+  const cases: Array<[string, Parameters<typeof payer>[1], string, number, number]> = [
+    ["$5 wallet, $1.00 allowed", { allow: "1.00", balance: 5_000_000n }, "credits", 1, 0],
+    ["$1 wallet, $1.00 allowed", { allow: "1.00", balance: 1_000_000n }, "credits", 1, 0],
+    ["$5 wallet, $0.60 allowed", { allow: "0.60", balance: 5_000_000n }, "credits", 0, 1],
+    ["$0.70 wallet, $1.00 allowed", { allow: "1.00", balance: 700_000n }, "credits", 0, 1],
+    ["$0.60 wallet, $0.50 allowed", { allow: "0.50", balance: 600_000n }, "credits", 0, 1],
+    ["$5 wallet, $0.30 allowed", { allow: "0.30", balance: 5_000_000n }, "x402", 0, 0],
+    ["$0.10 wallet, $1.00 allowed", { allow: "1.00", balance: 100_000n }, "x402", 0, 0],
+    ["$1.00 allowed, client limit $0.60", { allow: "1.00", maxPerPayment: "$0.60" }, "credits", 0, 1],
+  ];
+  test.each(cases)("%s", async (_name, opts, rail, big, small) => {
+    const svc = origin();
+    const { read } = payer(svc, opts);
+    const first = await read();
+    expect(first.body.receipt.rail).toBe(rail);
+    expect((await read("https://a.test/2")).body.receipt.rail).toBe(rail);
+    expect([svc.st.bundleSettled, svc.st.smallSettled]).toEqual([big, small]);
+    if (rail === "credits") expect(svc.st.pagesPaid).toBe(0);
+    if (small) expect([...svc.st.balance.values()]).toEqual([496]); // two pages, each charged once
+    expect(JSON.stringify(first.body)).not.toContain("irw_"); // the key never reaches the model
+  });
+
+  test("an unknown balance that turns out too low for $1 buys $0.50 in the same call", async () => {
+    const svc = origin({ bundleMode: "short" });
+    const { read } = payer(svc, { allow: "5.00" });
+    expect((await read()).body.receipt.rail).toBe("credits");
+    await read("https://a.test/2");
+    expect([svc.st.bundleSigned, svc.st.bundleSettled, svc.st.smallSettled, svc.st.pagesPaid]).toEqual([1, 0, 1, 0]);
+  });
+
+  test("a daily spending cap that rules out $1 leaves $0.50, and is charged for it once", async () => {
+    let spent = 0n;
+    const spend = { reserve: (n: bigint) => spent + n <= 600_000n, commit: (n: bigint) => void (spent += n), release: () => {} };
+    const svc = origin();
+    const { read } = payer(svc, { allow: "1.00", spend });
+    expect((await read()).body.receipt.rail).toBe("credits");
+    expect([svc.st.bundleSigned, svc.st.smallSettled, spent]).toEqual([0, 1, 500_000n]);
+  });
+
+  test("a batch buys it once and is read from credits, its first page charged once", async () => {
+    const svc = origin();
+    const { readMany } = payer(svc, { allow: "0.50" });
+    const r = await readMany(["https://a.test/1", "https://a.test/2", "https://a.test/3"]);
+    expect(r.body.pages.map((x: any) => x.url)).toEqual(["https://a.test/1", "https://a.test/2", "https://a.test/3"]);
+    expect([svc.st.smallSettled, svc.st.pagesPaid, [...svc.st.balance.values()][0]]).toEqual([1, 0, 494]);
+  });
+
+  test("a wallet with an older workspace signs in for its key, then reads from credits", async () => {
+    const svc = origin();
+    const account = privateKeyToAccount(generatePrivateKey());
+    svc.st.walletWorkspace.set(account.address.toLowerCase(), "ws_old");
+    svc.st.balance.set("ws_old", 1);
+    const { read } = payer(svc, { allow: "0.50", account });
+    expect((await read()).body.receipt.rail).toBe("credits");
+    expect([svc.st.smallSettled, svc.st.pagesPaid]).toEqual([1, 0]);
+  });
+
+  test.each(["lost", "unknown"] as const)("an outcome that isn't known (%s) is never bought again", async (small) => {
+    const svc = origin({ small });
+    const store = memoryStore();
+    const { read } = payer(svc, { allow: "5.00", store, balance: 700_000n });
+    for (let i = 0; i < 3; i++) expect((await read(`https://a.test/${i}`)).status).toBe(200);
+    expect(svc.st.smallSigned).toBe(1);
+    expect(svc.st.bundleSigned).toBe(0);
+    if (small === "unknown") expect(store.load().pending?.kind).toBe("small_bundle");
+    expect(BigInt(store.load().spent!.atomic)).toBe(500_000n);
+  });
+
+  test.each(["off", "few_credits"] as const)("not sold as expected (%s): nothing is signed for it", async (small) => {
+    const svc = origin({ small });
+    const { read } = payer(svc, { allow: "0.50" });
+    expect((await read()).body.receipt.rail).toBe("x402");
+    await read();
+    expect([svc.st.smallSigned, svc.st.pagesPaid]).toEqual([0, 2]);
+    expect(svc.st.headers.filter((h) => h["x-inferrail-offers"]).length).toBe(1); // not asked every call
+  });
+
+  test("a refused purchase is paid per page and not retried each call", async () => {
+    const svc = origin({ small: "short" });
+    const store = memoryStore();
+    const { read } = payer(svc, { allow: "0.50", store });
+    await read();
+    await read();
+    expect([svc.st.smallSigned, svc.st.pagesPaid]).toEqual([1, 2]);
+    expect(store.load().pending).toBeUndefined();
+    expect(store.load().spent).toBeUndefined();
+  });
+
+  test("a page that can't be read is this call's answer, uncharged, and the next page still buys", async () => {
+    const svc = origin({ small: "unreadable" });
+    const { read } = payer(svc, { allow: "0.50" });
+    expect(await read()).toEqual({ status: 422, body: { error: "robots_disallowed", charged: false } });
+    expect(svc.st.pagesPaid).toBe(0);
+    svc.st.small = "ok";
+    expect((await read()).body.receipt.rail).toBe("credits");
+  });
+
+  test("concurrent reads buy it once and none pays for a page", async () => {
+    const svc = origin();
+    const { read } = payer(svc, { allow: "0.50" });
+    const got = await Promise.all(Array.from({ length: 8 }, (_, i) => read(`https://a.test/${i}`)));
+    expect(got.every((r) => r.body.receipt.rail === "credits")).toBe(true);
+    expect([svc.st.smallSigned, svc.st.pagesPaid]).toEqual([1, 0]);
+  });
+});
+
 describe("price guard on prepaid routes", () => {
   const bundle = `${ORIGIN}${BUNDLE_PATH}`;
   const good = { amount: "1000000", payTo: PREPAID_PAY_TO, network: BASE_NETWORK, asset: BASE_USDC };
@@ -385,6 +542,16 @@ describe("price guard on prepaid routes", () => {
     expect(checkOffer(bundle, { ...good, payTo: PAY_TO.read }, ORIGIN, grant)).toMatchObject({ abort: true });
     expect(checkOffer(bundle, { ...good, network: "eip155:84532" }, ORIGIN, grant)).toMatchObject({ abort: true });
     expect(checkOffer(bundle, { ...good, asset: "0x0000000000000000000000000000000000000001" }, ORIGIN, grant)).toMatchObject({ abort: true });
+  });
+  test("the page route's bundle needs its own exact grant too", () => {
+    const page = `${ORIGIN}/read/v1/page`;
+    const small = { ...good, amount: "500000" };
+    const own = { prepaidGrant: (path: string) => ({ path, amount: 500_000n }) };
+    expect(checkOffer(page, small, ORIGIN)).toMatchObject({ abort: true });
+    expect(checkOffer(page, small, ORIGIN, own)).toBeUndefined();
+    expect(checkOffer(page, good, ORIGIN, own)).toMatchObject({ abort: true });
+    expect(checkOffer(page, { ...small, asset: PAY_TO.read }, ORIGIN, own)).toMatchObject({ abort: true });
+    expect(checkOffer(page, { amount: "2000", payTo: PAY_TO.read }, ORIGIN, own)).toBeUndefined();
   });
   test("a grant never widens per-page routes", () => {
     expect(checkOffer(`${ORIGIN}/read/v1/page`, { amount: "1000000", payTo: PAY_TO.read }, ORIGIN, grant)).toMatchObject({ abort: true });

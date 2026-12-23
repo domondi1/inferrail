@@ -9,7 +9,7 @@
     "subfolder": "hosted/web_read"
   },
   "websiteUrl": "https://tryinferrail.com",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "remotes": [
     {
       "type": "streamable-http",
@@ -21,7 +21,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@inferrail/ai-sdk-tools",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
@@ -51,7 +51,7 @@
         },
         {
           "name": "INFERRAIL_PREPAID_MAX_USD_PER_DAY",
-          "description": "With INFERRAIL_WALLET_KEY: the most spent on prepaid Web Read credits (the $1 bundle) per UTC day. Unset or 0 (default): nothing prepaid is bought; credits the wallet already holds are still used first.",
+          "description": "With INFERRAIL_WALLET_KEY: the most spent on prepaid Web Read credits (the $1 bundle, or $0.50 when $1 doesn't fit) per UTC day. Unset or 0 (default): nothing prepaid is bought; credits the wallet already holds are still used first.",
           "isRequired": false,
           "isSecret": false,
           "format": "string",

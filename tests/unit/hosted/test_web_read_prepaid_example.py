@@ -76,8 +76,15 @@ STANDING = {"standing_budget_usd": D(5), **WALLET}  # an ongoing web-reading bud
         # a stock x402 SDK pays up to $1 by default: the $1 bundle, never a raised limit
         (S(prepaid_allowance_usd=D(5), client_max_usd=D(1), base_usdc=D(40),
            can_store_key=True), "buy_bundle"),
-        # less than $1 on Base but enough for pages: pay per page
+        # $0.50 on Base, or $0.60 allowed, or a $0.50 client limit: the $0.50 bundle
         (S(prepaid_allowance_usd=D(5), client_max_usd=D(5), base_usdc=D("0.5"),
+           can_store_key=True), "buy_small_bundle"),
+        (S(prepaid_allowance_usd=D("0.6"), client_max_usd=D(5), base_usdc=D(5),
+           can_store_key=True), "buy_small_bundle"),
+        (S(prepaid_allowance_usd=D(5), client_max_usd=D("0.5"), base_usdc=D(5),
+           can_store_key=True), "buy_small_bundle"),
+        # under $0.50 of any of them: pay per page
+        (S(prepaid_allowance_usd=D("0.49"), client_max_usd=D(5), base_usdc=D(5),
            can_store_key=True), "pay_per_page"),
         # a client with no prepaid support (Tempo/MPP only, or no x402 on Base): per page
         (S(prepaid_allowance_usd=D(5), client_max_usd=D(5), can_store_key=True),
@@ -103,7 +110,8 @@ STANDING = {"standing_budget_usd": D(5), **WALLET}  # an ongoing web-reading bud
     ],
     ids=["credits", "allowance", "allowance-no-forecast", "standing-recurring",
          "standing-one-read", "no-permission", "pack-allowance", "pack-balance", "sdk-1-cap",
-         "under-1", "no-bundle-client", "no-key-store", "pending", "no-client",
+         "under-1", "allowed-0.60", "limit-0.50", "allowed-0.49",
+         "no-bundle-client", "no-key-store", "pending", "no-client",
          "wallet-1.99", "wallet-0.01", "wallet-0.002", "wallet-empty", "declines"],
 )  # fmt: skip
 def test_the_purchasing_order(situation, action):
@@ -114,17 +122,18 @@ def test_paying_per_page_is_never_lost():
     """Every situation in which a $0.002 page was buyable still leads to a paid page: credits
     already held, a prepaid purchase (whose failure ends in per page), or per page itself. No
     purchase goes past permission, the client's limit, the balance on Base or key custody."""
-    amounts = [D(0), D(1), D("1.99"), D(2), D(9)]
+    amounts = [D(0), D("0.5"), D(1), D("1.99"), D(9)]
     grid = itertools.product(
         [0, 1, 2, 3000], [False, True], amounts, amounts, [False, True],
-        [D(0), D(1), D(5)], [D(0), D("0.002"), D("1.5"), D(40)], [False, True],
+        [D(0), D(1), D(5)], [D(0), D("0.002"), D("0.6"), D("1.5"), D(40)], [False, True],
     )  # fmt: skip
     for credits, pending, allowance, standing, more, cap, usdc, store in grid:
         s = S(credits, pending, allowance, standing, more, cap, usdc, store, True)
         choice = ex.choose(s).action
         assert choice != "stop", s
         if choice.startswith("buy_"):
-            price = ex.BUNDLE.usd if choice == "buy_bundle" else ex.PACK.usd
+            price = {"buy_bundle": ex.BUNDLE.usd, "buy_pack": ex.PACK.usd,
+                     "buy_small_bundle": ex.SMALL_USD}[choice]
             permission = max(allowance, standing if more else D(0))
             assert price <= min(permission, cap, usdc) and store, s
             assert credits < ex.CREDITS_PER_PAGE and not pending, s
@@ -134,7 +143,7 @@ def test_paying_per_page_is_never_lost():
         if choice == "pay_per_page" and credits < 2 and not pending and store:
             # the bundle was passed over only for a stated reason, never for lack of a forecast
             # when an allowance was given
-            assert min(allowance, cap, usdc) < ex.PACK.usd or allowance == 0, s
+            assert min(allowance, cap, usdc) < ex.SMALL_USD or allowance == 0, s
 
 
 def test_the_unit_price_is_the_same_on_every_path():

@@ -8,7 +8,8 @@
  *   4. the $1 bundle is bought when the operator authorized prepaid purchases, the client can
  *      pay it within its own limits and the live offer is the one this package expects;
  *   5. the keyed $1 credit pack, when the bundle isn't offered;
- *   6. otherwise the page is paid per page ($0.002) exactly as before.
+ *   6. the $0.50 bundle, when $1 doesn't fit the allowance, the client's limit or the wallet;
+ *   7. otherwise the page is paid per page ($0.002) exactly as before.
  *
  * What this never does:
  * - treat a wallet balance as authority: only an explicit prepaid allowance authorizes a purchase,
@@ -29,8 +30,11 @@ import {
   guardInferrailPrices,
   ORIGIN,
   PACK_PATH,
+  PAGE_PATH,
+  paysForCredits,
   PREPAID_PATHS,
   PREPAID_PAY_TO,
+  SMALL_BUNDLE_ATOMIC,
   type Fetch,
   type GuardOptions,
   type PrepaidGrant,
@@ -38,7 +42,6 @@ import {
 
 /** Credits a delivered Web Read page costs. One credit is $0.001. */
 export const CREDITS_PER_PAGE = 2;
-const PAGE_PATH = "/read/v1/page";
 const PAGES_PATH = "/read/v1/pages";
 const WALLET_KEY_PATH = "/hosted/v1/wallet/key";
 const SIWX = "sign-in-with-x";
@@ -52,7 +55,7 @@ const EXPIRY_MARGIN_S = 120;
 /** A pending purchase with no known validBefore is treated as possibly settling for this long. */
 const PENDING_UNKNOWN_EXPIRY_S = 15 * 60;
 
-export type PrepaidKind = "bundle" | "pack";
+export type PrepaidKind = "bundle" | "pack" | "small_bundle";
 
 /** A prepaid offer as the live price sheet states it, checked against what this package trusts. */
 export interface PrepaidTerms {
@@ -95,6 +98,12 @@ export function parseTerms(kind: PrepaidKind, rail: unknown, origin: string = OR
   return { kind, url: `${origin}${path}`, path, amount, credits, keyless: kind === "bundle" && r.key_needed === false };
 }
 
+/** The $0.50 bundle. It is sold in the page route's own 402, where the live offer (amount, address,
+ * network, asset and credits) is checked before anything is signed. */
+export const smallBundle = (origin: string = ORIGIN): PrepaidTerms => ({
+  kind: "small_bundle", url: `${origin}${PAGE_PATH}`, path: PAGE_PATH, amount: SMALL_BUNDLE_ATOMIC, credits: 500, keyless: true,
+});
+
 /** The live prepaid offers (GET /hosted/pricing). A failed lookup means none are offered. */
 export async function discoverPrepaidTerms(
   fetchFn: Fetch,
@@ -123,8 +132,10 @@ export interface PrepaidState {
   pending?: { kind: PrepaidKind; at: number; validBefore?: number };
   /** Prepaid spending so far today (UTC), against the allowance. */
   spent?: { day: string; atomic: string };
-  /** A purchase refused for a reason that won't change soon, and until when. */
+  /** A $1 purchase refused for a reason that won't change soon, and until when. */
   refused?: { reason: string; until: number };
+  /** The same for the $0.50 bundle: a limit that rules out $1 doesn't rule it out. */
+  refusedSmall?: { reason: string; until: number };
 }
 
 export interface PrepaidStore {
@@ -137,14 +148,16 @@ export function memoryStore(initial: PrepaidState = {}): PrepaidStore {
   return { load: () => ({ ...state }), save: (s) => void (state = { ...s }) };
 }
 
-export type Action = "use_credits" | "recover" | "reconcile" | "buy_bundle" | "buy_pack" | "pay_per_page";
+export type Action = "use_credits" | "recover" | "reconcile" | "buy_bundle" | "buy_pack" | "buy_small_bundle" | "pay_per_page";
 
 export interface SelectionInput {
   state: PrepaidState;
   now: number;
   /** Credits this call needs if paid from credits. */
   creditsNeeded: number;
-  terms: { bundle?: PrepaidTerms; pack?: PrepaidTerms };
+  terms: { bundle?: PrepaidTerms; pack?: PrepaidTerms; small?: PrepaidTerms };
+  /** Purchases already refused for this very call. */
+  tried?: readonly PrepaidKind[];
   /** Prepaid spending still authorized today (USDC base units). 0 = prepaid not authorized. */
   allowanceLeft: bigint;
   /** The wallet's USDC on Base, when the caller knows it. Never authority; only a bound. */
@@ -166,7 +179,10 @@ export function ineligibility(t: PrepaidTerms | undefined, s: SelectionInput): s
   if (s.allowanceLeft <= 0n) return "not_authorized";
   if (s.allowanceLeft < t.amount) return "over_allowance";
   if (s.balance !== undefined && s.balance < t.amount) return "insufficient_balance";
-  if (s.state.refused && s.state.refused.until > s.now) return s.state.refused.reason;
+  const refused = t.kind === "small_bundle" ? s.state.refusedSmall : s.state.refused;
+  if (refused && refused.until > s.now) return refused.reason;
+  if (s.tried?.includes(t.kind)) return "purchase_refused";
+  if (t.kind === "small_bundle" && !s.canSignIn) return "wallet_cannot_sign_in";
   if (t.kind === "bundle" && !t.keyless && !s.state.apiKey) return "needs_key";
   if (t.kind === "bundle" && t.keyless && !s.canSignIn && !s.state.apiKey) return "wallet_cannot_sign_in";
   if (t.kind === "pack" && !s.state.apiKey) return "needs_key";
@@ -189,6 +205,10 @@ export function selectPayment(s: SelectionInput): Selection {
   if (bundleWhy === null) return { action: "buy_bundle", reason: "authorized", terms: s.terms.bundle };
   const packWhy = s.terms.bundle ? "bundle_preferred" : ineligibility(s.terms.pack, s);
   if (packWhy === null) return { action: "buy_pack", reason: "bundle_unavailable", terms: s.terms.pack };
+  // Credits a wallet can't sign in for would be out of its reach, at either price.
+  if (bundleWhy !== "smart_contract_wallet" && s.terms.small && ineligibility(s.terms.small, s) === null) {
+    return { action: "buy_small_bundle", reason: bundleWhy, terms: s.terms.small };
+  }
   return { action: "pay_per_page", reason: bundleWhy };
 }
 
@@ -202,6 +222,15 @@ export interface WalletSigner {
 async function checksum(address: string): Promise<string> {
   const { getAddress } = await import("viem");
   return getAddress(address);
+}
+
+/** Whether a 402 to a signed payment says the wallet didn't hold enough. */
+function notEnoughUsdc(res: Response): boolean {
+  try {
+    return /^(invalid_exact_evm_)?insufficient_(funds|balance)$/.test(String(JSON.parse(atob(res.headers.get("payment-required") ?? "")).error));
+  } catch {
+    return false;
+  }
 }
 
 function b64(text: string): string {
@@ -248,7 +277,7 @@ export async function signInHeader(
 /** Funnel stages a purchaser reports (counts only: no wallet, key, URL or amount). */
 export type PrepaidEvent =
   | "bundle_discovered" | "bundle_eligible" | "bundle_ineligible" | "bundle_selected"
-  | "payment_attempted" | "payment_refused" | "bundle_settled" | "pack_settled"
+  | "payment_attempted" | "payment_refused" | "bundle_settled" | "small_bundle_settled" | "pack_settled"
   | "purchase_pending" | "credits_recovered" | "prepaid_read" | "micropayment_fallback";
 
 /** The x402 client surface this needs: @x402/core's x402Client. */
@@ -335,12 +364,13 @@ export function createPrepaidPayer(options: PrepaidPayerOptions): PrepaidPayer {
     const url: string | undefined = ctx?.paymentRequired?.resource?.url;
     if (!url?.startsWith(`${origin}/`)) return;
     const path = new URL(url).pathname;
-    if (!PREPAID_PATHS.includes(path)) return;
+    const small = path === PAGE_PATH && paysForCredits(ctx?.selectedRequirements);
+    if (!small && !PREPAID_PATHS.includes(path)) return;
     const vb = Number(ctx?.paymentPayload?.payload?.authorization?.validBefore);
     signedFor.set(path, Number.isFinite(vb) ? vb : undefined);
     // Recorded before the signed request is sent: a lost answer is then never paid again.
     const s = store.load();
-    store.save({ ...s, pending: { kind: path === BUNDLE_PATH ? "bundle" : "pack", at: now(), validBefore: signedFor.get(path) } });
+    store.save({ ...s, pending: { kind: small ? "small_bundle" : path === BUNDLE_PATH ? "bundle" : "pack", at: now(), validBefore: signedFor.get(path) } });
   });
 
   async function payingFetch(): Promise<Fetch> {
@@ -418,7 +448,7 @@ export function createPrepaidPayer(options: PrepaidPayerOptions): PrepaidPayer {
     let s = store.load();
     if (!s.pending) return undefined;
     const expired = (s.pending.validBefore ?? Math.floor(s.pending.at / 1000) + PENDING_UNKNOWN_EXPIRY_S) + EXPIRY_MARGIN_S;
-    if (!s.apiKey && s.pending.kind === "bundle") await recover(); // a lost keyless answer: get its key
+    if (!s.apiKey && s.pending.kind !== "pack") await recover(); // a lost keyless answer: get its key
     s = store.load();
     if (s.apiKey) {
       try {
@@ -451,6 +481,108 @@ export function createPrepaidPayer(options: PrepaidPayerOptions): PrepaidPayer {
       return undefined;
     }
     return s.pending;
+  }
+
+  /** A fetch that can pay the page route's $0.50 bundle and nothing else: any other offer is
+   * taken out of the 402 before the client sees it, so this call can't also pay for a page. */
+  async function smallBundleFetch(t: PrepaidTerms): Promise<Fetch> {
+    const { wrapFetchWithPayment } = await import("@x402/fetch");
+    const onlyBundle: Fetch = async (input, init) => {
+      // Read before sending: Node refuses to look at a request whose body was already sent.
+      const signed = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).has("payment-signature");
+      const res = await base(input, init);
+      if (res.status !== 402 || signed) return res;
+      const none = () => new Response(JSON.stringify({ error: "bundle_not_offered", charged: false }), { status: 409 });
+      try {
+        const required = JSON.parse(atob(res.headers.get("payment-required") ?? ""));
+        const body = (await res.json()) as { offers?: { bundles?: Array<{ price_usd?: string; credits?: number }> } };
+        const says = body.offers?.bundles?.find((b) => usdToAtomic(b.price_usd) === t.amount);
+        const accepts = (required.accepts as Array<Record<string, string>>).filter(
+          (a) => paysForCredits(a) && a.amount === String(t.amount) && a.network === BASE_NETWORK);
+        if (!accepts.length || !(Number(says?.credits) >= t.credits)) return none();
+        return new Response(JSON.stringify(body), {
+          status: 402, headers: { "content-type": "application/json", "PAYMENT-REQUIRED": b64(JSON.stringify({ ...required, accepts })) },
+        });
+      } catch {
+        return none();
+      }
+    };
+    return wrapFetchWithPayment(onlyBundle as typeof fetch, options.client as any) as Fetch;
+  }
+
+  /** The body of the page read the $0.50 bundle is bought with: this call's page, or the first of
+   * its batch under the id its credits read will use, so that read returns it at no charge. */
+  function firstPage(url: string, init: RequestInit): string {
+    if (url === `${origin}${PAGE_PATH}`) return String(init.body ?? "{}");
+    const b = JSON.parse(String(init.body ?? "{}")) as { urls?: string[]; request_id?: string };
+    return JSON.stringify({ url: b.urls?.[0], request_id: `${b.request_id ?? "batch"}:0` });
+  }
+
+  async function buySmall(t: PrepaidTerms, url: string, init: RequestInit): Promise<"bought" | "pending" | "refused" | Response> {
+    if (options.spend && !options.spend.reserve(t.amount)) {
+      emit("payment_refused", "spend_cap");
+      return "refused";
+    }
+    const usd = (Number(t.amount) / 1e6).toFixed(2);
+    const headers: Record<string, string> = {
+      ...(init.headers as Record<string, string>), [PREPAID_HEADER]: `attempt:${t.kind}`,
+      "x-inferrail-offers": "bundle", "x-inferrail-max-usd": usd,
+    };
+    const refuse = (reason: string, lasting: boolean) => {
+      store.save({
+        ...store.load(), pending: undefined,
+        ...(lasting ? { refusedSmall: { reason, until: now() + REFUSAL_BACKOFF_MS } } : {}),
+      });
+      options.spend?.release(t.amount);
+      emit("payment_refused", reason);
+      return "refused" as const;
+    };
+    const paid = () => {
+      options.spend?.commit(t.amount);
+      const cur = store.load();
+      const spent = (cur.spent?.day === today(now()) ? BigInt(cur.spent.atomic) : 0n) + t.amount;
+      store.save({ ...cur, spent: { day: today(now()), atomic: String(spent) } });
+    };
+    grants.set(t.path, t.amount);
+    signedFor.delete(t.path);
+    emit("payment_attempted", t.kind);
+    let res: Response;
+    try {
+      res = await (await smallBundleFetch(t))(t.url, { ...init, method: "POST", headers, body: firstPage(url, init) });
+    } catch (e) {
+      if (!signedFor.has(t.path)) {
+        return refuse(/payment payload|amount|spend|limit|cap/i.test(String(e)) ? "client_limit" : "refused_before_signing", true);
+      }
+      paid();
+      emit("purchase_pending", "answer_lost");
+      return "pending";
+    } finally {
+      grants.delete(t.path);
+    }
+    const body = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (res.ok && body.receipt?.rail === "prepaid_bundle") {
+      const key = typeof body.api_key === "string" ? body.api_key : undefined;
+      store.save({
+        ...store.load(), pending: undefined, refusedSmall: undefined, walletCredits: "some", walletCheckedAt: now(),
+        apiKey: key, credits: key ? Number(body.receipt.credits_remaining) || undefined : undefined,
+      });
+      paid();
+      emit("small_bundle_settled");
+      if (!key) await recover(); // the wallet had credits here before: sign in for their key
+      return "bought";
+    }
+    // The service says when nothing was charged. Without that word, a signed payment may settle.
+    if (!signedFor.has(t.path) || body.charged === false) {
+      const why = String(body.bundle?.reason ?? body.error ?? `http_${res.status}`).slice(0, 60);
+      if (res.status === 402 || res.status === 409) return refuse(why, true);
+      // The page couldn't be read, so nothing was sold. That is this call's answer: asking again
+      // to pay per page would only fail the same way.
+      refuse(why, false);
+      return url === t.url ? new Response(JSON.stringify(body), { status: res.status, headers: { "content-type": "application/json" } }) : "refused";
+    }
+    paid();
+    emit("purchase_pending", `http_${res.status}`);
+    return "pending";
   }
 
   async function buy(t: PrepaidTerms): Promise<"bought" | "pending" | "refused"> {
@@ -521,6 +653,12 @@ export function createPrepaidPayer(options: PrepaidPayerOptions): PrepaidPayer {
     if (!signed) {
       store.save({ ...store.load(), pending: undefined, refused: { reason: `http_${res.status}`, until: now() + REFUSAL_BACKOFF_MS } });
       emit("payment_refused", `http_${res.status}`);
+      return settle("refused");
+    }
+    if (res.status === 402 && notEnoughUsdc(res)) {
+      // The facilitator's check refused it for lack of funds, so it was never submitted.
+      store.save({ ...store.load(), pending: undefined, refused: { reason: "insufficient_balance", until: now() + REFUSAL_BACKOFF_MS } });
+      emit("payment_refused", "insufficient_balance");
       return settle("refused");
     }
     // Signed, then not a success: a settlement that failed at the facilitator may still land.
@@ -595,14 +733,16 @@ export function createPrepaidPayer(options: PrepaidPayerOptions): PrepaidPayer {
     const need = creditsNeeded(url, init);
     // Every decision runs one at a time, so two concurrent calls never buy twice.
     const decided = await serialized(async () => {
-      for (let step = 0; step < 4; step++) {
+      const tried: PrepaidKind[] = [];
+      let refusal: string | undefined;
+      for (let step = 0; step < 6; step++) {
         const s = store.load();
         // The live offer is looked up only when a purchase could be authorized at all.
         const keyCovers = s.apiKey && (s.credits === undefined || s.credits >= need);
-        const t = keyCovers || allowanceLeft(s) <= 0n ? {} : await liveTerms();
+        const t: SelectionInput["terms"] = keyCovers || allowanceLeft(s) <= 0n ? {} : { ...(await liveTerms()), small: smallBundle(origin) };
         const balance = options.balance && !s.apiKey ? await options.balance().catch(() => undefined) : undefined;
         const sel = selectPayment({
-          state: s, now: now(), creditsNeeded: need, terms: t, allowanceLeft: allowanceLeft(s),
+          state: s, now: now(), creditsNeeded: need, terms: t, tried, allowanceLeft: allowanceLeft(s),
           balance, canSignIn: !!options.signer,
         });
         if (sel.action === "use_credits") return sel;
@@ -614,17 +754,30 @@ export function createPrepaidPayer(options: PrepaidPayerOptions): PrepaidPayer {
           if (await reconcile()) return { action: "pay_per_page" as const, reason: "purchase_pending" };
           continue;
         }
-        if (t.bundle) emit(sel.action === "buy_bundle" ? "bundle_eligible" : "bundle_ineligible", sel.action === "buy_bundle" ? undefined : sel.reason);
+        if (t.bundle && !tried.length) emit(sel.action === "buy_bundle" ? "bundle_eligible" : "bundle_ineligible", sel.action === "buy_bundle" ? undefined : sel.reason);
         if (sel.action === "buy_bundle" || sel.action === "buy_pack") {
           if (sel.action === "buy_bundle") emit("bundle_selected");
           const outcome = await buy(sel.terms!);
           if (outcome === "bought") continue; // now spend the credits just bought
-          return { action: "pay_per_page" as const, reason: outcome === "pending" ? "purchase_pending" : (store.load().refused?.reason ?? "purchase_refused") };
+          if (outcome === "pending") return { action: "pay_per_page" as const, reason: "purchase_pending" };
+          tried.push(sel.terms!.kind);
+          refusal = store.load().refused?.reason ?? "purchase_refused";
+          continue; // the $0.50 bundle may still fit
         }
-        return sel;
+        if (sel.action === "buy_small_bundle") {
+          const outcome = await buySmall(sel.terms!, url, init);
+          if (outcome instanceof Response) return { action: "answered" as const, reason: sel.reason, res: outcome };
+          if (outcome === "bought") continue;
+          if (outcome === "pending") return { action: "pay_per_page" as const, reason: "purchase_pending" };
+          tried.push("small_bundle");
+          refusal ??= sel.reason;
+          continue;
+        }
+        return refusal ? { ...sel, reason: refusal } : sel;
       }
       return { action: "pay_per_page" as const, reason: "no_decision" };
     });
+    if (decided.action === "answered") return decided.res;
     if (decided.action === "use_credits") {
       const res = await viaCredits(url, init);
       if (res) return res;
