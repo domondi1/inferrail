@@ -52,6 +52,9 @@ need a page's text to finish a task: research, citation checks, docs lookups, ex
     `BG_X402_SMALL_BUNDLE_PRICE_USD=0.50` adds a second, smaller bundle (500 credits, no bonus).
     `BG_X402_STARTER_BUNDLES_USD=0.10,0.02` (default none) adds still smaller ones at the same
     $0.001 a credit, for clients whose limit per payment is a few cents.
+    `READ_BUNDLE_ORDER=0.01,0.10,1.00,0.50` (default largest first) puts the bundles in another
+    order. It must name each one on sale once. A client that sends `x-inferrail-offers: bundle`
+    still gets the largest first.
     Preflight checks the resulting offers (`bundle_offers.py`).
 - **You pay only for a delivered page.** The payment settles after the page has been fetched
   and converted. Refusals return an error and nothing is charged:

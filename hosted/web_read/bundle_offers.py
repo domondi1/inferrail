@@ -67,6 +67,10 @@ What holds in every mode but `off`:
 - With starter bundles on sale (`BG_X402_STARTER_BUNDLES_USD`, default none) they follow the larger
   ones and still come before the page. A client that takes the first offer its own limit allows
   buys the largest bundle within that limit, however small the limit is, on its first try.
+- The operator may choose another order for the bundles (`READ_BUNDLE_ORDER=0.01,0.10,1.00,0.50`,
+  default largest first). It changes only which bundle comes first: never what is on sale, a
+  client's stated limit, or the page price coming after them. `x-inferrail-offers: bundle` still
+  gets the largest first: that buyer asked to prepay.
 
 Counts only (no wallet, URL or client), in Web Read's events: `bundle_offer` (what a 402 showed),
 `bundle` (selected, settled, refused, served from held credits) and `bundle_fallback` (why a
@@ -101,6 +105,7 @@ MAX_TIERS = 4  # the largest, the smaller one and up to two starters
 # `smaller2` and `capped2` at the one after it, and so on.
 LED = ("first", "smaller", "capped",
        *(f"{m}{i}" for m in ("smaller", "capped") for i in range(2, MAX_TIERS)))  # fmt: skip
+LARGEST = "largest-"  # before a menu in LED: its bundles largest first, whatever the usual order
 BACKOFF_S = (3600, 86_400)  # after the 1st, 2nd... lead in a row that wasn't taken
 TECHNICAL_BACKOFF_S = (3600, 86_400, 7 * 86_400)  # the wallet can't use a bundle at all
 SHORT_BACKOFF_S = 900  # several wallets behind one client, or a refusal that was ours or passing
@@ -129,6 +134,28 @@ def mode_from_env(value: str | None) -> str:
                   (value or "")[:32], ", ".join(MODES))  # fmt: skip
         return "off"
     return v
+
+
+def order_from_env(value: str | None) -> tuple[str, ...]:
+    """The bundle prices in the order to offer them; empty for largest first."""
+    return tuple(p.strip() for p in (value or "").strip().strip("\"'").split(",") if p.strip())
+
+
+def ranked(tiers: Any, order: tuple[str, ...]) -> tuple[Any, ...]:
+    """The bundles in the order these prices name. Every bundle on sale must be named once: a
+    wrong list is an error in the log and largest first, never a missing or a repeated offer."""
+    if not order or not tiers:
+        return ()
+    by_price = {Decimal(t.price_usd): t for t in tiers}
+    try:
+        named = [Decimal(p) for p in order]
+        if len(named) == len(tiers) and set(named) == set(by_price):
+            return tuple(by_price[p] for p in named)
+    except (InvalidOperation, TypeError):  # not a number
+        pass
+    log.error("READ_BUNDLE_ORDER=%r doesn't name each bundle on sale once (%s): largest first",
+              ",".join(order)[:64], ", ".join(t.price_usd for t in tiers))  # fmt: skip
+    return ()
 
 
 class Seen:
@@ -257,12 +284,13 @@ class BundleOffers:
 
     def __init__(
         self, mode: str, sales: Any, event: Callable[[str, str], None],
-        has_credits: Callable[[str], bool] = lambda _wallet: False,
+        has_credits: Callable[[str], bool] = lambda _wallet: False, order: tuple[str, ...] = (),
     ) -> None:  # fmt: skip
         self.mode = mode
         self.sales = sales
         # `redeem` needs no sales: it must keep working when they are switched off.
         self.tiers = tuple(sorted(sales.tiers, key=lambda t: -t.atomic)) if sales else ()
+        self.ranked = ranked(self.tiers, order)  # the operator's order; empty: largest first
         self.event = event
         self.has_credits = has_credits  # whether a wallet can pay a page from credits (local)
         self.clients = ClientMemory()
@@ -363,7 +391,7 @@ class BundleOffers:
         state = menu if menu in LED else "refused"
         for seen in known:
             self.clients.refused(seen, state, cause, self._stated(own_limit(headers)), funds)
-        return menu
+        return self._as_asked(headers, menu)
 
     # -- the choice ----------------------------------------------------------------------------
     def _can_buy(self, atomic: int) -> int:
@@ -382,6 +410,11 @@ class BundleOffers:
         # A higher limit doesn't help a wallet that was short, unless its balance is known.
         short = seen.funds is not None and seen.funds < len(self.tiers) and funds is None
         return not seen.cause and not short and limit > max(0, seen.limit)
+
+    def _as_asked(self, headers: Any, menu: str) -> str:
+        """A client that asks for the bundles gets the largest first, whatever the usual order."""
+        asked = headers.get("x-inferrail-offers", "").strip().lower() == "bundle"
+        return LARGEST + menu if asked and self.ranked and menu in LED else menu
 
     def _lead(self, balance: int | None) -> str:
         i = 0 if balance is None else self._largest_within(balance)
@@ -472,19 +505,24 @@ class BundleOffers:
                 self.clients.led(seen, stated, funds)
             seen.last = client.last = shown
         self.count("bundle_offer", shown + (":signed_in" if wallet else ""))
-        return shown.split(":")[0]
+        return self._as_asked(headers, shown.split(":")[0])
 
     def in_order(self, menu: str) -> tuple[list[Any], list[Any]]:
         """(bundles before the page offer, bundles after it) for a menu."""
-        if menu not in LED:
+        kind = menu.removeprefix(LARGEST)
+        if kind not in LED:
             return [], list(self.tiers)
-        i = starts_at(menu)
-        return list(self.tiers[i:]), [] if menu.startswith("capped") else list(self.tiers[:i])
+        i = starts_at(kind)
+        before, after = self.tiers[i:], () if kind.startswith("capped") else self.tiers[:i]
+        if self.ranked and kind == menu:
+            before, after = ([t for t in self.ranked if t in part] for part in (before, after))
+        return list(before), list(after)
 
     def menus(self) -> list[str]:
         """Every menu a 402 can carry with the bundles on sale."""
         later = range(1, len(self.tiers))
-        return ["first", "listed", *(menu_at(m, i) for m in ("smaller", "capped") for i in later)]
+        led = ["first", *(menu_at(m, i) for m in ("smaller", "capped") for i in later)]
+        return ["listed", *led, *(LARGEST + m for m in led if self.ranked)]
 
     async def after_refusal(self, tier: Any, payer: str | None, reason: str) -> str:
         """`smaller` (or the menu that starts further down) when the payer was short of funds for
@@ -605,6 +643,10 @@ def label(tier: Any, per_page: int) -> str:
 
 def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> dict[str, Any]:
     """The bundles in words, for the 402's JSON body."""
+    kind = shown.removeprefix(LARGEST)
+    tiers = offers.tiers[starts_at(kind) if kind.startswith("capped") else 0 :]
+    if offers.ranked and kind in LED:  # as in the header
+        tiers = tuple(t for part in offers.in_order(shown) for t in part)
     return {
         "order": (
             "The PAYMENT-REQUIRED header lists the prepaid bundles first. A client that signs the "
@@ -612,13 +654,13 @@ def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> 
             f"${price_usd} offer, set your client's spending limit, or send "
             "'x-inferrail-offers: page'. A bundle is paid to "
             f"{offers.sales.pay_to}, not to the page's address."
-            if shown in LED
+            if kind in LED
             else f"The ${price_usd} offer for this page is first; the prepaid bundles follow it."
         ),
         "bundles": [
             {"price_usd": t.price_usd, "credits": t.total, "pages": t.total // per_page,
              "bonus_credits": t.bonus}
-            for t in offers.tiers[starts_at(shown) if shown.startswith("capped") else 0 :]
+            for t in tiers
         ],
         "then": "Credits belong to the paying wallet and don't expire; unused credits aren't "
         "refunded. Later requests here from the same wallet use them: sign any x402 offer as "
