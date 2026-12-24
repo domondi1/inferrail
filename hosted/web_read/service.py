@@ -39,7 +39,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -146,6 +146,30 @@ class PageRequest(BaseModel):
         description="Your id, echoed back. Retrying with the same url and request_id within the "
         "recovery window returns the paid page without a second charge.",
     )
+    # Firecrawl's scrape field. With ["markdown"] the page comes back in Firecrawl's shape
+    # ({"success": true, "data": {"markdown", "metadata"}}) so code written for it reads it as is.
+    # Left out, the response is unchanged. Other Firecrawl formats are refused before any offer.
+    formats: Annotated[
+        list[Literal["markdown"]] | None,
+        WithJsonSchema({"type": "array", "items": {"type": "string", "enum": ["markdown"]},
+                        "maxItems": 1}),
+    ] = Field(None, max_length=1, description='["markdown"] returns Firecrawl\'s response shape: '
+              "data.markdown and data.metadata.")  # fmt: skip
+
+
+def firecrawl_shape(row: dict[str, Any]) -> dict[str, Any]:
+    """The delivered page in Firecrawl's scrape shape. Every other field stays at the top level
+    (receipt, hash, word count, the ledger's fields); only content_markdown moves to
+    data.markdown, so the page isn't sent twice. Metadata keeps ours and adds Firecrawl's names."""
+    out = {k: v for k, v in row.items() if k != "content_markdown"}
+    ours = row.get("metadata") or {}
+    authors = ours.get("authors") or []
+    meta = {**ours, "title": row.get("title", ""), "description": ours.get("description"),
+            "language": ours.get("language"), "sourceURL": row["url"], "url": row["final_url"],
+            "statusCode": 200, "ogImage": ours.get("image"), "ogSiteName": ours.get("site_name"),
+            "publishedTime": ours.get("published_at"), "modifiedTime": ours.get("modified_at"),
+            "author": ", ".join(authors) if authors else None}  # fmt: skip
+    return {"success": True, "data": {"markdown": row["content_markdown"], "metadata": meta}, **out}
 
 
 @dataclass(frozen=True)
@@ -1409,7 +1433,10 @@ def page_task(reader: Any) -> Task:
 
     async def deliver(body: Any, event: Callable[[str, str], None]) -> tuple[int, dict[str, Any]]:
         """Fetch and convert the page: (200, row) or (422/502/504, error). Payment-agnostic."""
-        return await read_page(reader, body.url, event)
+        status, row = await read_page(reader, body.url, event)
+        if status == 200 and getattr(body, "formats", None):
+            row = firecrawl_shape(row)
+        return status, row
 
     async def preflight(body: Any) -> tuple[int, dict[str, Any]] | None:
         check = getattr(reader, "preflight", None)
