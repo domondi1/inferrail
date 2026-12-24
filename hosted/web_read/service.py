@@ -996,6 +996,35 @@ UNDECODABLE_HINT = (
 )
 
 
+def _v1_payload(request: Any) -> bool:
+    """Does the PAYMENT-SIGNATURE header hold an x402 version 1 payload? x402 2.22.0 decodes one
+    without error but then fails with a 500 while matching it, so it is answered before the gate."""
+    from x402.http.utils import decode_payment_signature_header
+
+    header = request.headers.get("payment-signature")
+    if not header:
+        return False
+    try:
+        return getattr(decode_payment_signature_header(header), "x402_version", None) == 1
+    except Exception:  # noqa: BLE001 - undecodable is handled after the gate
+        return False
+
+
+def _drop_payment_signature(request: Any) -> None:
+    """Remove PAYMENT-SIGNATURE from this request, so the gate answers it as an unpaid request."""
+    request.scope["headers"] = [(k, v) for k, v in request.scope["headers"]
+                                if k.lower() != b"payment-signature"]  # fmt: skip
+    request.__dict__.pop("_headers", None)
+
+
+V1_HINT = (
+    "This PAYMENT-SIGNATURE holds an x402 version 1 payload, which this service does not accept, "
+    "so no payment was read and nothing was charged. Build an x402 version 2 PaymentPayload "
+    "(x402Version 2) from this 402's PAYMENT-REQUIRED header with an x402 v2 client, then repeat "
+    "the request with the new header."
+)
+
+
 def _x402_rejection(response: Any, request: Any = None) -> str:
     """Why the x402 gate refused a signed payment, from its PAYMENT-REQUIRED `error` field, or
     `signature_undecodable_<exception>` when the signature header itself couldn't be decoded."""
@@ -2085,6 +2114,14 @@ def create_app(
     async def sell_or_challenge(request: Request, call_next: Any) -> Any:
         client = _client_class(request.headers.get("user-agent"))
         signed = bool(request.headers.get("payment-signature"))
+        if signed and _v1_payload(request):
+            # Answered as an unpaid request, with the reason, instead of the x402 server's 500.
+            _drop_payment_signature(request)
+            signed = False
+            request.scope["inferrail_v1_payload"] = True
+            ledger.event("payment_attempt", client)
+            ledger.event("attempt_failed", _reason("x402", "payload_version_1"))
+            ledger.event("payment_rejected", client)
         page = is_page(request)
         if page and task.units:
             # A per-unit price is quoted for a valid request only: an invalid one is refused
@@ -2205,10 +2242,17 @@ def create_app(
                                      "detail": UNDECODABLE_HINT}, status_code=402,
                                     headers={k: v for k, v in response.headers.items()
                                              if k.lower() not in _BODY_HEADERS})  # fmt: skip
+        v1 = bool(request.scope.get("inferrail_v1_payload"))
+        if v1 and response.status_code == 402:
+            response = JSONResponse({"error": "payment_version_unsupported", "charged": False,
+                                     "detail": V1_HINT}, status_code=402,
+                                    headers={k: v for k, v in response.headers.items()
+                                             if k.lower() not in _BODY_HEADERS})  # fmt: skip
         if response.status_code == 402:
-            if not signed:
+            if not signed and not v1:  # a v1 payment was counted above, as a rejected attempt
                 events.count_challenge(product, client)
-            ledger.event("payment_rejected" if signed else "challenge", client)
+            if not v1:
+                ledger.event("payment_rejected" if signed else "challenge", client)
             if rail and page and not signed:  # offer MPP (Tempo) next to x402
                 for k, v in await rail.challenge_headers(
                     str(request.url), request.method, **rail_units()
