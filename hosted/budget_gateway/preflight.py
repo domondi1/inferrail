@@ -481,9 +481,10 @@ def check_read_bundle_offers(cohost: Any, settings: Any, env: dict[str, str]) ->
     if [o["payTo"].lower() == s.pay_to.lower() for o in leads] != [asked != "first", True, True]:
         problems.append(f"{name}: the offers are not in the order READ_BUNDLE_OFFERS={asked} means")
     if not problems:
-        order = ", ".join(f"${t.price_usd}" for t in offers.ranked or offers.tiers)
+        served = contract.decode_payment_required(answers[0].headers["payment-required"])
+        order = ", ".join(f"${int(o['amount']) / 1e6:g}" for o in served["accepts"])
         print(f"{name}: {asked}; every offer passes the facilitator's verify schema; "
-              f"the order is {order}, then the page")
+              f"an ordinary request is offered {order}")
     return problems
 
 

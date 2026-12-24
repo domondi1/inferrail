@@ -984,6 +984,19 @@ def test_an_order_that_misses_a_bundle_is_ignored(tmp_path, bad):
     run(go())
 
 
+@pytest.mark.parametrize(("mode", "shown"), [("first", list(ORDER)),
+                                             ("listed", ["1.00", "0.50", "0.10", "0.01"])])
+def test_the_statistics_show_the_order_in_use(tmp_path, mode, shown):
+    async def go():
+        w = _world(tmp_path, mode, **PENNY)
+        assert (await w.stats())["bundle_offers"]["order"] == shown
+        offered = _amounts(await Buyer(w).ask({"url": URL}))
+        bundles = [n for n in offered if n != 2_000]
+        assert bundles == [int(float(p) * 1e6) for p in shown]
+
+    run(go())
+
+
 def test_the_order_is_read_from_its_setting():
     read = svc.bundle_offers.order_from_env
     assert read("0.01, 0.10,1.00,0.50") == ORDER and read(None) == read("") == ()
@@ -1201,7 +1214,10 @@ def test_preflight_checks_the_offers_this_deploy_would_serve(tmp_path, monkeypat
     # Another order: said in words, and one that misses a bundle stops the deploy.
     ordered = {**env, "READ_BUNDLE_ORDER": "0.50,1.00"}
     assert preflight.check_read_bundle_offers(cohost, settings, ordered) == []
-    assert "the order is $0.50, $1.00, then the page" in capsys.readouterr().out
+    assert "is offered $0.5, $1, $0.002" in capsys.readouterr().out
+    listed = {**ordered, "READ_BUNDLE_OFFERS": "listed"}  # the order is for `first` only
+    assert preflight.check_read_bundle_offers(cohost, settings, listed) == []
+    assert "is offered $0.002, $1, $0.5" in capsys.readouterr().out
     (problem,) = preflight.check_read_bundle_offers(
         cohost, settings, {**env, "READ_BUNDLE_ORDER": "0.50"}
     )

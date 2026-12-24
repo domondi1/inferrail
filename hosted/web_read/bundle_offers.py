@@ -67,10 +67,10 @@ What holds in every mode but `off`:
 - With starter bundles on sale (`BG_X402_STARTER_BUNDLES_USD`, default none) they follow the larger
   ones and still come before the page. A client that takes the first offer its own limit allows
   buys the largest bundle within that limit, however small the limit is, on its first try.
-- The operator may choose another order for the bundles (`READ_BUNDLE_ORDER=0.01,0.10,1.00,0.50`,
-  default largest first). It changes only which bundle comes first: never what is on sale, a
-  client's stated limit, or the page price coming after them. `x-inferrail-offers: bundle` still
-  gets the largest first: that buyer asked to prepay.
+- The operator may choose another order for the bundles, in mode `first` only
+  (`READ_BUNDLE_ORDER=0.01,0.10,1.00,0.50`, default largest first). It changes only which bundle
+  comes first: never what is on sale, a client's stated limit, or the page price coming after
+  them. `x-inferrail-offers: bundle` still gets the largest first: that buyer asked to prepay.
 
 Counts only (no wallet, URL or client), in Web Read's events: `bundle_offer` (what a 402 showed),
 `bundle` (selected, settled, refused, served from held credits) and `bundle_fallback` (why a
