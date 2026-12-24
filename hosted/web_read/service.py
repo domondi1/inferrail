@@ -243,7 +243,9 @@ def listed_description(
     pages = n // credits_for(task, credits)
     text = f"{base} Or prepay ${dollars} for {pages:,} {task.result_noun}s"
     for t in tiers[1:]:  # smaller bundles, only when this route's own 402 offers them
-        text += f", ${t.price_usd} for {t.total // credits_for(task, credits):,}"
+        more = f", ${t.price_usd} for {t.total // credits_for(task, credits):,}"
+        if len(text) + len(more) < OFFER_DESCRIPTION_MAX:
+            text += more
     text += "."
     return text if len(text) <= OFFER_DESCRIPTION_MAX else base
 
@@ -1786,7 +1788,7 @@ def create_app(
         menu: payment_middleware(
             {f"{m} {settings.mount_prefix}{task.path}": offer(m, menu) for m in methods}, server
         )
-        for menu in (("first", "smaller", "capped", "listed") if offers and offers.tiers else ())
+        for menu in (offers.menus() if offers and offers.tiers else ())
     }
     app = FastAPI(title=task.service_name)
     app.state.commerce_events = events

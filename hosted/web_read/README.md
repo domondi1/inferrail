@@ -50,6 +50,8 @@ need a page's text to finish a task: research, citation checks, docs lookups, ex
     usual. With `off` they need a sign-in or their key, so an ordinary client would pay again.
   - Needs `BG_X402_BUNDLE_KEYLESS=1`, `READ_CREDITS=1` and `READ_SIWX_CREDITS=accept` or `on`.
     `BG_X402_SMALL_BUNDLE_PRICE_USD=0.50` adds a second, smaller bundle (500 credits, no bonus).
+    `BG_X402_STARTER_BUNDLES_USD=0.10,0.02` (default none) adds still smaller ones at the same
+    $0.001 a credit, for clients whose limit per payment is a few cents.
     Preflight checks the resulting offers (`bundle_offers.py`).
 - **You pay only for a delivered page.** The payment settles after the page has been fetched
   and converted. Refusals return an error and nothing is charged:

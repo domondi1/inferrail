@@ -323,6 +323,9 @@ class Settings:
     # A smaller bundle, sold only as an offer on Web Read's page route (READ_BUNDLE_OFFERS), at
     # the same $0.001 a credit and with no bonus (BG_X402_SMALL_BUNDLE_PRICE_USD; unset = off).
     x402_small_bundle_price_usd: str | None = None
+    # Still smaller ones, largest first, on the same terms (BG_X402_STARTER_BUNDLES_USD, such as
+    # "0.10,0.02"; unset = none): what a client with a small per-payment limit can buy.
+    x402_starter_bundles_usd: tuple[str, ...] = ()
     # Key recovery by wallet sign-in (POST /v1/wallet/key) is not part of selling: it is on while
     # keyless sales are on OR any wallet-bound workspace exists, so pausing sales (this flag or
     # the bundle) never locks a buyer out of credits it already paid for.
@@ -375,6 +378,19 @@ class Settings:
             if bundle_price is None or cents >= Decimal(bundle_price) * 100:
                 raise ValueError("BG_X402_SMALL_BUNDLE_PRICE_USD needs a larger "
                                  "BG_X402_BUNDLE_PRICE_USD")  # fmt: skip
+        starters = tuple(
+            p.strip() for p in e.get("BG_X402_STARTER_BUNDLES_USD", "").split(",") if p.strip()
+        )
+        above = small_price or bundle_price
+        for p in starters:
+            cents = Decimal(p) * 100
+            if above is None or cents <= 0 or cents != int(cents) or cents >= Decimal(above) * 100:
+                raise ValueError("BG_X402_STARTER_BUNDLES_USD must be whole-cent amounts, largest "
+                                 "first, each below the other bundles")  # fmt: skip
+            above = p
+        if len(starters) > 2:
+            # Each offer adds about 400 bytes to the 402's header; some clients stop at 8 KB.
+            raise ValueError("BG_X402_STARTER_BUNDLES_USD takes at most 2 amounts")
         bundle_bonus = int(e.get("BG_X402_BUNDLE_BONUS_CREDITS", "0") or 0)
         if bundle_bonus and (bundle_price is None or not 0 < bundle_bonus <= bundle_credits):
             # Bonus credits exist only with a bundle, and never exceed the paid credits.
@@ -416,6 +432,7 @@ class Settings:
             x402_bundle_credits=bundle_credits,
             x402_bundle_bonus_credits=bundle_bonus,
             x402_small_bundle_price_usd=small_price,
+            x402_starter_bundles_usd=starters,
             x402_bundle_keyless=e.get("BG_X402_BUNDLE_KEYLESS", "").strip().lower()
             in ("1", "true", "yes"),
             wallet_key_recovery_off=e.get("BG_WALLET_KEY_RECOVERY", "").strip().lower()
@@ -1631,9 +1648,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                 """This ledger's keyless sales, for a route that offers bundles itself."""
                 paid, bonus, _total, _said = bundle_terms(settings)
                 tiers = [BundleTier(str(settings.x402_bundle_price_usd), paid, bonus)]
-                if settings.x402_small_bundle_price_usd:
-                    small = str(settings.x402_small_bundle_price_usd)
-                    tiers.append(BundleTier(small, int(Decimal(small) * 1000), 0))
+                small = settings.x402_small_bundle_price_usd
+                for price in ((small,) if small else ()) + settings.x402_starter_bundles_usd:
+                    tiers.append(BundleTier(price, int(Decimal(price) * 1000), 0))
 
                 def begin(payload: Any, tier: BundleTier) -> tuple[str, str | None, str]:
                     workspace_id, api_key, _ = _keyless_workspace(payload, tier.cents)

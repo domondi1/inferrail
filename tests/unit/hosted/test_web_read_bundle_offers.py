@@ -826,6 +826,65 @@ def test_bundles_are_sold_over_get_as_production_serves_it(tmp_path, monkeypatch
     run(go())
 
 
+STARTERS = {"BG_X402_STARTER_BUNDLES_USD": "0.10,0.02"}
+
+
+@pytest.mark.parametrize(("usd", "cap", "spent", "left"), [
+    (5.0, None, 1_000_000, 1198),
+    (5.0, "$0.60", 500_000, 498),
+    (5.0, "$0.25", 100_000, 98),
+    (5.0, "$0.02", 20_000, 18),
+    (5.0, "$0.01", 2_000, 0),  # below every bundle: one page, as before
+])  # fmt: skip
+def test_a_starter_bundle_fits_a_small_limit_on_the_first_try(tmp_path, usd, cap, spent, left):
+    async def go():
+        w = _world(tmp_path, **STARTERS)
+        b = Buyer(w, usd=usd, cap=cap)
+        assert (await b.get()).status_code == 200
+        assert b.spent() == [spent] and (w.balance(b) or 0) == left
+        if left:
+            r = await b.get(URL + "2")
+            assert r.json()["receipt"]["rail"] == "credits" and b.spent() == [spent]
+
+    run(go())
+
+
+def test_starter_bundles_follow_the_larger_ones_and_never_replace_the_page_price(tmp_path):
+    async def go():
+        w = _world(tmp_path, **STARTERS)
+        every = [1_000_000, 500_000, 100_000, 20_000, 2_000]
+        first = await Buyer(w, ip="203.0.113.1").ask({"url": URL})
+        assert _amounts(first) == every
+        assert len(first.headers["payment-required"]) < 8_000  # some clients stop at 8 KB
+        for limit, offered in (("0.60", every[1:]), ("0.10", every[2:]), ("0.05", every[3:]),
+                               ("0.01", [2_000])):  # fmt: skip
+            b = Buyer(w, ip=f"203.0.113.{int(limit[2:]) + 10}")
+            b.headers["x-inferrail-max-usd"] = limit
+            assert _amounts(await b.ask({"url": URL})) == offered
+        assert _amounts(await Buyer(w, ip="203.0.113.3").ask({}))[0] == 2_000  # price check
+
+    run(go())
+
+
+def test_a_wallet_short_of_a_bundle_is_offered_the_largest_it_can_pay(tmp_path):
+    async def go():
+        w = _world(tmp_path, **STARTERS)
+        b = Buyer(w, usd=0.05)
+        refused = await b.get()
+        assert refused.status_code == 402 and b.spent() == []
+        assert _amounts(refused) == [20_000, 2_000, 1_000_000, 500_000, 100_000]
+        assert (await b.get()).status_code == 200 and b.spent() == [20_000]
+
+    run(go())
+
+
+@pytest.mark.parametrize("bad", ["0.50", "0.02,0.10", "0.10,0.10", "0.005", "0", "-1", "x",
+                                 "0.10,0.09,0.08"])  # fmt: skip
+def test_starter_bundles_must_be_smaller_whole_cents_largest_first(tmp_path, bad):
+    with pytest.raises((ValueError, ArithmeticError)):
+        _world(tmp_path, BG_X402_STARTER_BUNDLES_USD=bad)
+
+
 def test_a_payment_with_bundles_off_keeps_no_offer_detail(tmp_path):
     async def go():
         w = _world(tmp_path, "off")
