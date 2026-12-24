@@ -860,6 +860,8 @@ def test_an_x402_v1_payload_gets_the_offer_and_the_reason_not_a_500(tmp_path):
     good = sign_payment(decode_payment_required(c.post("/v1/page", json=body)))
     ok = c.post("/v1/page", json=body, headers={"PAYMENT-SIGNATURE": good.header})
     assert ok.status_code == 200  # a v2 payment is unaffected
+    c.get("/", headers={"PAYMENT-SIGNATURE": header})  # not a page: counts as nothing
+    assert _failed(c) == {"x402:payload_version_1": 1}
 
 
 def test_reason_folding_is_bounded_and_payload_free():

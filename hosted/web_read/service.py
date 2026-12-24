@@ -2114,15 +2114,18 @@ def create_app(
     async def sell_or_challenge(request: Request, call_next: Any) -> Any:
         client = _client_class(request.headers.get("user-agent"))
         signed = bool(request.headers.get("payment-signature"))
-        if signed and _v1_payload(request):
+        page = is_page(request)
+        if signed and page and _v1_payload(request):
             # Answered as an unpaid request, with the reason, instead of the x402 server's 500.
+            # Only a page request: elsewhere the header changes nothing and counts as nothing.
             _drop_payment_signature(request)
             signed = False
             request.scope["inferrail_v1_payload"] = True
             ledger.event("payment_attempt", client)
             ledger.event("attempt_failed", _reason("x402", "payload_version_1"))
             ledger.event("payment_rejected", client)
-        page = is_page(request)
+            rec("payment_rejected", "x402", client=client, network=settings.network,
+                code=_reason("x402", "payload_version_1"))  # fmt: skip
         if page and task.units:
             # A per-unit price is quoted for a valid request only: an invalid one is refused
             # here, before any offer or payment check, and costs nothing. The exception is a
@@ -2244,7 +2247,12 @@ def create_app(
                                              if k.lower() not in _BODY_HEADERS})  # fmt: skip
         v1 = bool(request.scope.get("inferrail_v1_payload"))
         if v1 and response.status_code == 402:
-            response = JSONResponse({"error": "payment_version_unsupported", "charged": False,
+            try:  # keep what the offer already says (a bundle menu, for one), add the reason
+                was = json.loads(bytes(response.body)) if hasattr(response, "body") else {}
+            except ValueError:
+                was = {}
+            response = JSONResponse({**(was if isinstance(was, dict) else {}),
+                                     "error": "payment_version_unsupported", "charged": False,
                                      "detail": V1_HINT}, status_code=402,
                                     headers={k: v for k, v in response.headers.items()
                                              if k.lower() not in _BODY_HEADERS})  # fmt: skip
