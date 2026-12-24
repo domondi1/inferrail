@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import sqlite3
 import sys
 import time
@@ -765,6 +766,73 @@ def test_the_second_wallet_behind_a_proxy_shortens_the_wait_the_first_one_caused
         rich = Buyer(w, ip=proxy)
         await rich.get(f"{URL}2")
         assert rich.spent() == [1_000_000]
+
+    run(go())
+
+
+@pytest.mark.parametrize(("first", "headers", "shown", "limit", "why"), [
+    ({"url": URL}, {}, "first", "none stated", "client_limit_or_choice"),
+    ({}, {}, "listed:probe", "none stated", "price_check_named_no_page"),
+    ({"url": "https://example.com/"}, {}, "listed:probe", "none stated",
+     "price_check_named_no_page"),
+    (None, {}, "none seen", "none stated", "no_offer_seen"),
+    ({"url": URL}, {"x-inferrail-max-usd": "0.60"}, "capped", "covers $0.50",
+     "client_limit_or_choice"),
+    ({"url": URL}, {"x-inferrail-max-usd": "0.0123"}, "page:own_limit", "less than any bundle",
+     "client_limit_below_smallest_bundle"),
+    ({"url": URL}, {"x-inferrail-offers": "page"}, "none seen", "none stated",
+     "client_asked_for_page_price"),
+])  # fmt: skip
+def test_a_purchase_keeps_what_its_buyer_was_offered(tmp_path, first, headers, shown, limit, why):
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w, cap="$0.01", ip="203.0.113.77")
+        asking = w.http.post(PAGE, json={"url": URL}, headers={"x-inferrail-offers": "page"})
+        unpaid = await asking  # the payment itself is made from an offer another client got
+        b.headers.update(headers)
+        if first is not None:
+            await b.ask(first)
+        r = await b.ask({"url": URL}, b.sign(unpaid))
+        assert r.status_code == 200 and b.spent() == [2000]
+        kept = w.app.state.commerce_events
+        rows = kept.rows("SELECT * FROM events WHERE type='payment_attempt'")
+        assert [json.loads(e["detail"]) for e in rows] == [
+            {"offers_shown": shown, "client_limit": limit, "bundle_fallback": why}]  # fmt: skip
+        assert rows[0]["purchase_id"] and rows[0]["payer"] == b.account.address.lower()
+        text = json.dumps(rows[0], default=str)
+        assert "203.0.113.77" not in text and URL not in text and "0.0123" not in text
+        assert kept.verify_chain()["ok"]
+        assert (await w.stats())["events"][f"bundle_fallback:{why}"] == 1
+
+    run(go())
+
+
+def test_bundles_are_sold_over_get_as_production_serves_it(tmp_path, monkeypatch):
+    plain = svc.Settings
+    monkeypatch.setattr(svc, "Settings", lambda **k: plain(**{**k, "allow_get": True}))
+
+    async def go():
+        w = _world(tmp_path)
+        b = Buyer(w)
+        for i, rail in enumerate(["prepaid_bundle", "credits"]):
+            ask = {"url": f"{URL}{i}"}
+            unpaid = await w.http.get(PAGE, params=ask, headers=b.headers)
+            assert _amounts(unpaid)[0] == (2000 if i else 1_000_000)
+            signed = {**b.headers, "payment-signature": b.sign(unpaid)}
+            r = await w.http.get(PAGE, params=ask, headers=signed)
+            assert r.status_code == 200 and r.json()["receipt"]["rail"] == rail
+        assert b.spent() == [1_000_000] and w.balance(b) == 1196
+
+    run(go())
+
+
+def test_a_payment_with_bundles_off_keeps_no_offer_detail(tmp_path):
+    async def go():
+        w = _world(tmp_path, "off")
+        assert (await Buyer(w).get()).status_code == 200
+        kept = w.app.state.commerce_events
+        rows = kept.rows("SELECT * FROM events WHERE type='payment_attempt'")
+        assert [e["detail"] for e in rows] == [None]
 
     run(go())
 

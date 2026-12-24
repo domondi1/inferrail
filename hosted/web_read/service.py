@@ -2113,7 +2113,10 @@ def create_app(
                 return await sell_bundle(request, client)
             who = x402_ref(request)
             here = (request.headers, _host(request))
-            ledger.event("bundle_fallback", offers.fallback_reason(*here, who[1] if who else None))
+            chosen = offers.evidence(*here, who[1] if who else None)
+            ledger.event("bundle_fallback", chosen["bundle_fallback"])
+        else:
+            chosen = None
         paying = x402_ref(request) if signed and page else None
         x402_fields: dict[str, Any] = {"client": client, "network": settings.network}
         if paying:
@@ -2126,7 +2129,7 @@ def create_app(
             ledger.expire(settings.recovery_s)
             if signed and page:
                 rec("payment_attempt", "x402", amount_atomic=price_atomic * units_var.get(),
-                    asset="USDC", **x402_fields)  # fmt: skip
+                    asset="USDC", detail=chosen, **x402_fields)  # fmt: skip
                 ledger.event("payment_attempt", client)
         key = await _recover(request) if settings.recovery_s else None
         if offers is not None and page and unpaid:
