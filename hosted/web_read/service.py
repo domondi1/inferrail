@@ -1326,7 +1326,7 @@ def _page_guide(settings: Settings) -> str:
         'Firecrawl\'s response shape: add "formats": ["markdown"] (GET: &formats=markdown) and '
         "read data.markdown and data.metadata (title, description, language, sourceURL, url, "
         "statusCode); same price and receipt.\n"
-        f"Lost the response? Send the same url and request_id again from the same wallet "
+        f"Lost the response? Send the same url, request_id and formats again from the same wallet "
         f"within {settings.recovery_s // 60} minutes: you get the paid page back and the new "
         "signature is not settled (no second charge).\n"
         + (
