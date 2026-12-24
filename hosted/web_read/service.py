@@ -970,10 +970,39 @@ class ExplainedFacilitator:
                                   payer=payer if isinstance(payer, str) else None)  # fmt: skip
 
 
-def _x402_rejection(response: Any) -> str:
-    """Why the x402 gate refused a signed payment, from its PAYMENT-REQUIRED `error` field."""
+def _undecodable_signature(request: Any) -> str | None:
+    """The exception class if the request's PAYMENT-SIGNATURE header can't be decoded, else None.
+    The x402 server treats such a header as no payment at all and answers a generic "Payment
+    required", so without this the buyer can't tell its payment was malformed. Only the class
+    name leaves this function: never the header, the payload or the exception's message."""
+    from x402.http.utils import decode_payment_signature_header
+
+    header = request.headers.get("payment-signature")
+    if not header:
+        return None
+    try:
+        decode_payment_signature_header(header)
+    except Exception as e:  # noqa: BLE001 - any failure here is what the x402 server swallows
+        return type(e).__name__
+    return None
+
+
+_BODY_HEADERS = ("content-length", "content-type")
+UNDECODABLE_HINT = (
+    "The PAYMENT-SIGNATURE header could not be decoded, so no payment was read and nothing was "
+    "charged. It must be the base64 of an x402 version 2 PaymentPayload JSON (x402Version 2) "
+    "built from this 402's PAYMENT-REQUIRED header; an x402 v1 X-PAYMENT payload is not accepted. "
+    "Use an x402 v2 client, then repeat the request with the new header."
+)
+
+
+def _x402_rejection(response: Any, request: Any = None) -> str:
+    """Why the x402 gate refused a signed payment, from its PAYMENT-REQUIRED `error` field, or
+    `signature_undecodable_<exception>` when the signature header itself couldn't be decoded."""
     from x402.http.utils import decode_payment_required_header
 
+    if request is not None and (bad := _undecodable_signature(request)):
+        return _reason("x402", f"signature_undecodable_{bad}")
     try:
         required = decode_payment_required_header(response.headers["payment-required"])
         return _reason("x402", getattr(required, "error", None))
@@ -2150,7 +2179,7 @@ def create_app(
             if who := x402_ref(request):  # verified and paid, so it is really this wallet
                 offers.paid_per_page(request.headers, _host(request), who[1])
         if signed and page and response.status_code == 402:
-            ledger.event("attempt_failed", _x402_rejection(response))
+            ledger.event("attempt_failed", _x402_rejection(response, request))
         elif signed and page and response.status_code >= 400:  # a refused page or a bad body
             ledger.event("attempt_failed", _reason("x402", f"http_{response.status_code}"))
         if signed and page:
@@ -2161,12 +2190,18 @@ def create_app(
             elif response.status_code == 402:
                 note = _facilitator_note.get() if not delivered else None
                 rec("settlement_failed" if delivered else "payment_rejected", "x402",
-                    code=_x402_rejection(response), **x402_fields,
+                    code=_x402_rejection(response, request), **x402_fields,
                     **({"detail": {"facilitator": note}} if note else {}))  # fmt: skip
             else:  # the payment was verified, but nothing was delivered: not charged
                 why = _refusal_detail({"error": request.scope.get("inferrail_refusal")})
                 rec("delivery_failed", "x402", code=_reason("x402", f"http_{response.status_code}"),
                     **x402_fields, **why)  # fmt: skip
+        if signed and page and response.status_code == 402 and _undecodable_signature(request):
+            # Same offer and headers, plus a body that says what was wrong with the payment.
+            response = JSONResponse({"error": "payment_signature_undecodable", "charged": False,
+                                     "detail": UNDECODABLE_HINT}, status_code=402,
+                                    headers={k: v for k, v in response.headers.items()
+                                             if k.lower() not in _BODY_HEADERS})  # fmt: skip
         if response.status_code == 402:
             if not signed:
                 events.count_challenge(product, client)
@@ -2386,7 +2421,7 @@ def create_app(
                     status_code=503, headers={"Retry-After": "60"},
                 )  # fmt: skip
             paying = x402_ref(request)
-            return await not_bought(request, _x402_rejection(response), tier,
+            return await not_bought(request, _x402_rejection(response, request), tier,
                                     paying[1] if paying else None)  # fmt: skip
         if response.status_code == 200:
             offers.count("bundle", f"settled:{tier.price_usd}")

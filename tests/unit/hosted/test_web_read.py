@@ -814,6 +814,26 @@ def test_failure_reasons_are_codes_only_and_paid_reads_record_none(tmp_path):
     assert set(code) <= set("abcdefghijklmnopqrstuvwxyz0123456789_:")
 
 
+def test_an_undecodable_payment_signature_is_explained_and_named(tmp_path):
+    # The x402 server reads an undecodable PAYMENT-SIGNATURE as no payment and answers a bare
+    # "Payment required"; the buyer is told what was wrong instead, keeps the offer, pays nothing.
+    fac = FakeFacilitator()
+    c, _ = _recovering_client(tmp_path, fac)
+    secret = "c2lnbmF0dXJlOjB4ZGVhZGJlZWY" + "!"  # an undecodable header holding a fake secret
+    r = c.post("/v1/page", json={"url": "https://news.test/a"},
+               headers={"PAYMENT-SIGNATURE": secret})  # fmt: skip
+    assert r.status_code == 402
+    assert r.json()["error"] == "payment_signature_undecodable" and r.json()["charged"] is False
+    assert "x402Version 2" in r.json()["detail"] and secret not in r.text
+    assert decode_payment_required(r)  # the offer is still there to pay
+    (code,) = _failed(c)
+    assert code.startswith("x402:signature_undecodable_") and "c2ln" not in code.lower()
+    body = {"url": "https://news.test/a"}
+    good = sign_payment(decode_payment_required(c.post("/v1/page", json=body)))
+    ok = c.post("/v1/page", json=body, headers={"PAYMENT-SIGNATURE": good.header})
+    assert ok.status_code == 200  # a valid signature is unaffected
+
+
 def test_reason_folding_is_bounded_and_payload_free():
     reason = svc._reason
     assert (
