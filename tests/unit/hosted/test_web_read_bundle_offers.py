@@ -123,7 +123,7 @@ def _modules():
             sys.modules.get(cohost) or _load(cohost, d / "cohost.py"))  # fmt: skip
 
 
-def _world(tmp_path, mode="first", chain=None, small="0.50", siwx="on", **env):
+def _world(tmp_path, mode="first", chain=None, small="0.50", siwx="on", order=(), **env):
     bg, cohost = _modules()
     chain = chain or Chain()
     hosted_settings = bg.Settings.from_env({
@@ -144,7 +144,7 @@ def _world(tmp_path, mode="first", chain=None, small="0.50", siwx="on", **env):
     credits = cohost.read_credits_from_env(hosted, hosted_settings, {"READ_CREDITS": "1"})
     settings = svc.Settings(pay_to=READ, resource_url="http://testserver/read/v1/page",
                             data_dir=tmp_path / "read", mount_prefix="/read", operator_token="op",
-                            siwx_credits=siwx, bundle_offers=mode,
+                            siwx_credits=siwx, bundle_offers=mode, bundle_order=order,
                             commerce_events=True)  # fmt: skip
 
     async def dns(host, port):
@@ -885,6 +885,123 @@ def test_starter_bundles_must_be_smaller_whole_cents_largest_first(tmp_path, bad
         _world(tmp_path, BG_X402_STARTER_BUNDLES_USD=bad)
 
 
+ORDER = ("0.01", "0.10", "1.00", "0.50")
+PENNY = {"BG_X402_STARTER_BUNDLES_USD": "0.10,0.01", "order": ORDER}
+
+
+def test_the_operator_can_offer_the_bundles_in_another_order(tmp_path):
+    async def go():
+        w = _world(tmp_path, **PENNY)
+        usual = [10_000, 100_000, 1_000_000, 500_000, 2_000]
+        largest = [1_000_000, 500_000, 100_000, 10_000, 2_000]
+
+        def buyer(n, **headers):
+            b = Buyer(w, ip=f"203.0.113.{n}")
+            b.headers |= {k.replace("_", "-"): v for k, v in headers.items()}
+            return b
+
+        first = await buyer(1).ask({"url": URL})
+        assert _amounts(first) == usual and len(first.headers["payment-required"]) < 8_000
+        assert [t["price_usd"] for t in first.json()["offers"]["bundles"]] == list(ORDER)
+        # nothing above a stated limit, in the same order
+        for n, (limit, offered) in enumerate((("0.60", [10_000, 100_000, 500_000, 2_000]),
+                                              ("0.05", [10_000, 2_000]),
+                                              ("0.005", [2_000]))):  # fmt: skip
+            r = await buyer(10 + n, x_inferrail_max_usd=limit).ask({"url": URL})
+            assert _amounts(r) == offered
+        # a client that asks to prepay still gets the largest its limit allows, every time
+        big = buyer(20, x_inferrail_offers="bundle")
+        for _ in range(2):
+            r = await big.ask({"url": URL})
+            assert _amounts(r) == largest
+            assert [t["price_usd"] for t in r.json()["offers"]["bundles"]][0] == "1.00"
+        big.headers["x-inferrail-max-usd"] = "0.60"
+        assert _amounts(await big.ask({"url": URL})) == [500_000, 100_000, 10_000, 2_000]
+        # a price check, a client that asked for the page price: as before
+        assert _amounts(await buyer(30).ask({})) == [2_000, *largest[:-1]]
+        assert _amounts(await buyer(31, x_inferrail_offers="page").ask({"url": URL})) == [2_000]
+
+    run(go())
+
+
+def test_a_small_bundle_first_is_used_up_then_bought_again(tmp_path):
+    async def go():
+        w = _world(tmp_path, **PENNY)
+        b = Buyer(w)
+        for i in range(11):
+            assert (await b.get(f"{URL}{i}")).status_code == 200
+        assert b.spent() == [10_000] * 3 and w.balance(b) == 8  # 5 + 5 + 1 pages
+        assert w.ledger.pending() == []
+
+    run(go())
+
+
+def test_pages_read_at_the_same_time_share_small_bundles_and_never_pay_twice(tmp_path):
+    async def go():
+        w = _world(tmp_path, **PENNY)
+        b = Buyer(w)
+        first = await b.ask({"url": URL})
+        bodies = [{"url": f"{URL}{i}"} for i in range(10)]
+        signed = [b.sign(first) for _ in bodies]
+        got = await asyncio.gather(*(b.ask(x, h) for x, h in zip(bodies, signed, strict=True)))
+        assert [r.status_code for r in got] == [200] * 10
+        assert b.spent() == [10_000] * 2 and w.balance(b) == 0  # ten pages, two bundles
+        # none of those signatures can pay again
+        await asyncio.gather(*(b.ask({"url": f"{URL}x{i}"}, h) for i, h in enumerate(signed)))
+        assert b.spent() == [10_000] * 2 and w.ledger.pending() == []
+
+    run(go())
+
+
+def test_another_order_keeps_a_short_wallet_and_an_unwilling_client_safe(tmp_path):
+    async def go():
+        w = _world(tmp_path, **PENNY)
+        poor = Buyer(w, usd=0.005, ip="203.0.113.1")
+        assert (await poor.get()).status_code == 402 and poor.spent() == []
+        assert (await poor.get()).status_code == 200 and poor.spent() == [2_000]
+        no = Buyer(w, ip="203.0.113.2")
+        await no.ask({"url": URL})  # a bundle led and wasn't taken: the page price leads next
+        assert _amounts(await no.ask({"url": URL}))[0] == 2_000
+        # asked for a bundle, too short for $1: refused, uncharged, then the largest it can pay
+        asks = Buyer(w, usd=0.2, ip="203.0.113.3")
+        asks.headers["x-inferrail-offers"] = "bundle"
+        r = await asks.get()
+        assert r.status_code == 402 and asks.spent() == [] and _amounts(r)[0] == 100_000
+
+    run(go())
+
+
+@pytest.mark.parametrize("bad", [
+    ("0.01",), ("0.01", "0.10", "1.00", "0.40"), ("0.01", "0.01", "1.00", "0.50"),
+    (*ORDER, "0.01"), ("x",) * 4, ("sNaN",) * 4,
+])  # fmt: skip
+def test_an_order_that_misses_a_bundle_is_ignored(tmp_path, bad):
+    async def go():
+        w = _world(tmp_path, **{**PENNY, "order": bad})
+        offered = _amounts(await Buyer(w).ask({"url": URL}))
+        assert offered == [1_000_000, 500_000, 100_000, 10_000, 2_000]
+
+    run(go())
+
+
+@pytest.mark.parametrize(("mode", "shown"), [("first", list(ORDER)),
+                                             ("listed", ["1.00", "0.50", "0.10", "0.01"])])
+def test_the_statistics_show_the_order_in_use(tmp_path, mode, shown):
+    async def go():
+        w = _world(tmp_path, mode, **PENNY)
+        assert (await w.stats())["bundle_offers"]["order"] == shown
+        offered = _amounts(await Buyer(w).ask({"url": URL}))
+        bundles = [n for n in offered if n != 2_000]
+        assert bundles == [int(float(p) * 1e6) for p in shown]
+
+    run(go())
+
+
+def test_the_order_is_read_from_its_setting():
+    read = svc.bundle_offers.order_from_env
+    assert read("0.01, 0.10,1.00,0.50") == ORDER and read(None) == read("") == ()
+
+
 def test_a_payment_with_bundles_off_keeps_no_offer_detail(tmp_path):
     async def go():
         w = _world(tmp_path, "off")
@@ -1094,6 +1211,17 @@ def test_preflight_checks_the_offers_this_deploy_would_serve(tmp_path, monkeypat
         broken = {**env, "READ_SIWX_CREDITS": "off", "READ_BUNDLE_OFFERS": mode}
         (problem,) = preflight.check_read_bundle_offers(cohost, settings, broken)
         assert "is not running" in problem
+    # Another order: said in words, and one that misses a bundle stops the deploy.
+    ordered = {**env, "READ_BUNDLE_ORDER": "0.50,1.00"}
+    assert preflight.check_read_bundle_offers(cohost, settings, ordered) == []
+    assert "is offered $0.5, $1, $0.002" in capsys.readouterr().out
+    listed = {**ordered, "READ_BUNDLE_OFFERS": "listed"}  # the order is for `first` only
+    assert preflight.check_read_bundle_offers(cohost, settings, listed) == []
+    assert "is offered $0.002, $1, $0.5" in capsys.readouterr().out
+    (problem,) = preflight.check_read_bundle_offers(
+        cohost, settings, {**env, "READ_BUNDLE_ORDER": "0.50"}
+    )
+    assert "READ_BUNDLE_ORDER must name each bundle" in problem
     paused = dataclasses.replace(settings, creation_enabled=False)
     assert preflight.check_read_bundle_offers(cohost, paused, env) == []
     assert "sales are paused" in capsys.readouterr().out
