@@ -1188,3 +1188,34 @@ def test_firecrawl_formats_we_dont_serve_are_refused_and_never_charged(tmp_path,
     r = c.post("/v1/page", json=body, headers={"PAYMENT-SIGNATURE": signed.header})
     assert r.status_code == 422, r.text
     assert "formats" in r.text and not fac.calls_to("settle")  # verified at most, never settled
+
+
+def test_a_retry_in_the_other_shape_is_a_new_read_never_the_wrong_shape(tmp_path):
+    fac = FakeFacilitator()
+    c, _ = _recovering_client(tmp_path, fac)
+    buyer = Account.create()
+    plain, _ = _buy(c, {"url": "https://news.test/a", "request_id": "j-1"}, buyer)
+    fc, _ = _buy(c, {"url": "https://news.test/a", "request_id": "j-1", "formats": ["markdown"]},
+                 buyer)  # fmt: skip
+    assert "content_markdown" in plain.json() and fc.json()["success"] is True
+    assert "x-inferrail-recovered" not in fc.headers and len(fac.calls_to("settle")) == 2
+
+
+def test_a_get_can_ask_for_firecrawls_shape(tmp_path):
+    settings = svc.Settings(pay_to=PAY_TO, resource_url="http://testserver/v1/page",
+                            data_dir=tmp_path, allow_get=True)  # fmt: skip
+    site = {"news.test/robots.txt": ROBOTS_OK,
+            "news.test/a": httpx.Response(200, text=ARTICLE, headers=HTML)}  # fmt: skip
+    reader = fetch.Fetcher(settings.user_agent, transport=_site(site), resolve=_public_dns)
+    c = TestClient(svc.create_app(settings, facilitator=FakeFacilitator(), fetcher=reader))
+    q = {"url": "https://news.test/a", "formats": "markdown"}
+    signed = sign_payment(decode_payment_required(c.get("/v1/page", params=q)))
+    r = c.get("/v1/page", params=q, headers={"PAYMENT-SIGNATURE": signed.header})
+    assert r.status_code == 200, r.text
+    assert "# Paying per call" in r.json()["data"]["markdown"]
+
+
+def test_formats_never_reaches_the_published_or_echoed_schema(tmp_path):
+    assert "formats" not in svc.PageRequest.model_json_schema()["properties"]
+    c = _client(tmp_path, {}, FakeFacilitator())
+    assert '"formats": ["markdown"]' in c.get("/llms.txt").text

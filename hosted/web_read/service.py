@@ -44,7 +44,8 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field, WithJsonSchema
+from pydantic import BaseModel, Field, WithJsonSchema, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 HERE = Path(__file__).resolve().parent
 MAINNET, TESTNET = "eip155:8453", "eip155:84532"
@@ -146,15 +147,21 @@ class PageRequest(BaseModel):
         description="Your id, echoed back. Retrying with the same url and request_id within the "
         "recovery window returns the paid page without a second charge.",
     )
-    # Firecrawl's scrape field. With ["markdown"] the page comes back in Firecrawl's shape
-    # ({"success": true, "data": {"markdown", "metadata"}}) so code written for it reads it as is.
-    # Left out, the response is unchanged. Other Firecrawl formats are refused before any offer.
-    formats: Annotated[
-        list[Literal["markdown"]] | None,
-        WithJsonSchema({"type": "array", "items": {"type": "string", "enum": ["markdown"]},
-                        "maxItems": 1}),
-    ] = Field(None, max_length=1, description='["markdown"] returns Firecrawl\'s response shape: '
-              "data.markdown and data.metadata.")  # fmt: skip
+    # Firecrawl's scrape field. With ["markdown"] the page comes back in Firecrawl's response
+    # shape ({"success": true, "data": {"markdown", "metadata"}}), so code that reads Firecrawl's
+    # response reads ours. Left out, the response is unchanged. Any other format fails validation
+    # when the paid request arrives, before delivery, so it is never settled (the unpaid probe still
+    # gets the offer, as every probe does). A GET may send formats=markdown. Documented in the
+    # guide (llms.txt), not the schema (below).
+    # Kept out of the published schema: the offer's Bazaar schema is echoed to the facilitator and
+    # pinned to the one that settled sales (test_x402_verify_request), so it must not change.
+    formats: SkipJsonSchema[list[Literal["markdown"]] | None] = Field(None, max_length=1)
+
+    @field_validator("formats", mode="before")
+    @classmethod
+    def _one_format_from_a_query(cls, value: Any) -> Any:
+        """A GET's query string carries formats=markdown as a plain string."""
+        return [value] if isinstance(value, str) else value
 
 
 def firecrawl_shape(row: dict[str, Any]) -> dict[str, Any]:
@@ -1316,6 +1323,9 @@ def _page_guide(settings: Settings) -> str:
         "description, canonical_url, authors, published_at, modified_at (ISO 8601 as the page "
         "wrote it), language, site_name, image and type, each exactly as the page declares it "
         "and null (authors: []) when it doesn't.\n"
+        'Firecrawl\'s response shape: add "formats": ["markdown"] (GET: &formats=markdown) and '
+        "read data.markdown and data.metadata (title, description, language, sourceURL, url, "
+        "statusCode); same price and receipt.\n"
         f"Lost the response? Send the same url and request_id again from the same wallet "
         f"within {settings.recovery_s // 60} minutes: you get the paid page back and the new "
         "signature is not settled (no second charge).\n"
@@ -1493,7 +1503,9 @@ def page_task(reader: Any) -> Task:
         input_example={"url": "https://example.com/"},
         output_example=example,
         output_schema=OUTPUT_SCHEMA,
-        idem=lambda body: _idem(body.url, body.request_id),
+        # A retry in the other response shape is a different request, so it never recovers a page
+        # stored in the wrong shape; without formats the identity is exactly what it always was.
+        idem=lambda body: _idem(body.url, body.request_id) + ("|firecrawl" if body.formats else ""),
         deliver=deliver,
         preflight=preflight,
         ledger_fields=lambda row: (
