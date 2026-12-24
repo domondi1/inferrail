@@ -39,12 +39,13 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field, WithJsonSchema
+from pydantic import BaseModel, Field, WithJsonSchema, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 HERE = Path(__file__).resolve().parent
 MAINNET, TESTNET = "eip155:8453", "eip155:84532"
@@ -146,6 +147,36 @@ class PageRequest(BaseModel):
         description="Your id, echoed back. Retrying with the same url and request_id within the "
         "recovery window returns the paid page without a second charge.",
     )
+    # Firecrawl's scrape field. With ["markdown"] the page comes back in Firecrawl's response
+    # shape ({"success": true, "data": {"markdown", "metadata"}}), so code that reads Firecrawl's
+    # response reads ours. Left out, the response is unchanged. Any other format fails validation
+    # when the paid request arrives, before delivery, so it is never settled (the unpaid probe still
+    # gets the offer, as every probe does). A GET may send formats=markdown. Documented in the
+    # guide (llms.txt), not the schema (below).
+    # Kept out of the published schema: the offer's Bazaar schema is echoed to the facilitator and
+    # pinned to the one that settled sales (test_x402_verify_request), so it must not change.
+    formats: SkipJsonSchema[list[Literal["markdown"]] | None] = Field(None, max_length=1)
+
+    @field_validator("formats", mode="before")
+    @classmethod
+    def _one_format_from_a_query(cls, value: Any) -> Any:
+        """A GET's query string carries formats=markdown as a plain string."""
+        return [value] if isinstance(value, str) else value
+
+
+def firecrawl_shape(row: dict[str, Any]) -> dict[str, Any]:
+    """The delivered page in Firecrawl's scrape shape. Every other field stays at the top level
+    (receipt, hash, word count, the ledger's fields); only content_markdown moves to
+    data.markdown, so the page isn't sent twice. Metadata keeps ours and adds Firecrawl's names."""
+    out = {k: v for k, v in row.items() if k != "content_markdown"}
+    ours = row.get("metadata") or {}
+    authors = ours.get("authors") or []
+    meta = {**ours, "title": row.get("title", ""), "description": ours.get("description"),
+            "language": ours.get("language"), "sourceURL": row["url"], "url": row["final_url"],
+            "statusCode": 200, "ogImage": ours.get("image"), "ogSiteName": ours.get("site_name"),
+            "publishedTime": ours.get("published_at"), "modifiedTime": ours.get("modified_at"),
+            "author": ", ".join(authors) if authors else None}  # fmt: skip
+    return {"success": True, "data": {"markdown": row["content_markdown"], "metadata": meta}, **out}
 
 
 @dataclass(frozen=True)
@@ -1292,7 +1323,10 @@ def _page_guide(settings: Settings) -> str:
         "description, canonical_url, authors, published_at, modified_at (ISO 8601 as the page "
         "wrote it), language, site_name, image and type, each exactly as the page declares it "
         "and null (authors: []) when it doesn't.\n"
-        f"Lost the response? Send the same url and request_id again from the same wallet "
+        'Firecrawl\'s response shape: add "formats": ["markdown"] (GET: &formats=markdown) and '
+        "read data.markdown and data.metadata (title, description, language, sourceURL, url, "
+        "statusCode); same price and receipt.\n"
+        f"Lost the response? Send the same url, request_id and formats again from the same wallet "
         f"within {settings.recovery_s // 60} minutes: you get the paid page back and the new "
         "signature is not settled (no second charge).\n"
         + (
@@ -1409,7 +1443,10 @@ def page_task(reader: Any) -> Task:
 
     async def deliver(body: Any, event: Callable[[str, str], None]) -> tuple[int, dict[str, Any]]:
         """Fetch and convert the page: (200, row) or (422/502/504, error). Payment-agnostic."""
-        return await read_page(reader, body.url, event)
+        status, row = await read_page(reader, body.url, event)
+        if status == 200 and getattr(body, "formats", None):
+            row = firecrawl_shape(row)
+        return status, row
 
     async def preflight(body: Any) -> tuple[int, dict[str, Any]] | None:
         check = getattr(reader, "preflight", None)
@@ -1466,7 +1503,9 @@ def page_task(reader: Any) -> Task:
         input_example={"url": "https://example.com/"},
         output_example=example,
         output_schema=OUTPUT_SCHEMA,
-        idem=lambda body: _idem(body.url, body.request_id),
+        # A retry in the other response shape is a different request, so it never recovers a page
+        # stored in the wrong shape; without formats the identity is exactly what it always was.
+        idem=lambda body: _idem(body.url, body.request_id) + ("|firecrawl" if body.formats else ""),
         deliver=deliver,
         preflight=preflight,
         ledger_fields=lambda row: (

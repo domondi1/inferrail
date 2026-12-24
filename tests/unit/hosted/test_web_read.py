@@ -1138,3 +1138,84 @@ def test_a_signed_payment_skips_preflight_so_the_attempt_is_accounted(tmp_path):
                headers={"PAYMENT-SIGNATURE": signed.header})  # fmt: skip
     assert r.status_code == 422 and "preflight" not in r.json()
     assert fac.calls_to("settle") == []
+
+
+def test_firecrawl_formats_return_firecrawls_shape_and_the_default_is_unchanged(tmp_path):
+    site = {"news.test/robots.txt": ROBOTS_OK,
+            "news.test/a": httpx.Response(200, text=ARTICLE, headers=HTML)}  # fmt: skip
+    fac = FakeFacilitator()
+    c = _client(tmp_path, site, fac)
+    plain = _paid(c, "https://news.test/a").json()
+    assert "success" not in plain and "data" not in plain and "content_markdown" in plain
+    # Code written for Firecrawl sends its own fields; ours ignores the ones it doesn't use.
+    body = {"url": "https://news.test/a", "formats": ["markdown"], "onlyMainContent": True,
+            "request_id": "fc-1"}  # fmt: skip
+    unpaid = c.post("/v1/page", json=body)
+    assert unpaid.status_code == 402
+    signed = sign_payment(decode_payment_required(unpaid))
+    r = c.post("/v1/page", json=body, headers={"PAYMENT-SIGNATURE": signed.header})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["success"] is True and "# Paying per call" in out["data"]["markdown"]
+    meta = out["data"]["metadata"]
+    assert meta["title"] == "Agent payments" and meta["statusCode"] == 200
+    assert meta["sourceURL"] == "https://news.test/a" and meta["url"] == "https://news.test/a"
+    assert "content_markdown" not in out  # the page is not sent twice
+    assert out["receipt"]["price_usd"] == "0.002"
+    assert out["content_sha256"] == plain["content_sha256"]
+    assert len(fac.calls_to("settle")) == 2
+
+
+def test_a_firecrawl_retry_recovers_the_same_shape_without_paying_again(tmp_path):
+    fac = FakeFacilitator()
+    c, _ = _recovering_client(tmp_path, fac)
+    buyer = Account.create()
+    body = {"url": "https://news.test/a", "request_id": "fc-7", "formats": ["markdown"]}
+    first, _ = _buy(c, body, buyer)
+    assert first.status_code == 200 and first.json()["success"] is True
+    retry, _ = _buy(c, body, buyer)
+    assert retry.status_code == 200 and retry.headers["x-inferrail-recovered"] == "1"
+    assert retry.json()["data"]["markdown"] == first.json()["data"]["markdown"]
+    assert len(fac.calls_to("settle")) == 1
+
+
+@pytest.mark.parametrize("formats", [["html"], ["markdown", "html"], ["screenshot"]])
+def test_firecrawl_formats_we_dont_serve_are_refused_and_never_charged(tmp_path, formats):
+    fac = FakeFacilitator()
+    c = _client(tmp_path, {}, fac)
+    body = {"url": "https://news.test/a", "formats": formats}
+    signed = sign_payment(decode_payment_required(c.post("/v1/page", json=body)))
+    r = c.post("/v1/page", json=body, headers={"PAYMENT-SIGNATURE": signed.header})
+    assert r.status_code == 422, r.text
+    assert "formats" in r.text and not fac.calls_to("settle")  # verified at most, never settled
+
+
+def test_a_retry_in_the_other_shape_is_a_new_read_never_the_wrong_shape(tmp_path):
+    fac = FakeFacilitator()
+    c, _ = _recovering_client(tmp_path, fac)
+    buyer = Account.create()
+    plain, _ = _buy(c, {"url": "https://news.test/a", "request_id": "j-1"}, buyer)
+    fc, _ = _buy(c, {"url": "https://news.test/a", "request_id": "j-1", "formats": ["markdown"]},
+                 buyer)  # fmt: skip
+    assert "content_markdown" in plain.json() and fc.json()["success"] is True
+    assert "x-inferrail-recovered" not in fc.headers and len(fac.calls_to("settle")) == 2
+
+
+def test_a_get_can_ask_for_firecrawls_shape(tmp_path):
+    settings = svc.Settings(pay_to=PAY_TO, resource_url="http://testserver/v1/page",
+                            data_dir=tmp_path, allow_get=True)  # fmt: skip
+    site = {"news.test/robots.txt": ROBOTS_OK,
+            "news.test/a": httpx.Response(200, text=ARTICLE, headers=HTML)}  # fmt: skip
+    reader = fetch.Fetcher(settings.user_agent, transport=_site(site), resolve=_public_dns)
+    c = TestClient(svc.create_app(settings, facilitator=FakeFacilitator(), fetcher=reader))
+    q = {"url": "https://news.test/a", "formats": "markdown"}
+    signed = sign_payment(decode_payment_required(c.get("/v1/page", params=q)))
+    r = c.get("/v1/page", params=q, headers={"PAYMENT-SIGNATURE": signed.header})
+    assert r.status_code == 200, r.text
+    assert "# Paying per call" in r.json()["data"]["markdown"]
+
+
+def test_formats_never_reaches_the_published_or_echoed_schema(tmp_path):
+    assert "formats" not in svc.PageRequest.model_json_schema()["properties"]
+    c = _client(tmp_path, {}, FakeFacilitator())
+    assert '"formats": ["markdown"]' in c.get("/llms.txt").text
