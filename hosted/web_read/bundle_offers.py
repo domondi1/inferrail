@@ -68,6 +68,10 @@ What holds in every mode but `off`:
 Counts only (no wallet, URL or client), in Web Read's events: `bundle_offer` (what a 402 showed),
 `bundle` (selected, settled, refused, served from held credits) and `bundle_fallback` (why a
 per-page payment was made while bundles are on sale).
+
+Each per-page payment's own event (`payment_attempt` in commerce events) also keeps what its client
+was shown last, whether the limit it stated covers a bundle, and the fallback reason, so a single
+purchase can be explained and not only a day's counts. Codes only: no address, header or page.
 """
 
 from __future__ import annotations
@@ -414,6 +418,7 @@ class BundleOffers:
             shown = self._within("listed", limit)
         elif probe:
             shown = self._within("listed:probe", limit)
+            self.clients.client(headers, host).last = shown  # it may pay from this answer
         else:
             client = self.clients.client(headers, host)
             seen = client
@@ -487,6 +492,8 @@ class BundleOffers:
         if last in LED:
             return "client_limit_or_choice"  # a bundle led and it signed the page offer
         return {
+            "": "no_offer_seen",  # it signed without asking first, or asked as another client
+            "listed:probe": "price_check_named_no_page",
             "listed:own_limit": "client_limit_below_smallest_bundle",
             "listed:already_shown": "bundle_not_taken_earlier",
             "listed:already_refused": "bundle_payment_refused_earlier",
@@ -496,6 +503,19 @@ class BundleOffers:
             "listed:wallet_short": "balance_below_smallest_bundle",
             "listed:has_credits": "other_wallet_or_credits_just_used_up",
         }.get(last.replace("page:", "listed:", 1), "unknown")
+
+    def evidence(self, headers: Any, host: str, wallet: str | None = None) -> dict[str, str]:
+        """What led to a per-page payment, kept with that purchase: codes only, no address,
+        header, amount the client stated or page."""
+        shown = (self.clients.wallet(wallet).last if wallet else "") or self.clients.client(
+            headers, host
+        ).last
+        limit = own_limit(headers)
+        covers = "none stated" if limit is None else "less than any bundle"
+        if limit is not None and (fits := [t for t in self.tiers if limit >= t.atomic]):
+            covers = f"covers ${fits[0].price_usd}"
+        return {"offers_shown": shown or "none seen", "client_limit": covers,
+                "bundle_fallback": self.fallback_reason(headers, host, wallet)}  # fmt: skip
 
     def tier_of(self, payload: Any) -> Any:
         """The bundle this payment names (by receiving address and amount), or None."""
