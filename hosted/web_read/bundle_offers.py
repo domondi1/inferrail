@@ -64,6 +64,9 @@ What holds in every mode but `off`:
   `x-inferrail-offers: page`, or for the bundles first every time with `x-inferrail-offers: bundle`.
 - A client may say the most it may pay at once, `x-inferrail-max-usd: 0.60`. It is offered nothing
   above that, so a wallet that holds more than its owner allows still finds the bundle it may buy.
+- With starter bundles on sale (`BG_X402_STARTER_BUNDLES_USD`, default none) they follow the larger
+  ones and still come before the page. A client that takes the first offer its own limit allows
+  buys the largest bundle within that limit, however small the limit is, on its first try.
 
 Counts only (no wallet, URL or client), in Web Read's events: `bundle_offer` (what a 402 showed),
 `bundle` (selected, settled, refused, served from held credits) and `bundle_fallback` (why a
@@ -93,7 +96,11 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 MODES = ("off", "redeem", "listed", "first")
-LED = ("first", "smaller", "capped")  # menus with a bundle in front
+MAX_TIERS = 4  # the largest, the smaller one and up to two starters
+# Menus with a bundle in front. `smaller` and `capped` start at the second largest bundle,
+# `smaller2` and `capped2` at the one after it, and so on.
+LED = ("first", "smaller", "capped",
+       *(f"{m}{i}" for m in ("smaller", "capped") for i in range(2, MAX_TIERS)))  # fmt: skip
 BACKOFF_S = (3600, 86_400)  # after the 1st, 2nd... lead in a row that wasn't taken
 TECHNICAL_BACKOFF_S = (3600, 86_400, 7 * 86_400)  # the wallet can't use a bundle at all
 SHORT_BACKOFF_S = 900  # several wallets behind one client, or a refusal that was ours or passing
@@ -103,6 +110,16 @@ BALANCE_WAIT_S = 0.8  # a sign-in never waits longer than this for its wallet's 
 MAX_BALANCE_LOOKUPS = 4  # at once; one more is skipped, not queued
 MAX_CLIENTS = 50_000
 OPEN_CACHE_S = 5.0  # how long "bundles can be sold now" is reused by unpaid price checks
+
+
+def menu_at(kind: str, i: int) -> str:
+    """The menu (`smaller` or `capped`) that starts at bundle `i`, the largest being 0."""
+    return "first" if i == 0 else kind if i == 1 else f"{kind}{i}"
+
+
+def starts_at(menu: str) -> int:
+    """The bundle a menu starts at, the largest being 0."""
+    return int(menu[-1]) if menu[-1:].isdigit() else int(menu in ("smaller", "capped"))
 
 
 def mode_from_env(value: str | None) -> str:
@@ -334,7 +351,7 @@ class BundleOffers:
     async def refused(
         self, headers: Any, host: str, tier: Any, payer: str | None, reason: str
     ) -> str:
-        """A bundle payment wasn't taken: what is offered next, `smaller` or `page`."""
+        """A bundle payment wasn't taken: what is offered next, a smaller bundle or `page`."""
         menu = await self.after_refusal(tier, payer, reason)
         cause, funds = refusal_cause(reason), None
         if cause == "funds":  # when its balance can't be read, any later reading is news
@@ -343,7 +360,7 @@ class BundleOffers:
         known = [self.clients.client(headers, host)]
         if payer:
             known = [self.clients.signed(headers, host, payer), self.clients.wallet(payer)]
-        state = "smaller" if menu == "smaller" else "refused"
+        state = menu if menu in LED else "refused"
         for seen in known:
             self.clients.refused(seen, state, cause, self._stated(own_limit(headers)), funds)
         return menu
@@ -367,20 +384,23 @@ class BundleOffers:
         return not seen.cause and not short and limit > max(0, seen.limit)
 
     def _lead(self, balance: int | None) -> str:
-        if balance is None or balance >= self.tiers[0].atomic:
-            return "first"
-        if len(self.tiers) > 1 and balance >= self.tiers[1].atomic:
-            return "smaller"
-        return "listed:wallet_short"
+        i = 0 if balance is None else self._largest_within(balance)
+        return "listed:wallet_short" if i is None else menu_at("smaller", i)
+
+    def _largest_within(self, atomic: int) -> int | None:
+        return next((i for i, t in enumerate(self.tiers) if atomic >= t.atomic), None)
 
     def _within(self, shown: str, limit: int | None) -> str:
         """`shown`, without any offer above the client's own limit."""
         if limit is None or limit >= self.tiers[0].atomic or shown.startswith("page"):
             return shown
-        if len(self.tiers) < 2 or limit < self.tiers[1].atomic:
+        i = self._largest_within(limit)
+        if i is None:
             return "page:own_limit"
         # A wallet too short for this bundle, or one that just passed it up, gets the page price.
-        return "capped" if shown in ("first", "smaller") else shown.replace("listed", "page", 1)
+        if shown not in LED:
+            return shown.replace("listed", "page", 1)
+        return menu_at("capped", max(i, starts_at(shown)))
 
     def choosing(self, headers: Any) -> bool:
         """Whether this ask's offers depend on who is asking (else no balance is needed)."""
@@ -440,8 +460,8 @@ class BundleOffers:
             if (not wallet and client.bought_by and not client.shared
                     and self.has_credits(client.bought_by)):  # fmt: skip
                 shown = "listed:has_credits"
-            elif state == "smaller":
-                shown = "smaller"
+            elif state in LED:
+                shown = state
             elif state:
                 why = f"_{seen.cause}" if state == "refused" and seen.cause != "other" else ""
                 shown = f"listed:already_{state}{why}"
@@ -456,23 +476,26 @@ class BundleOffers:
 
     def in_order(self, menu: str) -> tuple[list[Any], list[Any]]:
         """(bundles before the page offer, bundles after it) for a menu."""
-        if menu == "first":
-            return list(self.tiers), []
-        if menu == "smaller":
-            return list(self.tiers[1:]), [self.tiers[0]]
-        if menu == "capped":
-            return list(self.tiers[1:]), []
-        return [], list(self.tiers)
+        if menu not in LED:
+            return [], list(self.tiers)
+        i = starts_at(menu)
+        return list(self.tiers[i:]), [] if menu.startswith("capped") else list(self.tiers[:i])
+
+    def menus(self) -> list[str]:
+        """Every menu a 402 can carry with the bundles on sale."""
+        later = range(1, len(self.tiers))
+        return ["first", "listed", *(menu_at(m, i) for m in ("smaller", "capped") for i in later)]
 
     async def after_refusal(self, tier: Any, payer: str | None, reason: str) -> str:
-        """`smaller` when the payer was short of funds for the largest bundle and its balance
-        covers the next one, else `page`."""
+        """`smaller` (or the menu that starts further down) when the payer was short of funds for
+        this bundle and its balance covers a smaller one, else `page`."""
         if self.mode != "first" or not payer or refusal_cause(reason) != "funds":
             return "page"
-        if tier is not self.tiers[0] or len(self.tiers) < 2:
+        if tier is self.tiers[-1]:
             return "page"
         balance = await self.balance(payer, fresh=True)
-        return "smaller" if balance is not None and balance >= self.tiers[1].atomic else "page"
+        i = None if balance is None else self._largest_within(balance)
+        return "page" if i is None or i <= self.tiers.index(tier) else menu_at("smaller", i)
 
     def fallback_reason(self, headers: Any, host: str, wallet: str | None = None) -> str:
         """Why a per-page payment was made while bundles are on sale, as far as we can see it."""
@@ -595,7 +618,7 @@ def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> 
         "bundles": [
             {"price_usd": t.price_usd, "credits": t.total, "pages": t.total // per_page,
              "bonus_credits": t.bonus}
-            for t in (offers.tiers[1:] if shown == "capped" else offers.tiers)
+            for t in offers.tiers[starts_at(shown) if shown.startswith("capped") else 0 :]
         ],
         "then": "Credits belong to the paying wallet and don't expire; unused credits aren't "
         "refunded. Later requests here from the same wallet use them: sign any x402 offer as "
