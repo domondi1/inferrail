@@ -834,6 +834,36 @@ def test_an_undecodable_payment_signature_is_explained_and_named(tmp_path):
     assert ok.status_code == 200  # a valid signature is unaffected
 
 
+def test_an_x402_v1_payload_gets_the_offer_and_the_reason_not_a_500(tmp_path):
+    # x402 2.22.0 decodes a v1 payload in PAYMENT-SIGNATURE, then fails with a 500 while matching
+    # it. The buyer gets the offer instead, is told why, and nothing is charged.
+    import base64
+    import json
+
+    fac = FakeFacilitator()
+    c, _ = _recovering_client(tmp_path, fac)
+    secret = "0x" + "ab" * 65  # a fake signature that must not reach the response or the log
+    v1 = {"x402Version": 1, "scheme": "exact", "network": "base",
+          "payload": {"signature": secret, "authorization": {
+              "from": "0x1", "to": "0x2", "value": "2000", "validAfter": "0",
+              "validBefore": "9999999999", "nonce": "0x00"}}}  # fmt: skip
+    header = base64.b64encode(json.dumps(v1).encode()).decode()
+    body = {"url": "https://news.test/a"}
+    r = c.post("/v1/page", json=body, headers={"PAYMENT-SIGNATURE": header})
+    assert r.status_code == 402
+    assert r.json()["error"] == "payment_version_unsupported" and r.json()["charged"] is False
+    assert "x402Version 2" in r.json()["detail"] and secret not in r.text
+    assert decode_payment_required(r)  # the offer is there to pay
+    assert _failed(c) == {"x402:payload_version_1": 1}
+    s = c.get("/v1/operator/stats", headers={"Authorization": "Bearer op-token"}).json()
+    assert s["funnel"]["payment_attempt"] >= 1 and s["funnel"]["payment_rejected"] >= 1
+    good = sign_payment(decode_payment_required(c.post("/v1/page", json=body)))
+    ok = c.post("/v1/page", json=body, headers={"PAYMENT-SIGNATURE": good.header})
+    assert ok.status_code == 200  # a v2 payment is unaffected
+    c.get("/", headers={"PAYMENT-SIGNATURE": header})  # not a page: counts as nothing
+    assert _failed(c) == {"x402:payload_version_1": 1}
+
+
 def test_reason_folding_is_bounded_and_payload_free():
     reason = svc._reason
     assert (
