@@ -593,7 +593,7 @@ def test_bad_secrets_forged_cookies_and_missing_csrf_are_refused(tmp_path):
     cross = c.post("/ops/login", data={"secret": SECRET, "csrf": token},
                    headers={"origin": "https://evil.test"}, follow_redirects=False)  # fmt: skip
     assert cross.status_code == 401
-    c.cookies.set("gm_session", "eyJleHAiOjk5OTk5OTk5OTl9.forged", domain="ops.test", path="/ops")
+    c.cookies.set(gmod.COOKIE, "eyJleHAiOjk5OTk5OTk5OTl9.forged", domain="ops.test", path="/ops")
     assert c.get("/ops/", follow_redirects=False).status_code == 303
 
 
@@ -634,9 +634,8 @@ def test_an_expired_session_is_refused_and_logout_needs_its_token(tmp_path):
     token = page.text.split('name="csrf" value="')[1].split('"')[0]
     out = c.post("/ops/logout", data={"csrf": token}, follow_redirects=False)
     assert out.status_code == 303
-    c2, store = _ops(tmp_path / "x")
-    auth = gmod.Auth(gmod.GodModeSettings(login_secret=SECRET, session_s=-1), store)
-    c2.cookies.set("gm_session", auth.issue(), domain="ops.test", path="/ops")
+    c2, _ = _ops(tmp_path / "x", idle_s=-1)
+    assert _login(c2).status_code == 303 and c2.cookies.get(gmod.COOKIE)
     assert c2.get("/ops/", follow_redirects=False).status_code == 303
 
 
