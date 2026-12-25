@@ -73,11 +73,11 @@ purchased credits retain their terms.
 
 ## Contracts by product
 
-- [Web Read implementation](../hosted/web_read/README.md) and [live contract](https://inferrail-cost-gateway.onrender.com/read/llms.txt)
+- [Web Read implementation](https://github.com/domondi1/inferrail/blob/main/hosted/web_read/README.md) and [live contract](https://inferrail-cost-gateway.onrender.com/read/llms.txt)
 - [Evidence checks](https://tryinferrail.com/checks/) and [production OpenAPI](https://inferrail-cost-gateway.onrender.com/openapi.json)
-- [Hosted implementation](../hosted/budget_gateway/README.md) and [live pricing](https://inferrail-cost-gateway.onrender.com/hosted/pricing)
-- [Paid tools](../packages/ai-sdk-tools/README.md), [read-only MCP](../inferrail-mcp/README.md)
-- [Public product change checklist](PUBLIC_SURFACES.md)
+- [Hosted implementation](https://github.com/domondi1/inferrail/blob/main/hosted/budget_gateway/README.md) and [live pricing](https://inferrail-cost-gateway.onrender.com/hosted/pricing)
+- [Paid tools](https://github.com/domondi1/inferrail/blob/main/packages/ai-sdk-tools/README.md), [read-only MCP](https://github.com/domondi1/inferrail/blob/main/inferrail-mcp/README.md)
+- [Public product change checklist](https://github.com/domondi1/inferrail/blob/main/docs/PUBLIC_SURFACES.md)
 
 ## Self-hosted inference gateway: detailed contract
 

@@ -3,7 +3,7 @@
 The exact output behind
 [`../inferrail-dashboard-demo.gif`](../inferrail-dashboard-demo.gif),
 recorded by
-[`scripts/render_dashboard_gif.py --capture`](../../../scripts/render_dashboard_gif.py).
+[`scripts/render_dashboard_gif.py --capture`](https://github.com/domondi1/inferrail/blob/main/scripts/render_dashboard_gif.py).
 
 What ran:
 

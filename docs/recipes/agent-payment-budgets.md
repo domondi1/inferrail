@@ -92,7 +92,7 @@ if (research.ok) await budgets.run(research.childRef, () => researchAgent(paidFe
 ```
 
 Code and tests:
-[examples/agent_economy/typescript](../../examples/agent_economy/typescript/)
+[examples/agent_economy/typescript](https://github.com/domondi1/inferrail/tree/main/examples/agent_economy/typescript)
 (also covers ElizaOS plugin-wallet).
 
 ## See the whole thing run
@@ -107,7 +107,7 @@ One job budget covers model calls and x402 purchases. A sub-agent gets a
 share, concurrent purchases can't pass it, and the over-budget ones are
 refused before anything is signed. Real x402 and EIP-3009 signatures; a
 simulated USDC chain. Details:
-[examples/agent_economy](../../examples/agent_economy/).
+[examples/agent_economy](https://github.com/domondi1/inferrail/tree/main/examples/agent_economy).
 
 Questions, or an agent you'd like to wire this into:
 [open an issue](https://github.com/domondi1/inferrail/issues).

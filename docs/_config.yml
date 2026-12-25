@@ -1,0 +1,32 @@
+# GitHub Pages settings for tryinferrail.com. Without these, the Markdown pages below take their
+# title suffix and description from the repository's name and "About" text.
+title: Inferrail
+description: >-
+  Evidence APIs for AI agents (web pages and PDFs as Markdown, package and domain checks), and an
+  open-source, self-hosted gateway for per-run inference budgets.
+exclude:
+  - CNAME  # Jekyll default, restated because this list replaces the defaults
+  - PUBLIC_SURFACES.md  # maintainer checklist; read it on GitHub
+defaults:
+  - scope: {path: comparison.md}
+    values: {description: "How Inferrail's self-hosted gateway records the cost of an AI request without storing the prompt or response, and how that differs from a logging setting."}
+  - scope: {path: integrations.md}
+    values: {description: "Use Inferrail's self-hosted budget gateway with OpenAI and Anthropic SDKs, LangChain, LangGraph, CrewAI, LlamaIndex and other agent frameworks."}
+  - scope: {path: self-hosting.md}
+    values: {description: "Run the open-source Inferrail gateway yourself: installation, configuration, receipts and operating notes."}
+  - scope: {path: PRODUCT.md}
+    values: {description: "What Inferrail does and does not do today: evidence APIs, hosted budgets and the self-hosted gateway."}
+  - scope: {path: recipes/agent-run-budget.md}
+    values: {description: "Give one AI agent run a dollar budget: calls the budget can't cover are refused before they reach the model provider."}
+  - scope: {path: recipes/concurrent-llm-budget-race.md}
+    values: {description: "Why per-run LLM budgets leak when calls run at the same time, and how reserving cost before each call prevents it."}
+  - scope: {path: recipes/crewai-run-budget.md}
+    values: {description: "Cap the model cost of one CrewAI crew run with a dollar budget enforced outside the crew."}
+  - scope: {path: recipes/langgraph-run-budget.md}
+    values: {description: "Limit the model cost of one LangGraph run in dollars, not only steps."}
+  - scope: {path: recipes/openai-agents-sdk-run-budget.md}
+    values: {description: "Put a dollar limit on one OpenAI Agents SDK run, enforced before the provider is called."}
+  - scope: {path: recipes/strands-agents-run-budget.md}
+    values: {description: "Put a dollar budget on one Strands Agents run, enforced before the provider is called."}
+  - scope: {path: recipes/vercel-ai-sdk-run-budget.md}
+    values: {description: "Put a dollar budget on one Vercel AI SDK agent run, enforced before the provider is called."}

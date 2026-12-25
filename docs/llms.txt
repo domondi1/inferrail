@@ -190,6 +190,7 @@ Do not put keys in URLs, source control, browser application code or analytics.
 - [Production commercial OpenAPI](https://inferrail-cost-gateway.onrender.com/openapi.json)
 - [Developer quickstart](https://tryinferrail.com/developers/)
 - [Human pricing](https://tryinferrail.com/pricing/)
+- [Cost per 1,000 pages, with other providers' list prices](https://tryinferrail.com/web-read/cost/)
 - [Dated public inventory and evidence](https://tryinferrail.com/product-catalog.json)
 - [Source](https://github.com/domondi1/inferrail)
 - [Labs](https://tryinferrail.com/labs/): AP recovery, testnet Work Economics/Economic Authority,

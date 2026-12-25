@@ -37,8 +37,8 @@ inferrail serve
 `inferrail.yaml` holds the **name** of the environment variable for each
 provider key (`api_key_env`), never the key itself. Full shape
 (providers, routes, telemetry, receipts, pricing overrides, budgets,
-usage beacon): [inferrail.example.yaml](../inferrail.example.yaml) and
-[config.schema.json](../config.schema.json).
+usage beacon): [inferrail.example.yaml](https://github.com/domondi1/inferrail/blob/main/inferrail.example.yaml) and
+[config.schema.json](https://github.com/domondi1/inferrail/blob/main/config.schema.json).
 
 ## Security defaults
 
@@ -49,10 +49,13 @@ usage beacon): [inferrail.example.yaml](../inferrail.example.yaml) and
   system.
 - Anyone who can reach an unauthenticated gateway can spend your
   provider credentials.
-- See [SECURITY.md](../SECURITY.md) for the full posture and how to
+- See [SECURITY.md](https://github.com/domondi1/inferrail/blob/main/SECURITY.md) for the full posture and how to
   report a vulnerability.
 
 ## Where records go
+
+Receipts never contain prompts or responses:
+[how Inferrail handles AI request data](comparison.md).
 
 | Record | Default location | Contains |
 |---|---|---|
@@ -88,7 +91,7 @@ here). The full receipt is in
 [demo-capture/receipt-priced.txt](assets/demo-capture/receipt-priced.txt). When a model has no price on
 file, `pricing` and `estimated_cost_usd` are `null`, and reports count
 that request as unknown cost instead of `$0`. Full field list:
-[receipts/schema.py](../src/inferrail/receipts/schema.py), or run
+[receipts/schema.py](https://github.com/domondi1/inferrail/blob/main/src/inferrail/receipts/schema.py), or run
 `inferrail verify-payload-free`.
 
 Set `receipts.sink: sqlite` for an indexed WAL-mode SQLite store
@@ -182,4 +185,4 @@ ruff check . && mypy && pytest
 ```
 
 `pytest` needs no API key or network access. See
-[CONTRIBUTING.md](../CONTRIBUTING.md).
+[CONTRIBUTING.md](https://github.com/domondi1/inferrail/blob/main/CONTRIBUTING.md).

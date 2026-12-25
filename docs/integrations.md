@@ -62,7 +62,7 @@ tool/function calling, structured outputs (`response_format`), and the
 other provider-valid fields listed in [PRODUCT.md](PRODUCT.md). Rejected
 with an error rather than silently dropped: `n != 1`, non-text content
 parts, fields whose cost the gateway can't account for, and any unknown
-field. See [examples/basic_chat_request.py](../examples/basic_chat_request.py).
+field. See [examples/basic_chat_request.py](https://github.com/domondi1/inferrail/blob/main/examples/basic_chat_request.py).
 
 ## Anthropic SDK
 
@@ -83,7 +83,7 @@ client.messages.create(
 ```
 
 Or `export ANTHROPIC_BASE_URL=http://127.0.0.1:8000`. See
-[examples/anthropic_messages_request.py](../examples/anthropic_messages_request.py).
+[examples/anthropic_messages_request.py](https://github.com/domondi1/inferrail/blob/main/examples/anthropic_messages_request.py).
 
 ### Claude Code
 
@@ -157,7 +157,7 @@ custom `base_url`, add prices under `pricing:` in `inferrail.yaml`.
 ## Framework configuration
 
 These are configuration examples. CI tests the OpenAI wire protocol these
-frameworks use ([test_agent_e2e.py](../tests/unit/test_agent_e2e.py)),
+frameworks use ([test_agent_e2e.py](https://github.com/domondi1/inferrail/blob/main/tests/unit/test_agent_e2e.py)),
 not the frameworks themselves.
 
 ```python
@@ -230,7 +230,7 @@ Save as `~/.config/goose/custom_providers/inferrail.json` and select the
 
 ZeroClaw's cost tracker is per process, so several ZeroClaw instances (on one
 machine or many) each spend up to their own limit. To give all of them one
-ceiling, point a `custom` provider at [Inferrail Hosted](../hosted/budget_gateway/README.md)
+ceiling, point a `custom` provider at [Inferrail Hosted](https://github.com/domondi1/inferrail/blob/main/hosted/budget_gateway/README.md)
 and send a shared run id and ceiling with `extra_headers`:
 
 ```toml
@@ -433,7 +433,7 @@ crawl4ai 0.9.4, scrapegraphai 2.3.0, prefect 3.8.7, atomic-agents 2.10.3.
 **Prefect tasks in several processes or on several workers (Inferrail Hosted).**
 A local gateway on each worker would give each one its own ledger, so a flow
 run fanned out across processes could spend the ceiling once per process. Point
-every task at [Inferrail Hosted](../hosted/budget_gateway/README.md) instead, so
+every task at [Inferrail Hosted](https://github.com/domondi1/inferrail/blob/main/hosted/budget_gateway/README.md) instead, so
 the flow run has one ceiling wherever its tasks run:
 
 ```python
@@ -483,7 +483,7 @@ Three ways to attach business context, all landing in the same
 
 - **HTTP header** (gateway): `X-Inferrail-Attribute-<Name>: <value>`, for
   example `X-Inferrail-Attribute-Task-Id: bug_9281`. These headers are
-  never forwarded to the provider ([attribution.py](../src/inferrail/gateway/attribution.py)).
+  never forwarded to the provider ([attribution.py](https://github.com/domondi1/inferrail/blob/main/src/inferrail/gateway/attribution.py)).
 - **CLI flag** (`inferrail try`): `--customer`, `--workflow`, or generic
   `-a <name>=<value>`.
 - **Ambient, for nested agent calls**: `inferrail.track_task` attaches
@@ -602,4 +602,4 @@ on Windows).
 Then ask, for example: *"How much did work contract-review-42 cost?"* If
 your requests carried `work_id=contract-review-42`, the agent calls
 `get_spend` with `by: "work_id"` and reads that group. Full tool
-contract: [inferrail-mcp/README.md](../inferrail-mcp/README.md).
+contract: [inferrail-mcp/README.md](https://github.com/domondi1/inferrail/blob/main/inferrail-mcp/README.md).
