@@ -149,3 +149,45 @@ def test_the_origin_guide_names_the_firecrawl_endpoints_only_with_credits(build,
     monkeypatch.setenv("READ_CREDITS", "0")
     with TestClient(build("noguide")) as c:
         assert "/v2/scrape" not in c.get("/llms.txt").text
+
+
+def test_a_request_over_64_kib_is_refused_before_anything_is_read(build):  # noqa: F811
+    build("load")
+    inner = _Inner(200, {})
+    big = json.dumps({"url": "https://example.com/", "pad": "x" * 70_000}).encode()
+    status, _, out = _call(_cohost()._FirecrawlScrape(inner), big)
+    assert status == 413 and out["success"] is False and not inner.calls
+
+
+def test_the_callers_request_id_is_kept_and_max_age_zero_asks_for_a_fresh_read(build):  # noqa: F811
+    build("load")
+    inner = _Inner(200, {"success": True})
+    app = _cohost()._FirecrawlScrape(inner)
+    _call(app, b'{"url": "https://example.com/", "request_id": "job-1"}')
+    _call(app, b'{"url": "https://example.com/", "maxAge": 0}')
+    _call(app, b'{"url": "https://example.com/", "maxAge": 0}')
+    _call(app, b'{"url": "https://example.com/", "maxAge": 14400000}')
+    ids = [body.get("request_id") for _, _, body in inner.calls]
+    assert ids[0] == "job-1"
+    assert ids[1].startswith("fresh-") and ids[2].startswith("fresh-") and ids[1] != ids[2]
+    assert ids[3] is None  # a cached copy is fine: the stored result of an earlier scrape
+
+
+def test_a_validation_error_reads_as_text_and_a_conflict_says_what_to_do(build):  # noqa: F811
+    build("load")
+    invalid = {"detail": [{"msg": "Input should be a valid URL", "loc": ["body", "url"]}]}
+    _, _, out = _call(_cohost()._FirecrawlScrape(_Inner(422, invalid)), b'{"url": "x"}')
+    assert out["error"] == "Input should be a valid URL"
+    busy = {"error": "in_progress", "detail": "this request is being delivered"}
+    status, _, out = _call(_cohost()._FirecrawlScrape(_Inner(409, busy)), b'{"url": "x"}')
+    assert status == 409 and "maxAge: 0" in out["error"] and out["code"] == "in_progress"
+
+
+def test_an_internal_error_still_answers_in_firecrawls_shape(build):  # noqa: F811
+    build("load")
+
+    async def broken(scope, receive, send):
+        raise RuntimeError("boom")
+
+    status, _, out = _call(_cohost()._FirecrawlScrape(broken), b'{"url": "https://e.com/"}')
+    assert status == 500 and out == {"success": False, "error": "internal error"}

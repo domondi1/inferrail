@@ -38,6 +38,7 @@ import importlib.util
 import json
 import logging
 import os
+import secrets
 import sys
 import time
 from collections.abc import AsyncIterator
@@ -116,7 +117,6 @@ def load_modules() -> tuple[ModuleType, ModuleType]:
     return trial, hosted
 
 
-
 class _FirecrawlScrape:
     """Firecrawl's scrape endpoints (POST /v1/scrape and /v2/scrape, at the origin and under
     /read), for code already written against a Firecrawl client: point its api_url at this
@@ -130,6 +130,7 @@ class _FirecrawlScrape:
     Errors keep their fields and add Firecrawl's `success: false` and a readable `error`."""
 
     TARGET = f"{READ_PREFIX}/credits/v1/page"
+    MAX_BODY = 64 * 1024  # a scrape request is a URL and options; nothing upstream caps it
 
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -145,12 +146,17 @@ class _FirecrawlScrape:
         if scope.get("method") != "POST":
             await self._reply(send, 405, {"success": False, "error": "use POST"})
             return
-        raw = b""
+        buf = bytearray()
         while True:
             message = await receive()
-            raw += message.get("body", b"")
+            buf += message.get("body", b"")
+            if len(buf) > self.MAX_BODY:
+                await self._reply(send, 413, {"success": False, "charged": False,
+                                              "error": "request body over 64 KiB"})  # fmt: skip
+                return
             if not message.get("more_body"):
                 break
+        raw = bytes(buf)
         try:
             asked = json.loads(raw or b"{}")
             url = asked["url"]
@@ -168,7 +174,15 @@ class _FirecrawlScrape:
                 "error": 'only formats ["markdown"] is supported: the page as Markdown with its '
                          "metadata"})  # fmt: skip
             return
-        body = json.dumps({"url": url, "formats": ["markdown"]}).encode()
+        forward: dict[str, Any] = {"url": url, "formats": ["markdown"]}
+        rid = asked.get("request_id")
+        if isinstance(rid, str) and 0 < len(rid) <= 128:
+            forward["request_id"] = rid  # the caller's own retry identity
+        elif asked.get("maxAge") == 0:
+            # Firecrawl's "no cached copy": a new identity, so this is a fresh read, charged once,
+            # not the stored result of an earlier scrape of the same URL by the same key.
+            forward["request_id"] = "fresh-" + secrets.token_hex(12)
+        body = json.dumps(forward).encode()
         headers = [(k, v) for k, v in scope.get("headers", [])
                    if k not in (b"content-length", b"content-type")]  # fmt: skip
         headers += [(b"content-type", b"application/json"),
@@ -193,7 +207,12 @@ class _FirecrawlScrape:
             elif message["type"] == "http.response.body":
                 chunks.append(message.get("body", b""))
 
-        await self.app(inner, once, keep)
+        try:
+            await self.app(inner, once, keep)
+        except Exception:
+            log.exception("Firecrawl scrape failed inside Web Read")
+            await self._reply(send, 500, {"success": False, "error": "internal error"})
+            return
         status, out = start.get("status", 500), b"".join(chunks)
         if status == 200:
             extra = [(k, v) for k, v in start.get("headers", [])
@@ -209,6 +228,11 @@ class _FirecrawlScrape:
         except ValueError:
             row = {}
         said = row.get("detail") or row.get("error") or "the page was not delivered"
+        if isinstance(said, list):  # a validation error: its messages, not a Python repr
+            said = "; ".join(str(d.get("msg", d)) if isinstance(d, dict) else str(d) for d in said)
+        if status == 409:
+            said = f"{said} (Firecrawl clients: retry in a few seconds, or send maxAge: 0 for a "
+            said += "fresh read)"
         await self._reply(send, status, {**row, "success": False, "error": str(said),
                                          "code": row.get("error")})  # fmt: skip
 
