@@ -37,7 +37,7 @@ import { createInterface } from "node:readline";
 import { call, creditsFetch, ORIGIN, paysForCredits, PRICE_ATOMIC, PREPAID_PATHS, ROUTES, SMALL_BUNDLE_ATOMIC, type Fetch, type Result } from "./core.js";
 import { createPrepaidPayer, type PrepaidState, type PrepaidStore } from "./prepaid.js";
 
-export const SERVER_VERSION = "0.6.0";
+export const SERVER_VERSION = "0.6.1";
 /** How the services count requests from this server (no personal data). */
 export const SOURCE = "mcp-local";
 
