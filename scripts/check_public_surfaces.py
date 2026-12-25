@@ -19,7 +19,8 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 PAGES = (
-    "index.html", "web-read/index.html", "web-read/cost/index.html", "checks/index.html",
+    "index.html", "web-read/index.html", "web-read/cost/index.html",
+    "web-read/citations/index.html", "web-read/firecrawl-sdk/index.html", "checks/index.html",
     "pricing/index.html",
     "developers/index.html", "tools/index.html", "hosted/index.html",
     "spending-controls/index.html", "try/index.html", "labs/index.html", "ap/index.html",

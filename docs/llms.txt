@@ -191,6 +191,8 @@ Do not put keys in URLs, source control, browser application code or analytics.
 - [Developer quickstart](https://tryinferrail.com/developers/)
 - [Human pricing](https://tryinferrail.com/pricing/)
 - [Cost per 1,000 pages, with other providers' list prices](https://tryinferrail.com/web-read/cost/)
+- [Page text with author, dates and a SHA-256 hash, and what the hash proves](https://tryinferrail.com/web-read/citations/)
+- [Use the Firecrawl Python SDK with Web Read: what works and what is refused](https://tryinferrail.com/web-read/firecrawl-sdk/)
 - [Dated public inventory and evidence](https://tryinferrail.com/product-catalog.json)
 - [Source](https://github.com/domondi1/inferrail)
 - [Labs](https://tryinferrail.com/labs/): AP recovery, testnet Work Economics/Economic Authority,
