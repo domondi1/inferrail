@@ -20,6 +20,7 @@ Later calls in a billed run cost nothing more.
 | `pending_purchases` | `settled` / `failed` | Decided by the settle hook or by the chain |
 | `credit_grants` | — | Credits from one confirmed payment. `UNIQUE(source, ref)`: never twice |
 | `credit_reversals` | — | Refunded credits for one grant. Monotonic: a replay is a no-op |
+| `credit_disputes` | — | Card disputes. Open or lost ones withhold the disputed credits |
 | `refund_proofs` | — | A verified on-chain refund transfer. One tx backs one refund |
 | `usage_events` | — | Payload-free daily counters: refusals, payment challenges |
 | `credit_spends` | `held` / `billed` | Credits for a Web Read result: held, billed on delivery |
@@ -83,6 +84,15 @@ CREATE TABLE IF NOT EXISTS credit_reversals (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (source, ref)
 );
+CREATE TABLE IF NOT EXISTS credit_disputes (
+  dispute_id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  amount_usd_cents INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('open', 'lost', 'won', 'clear')),
+  event_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS credit_disputes_external ON credit_disputes(source, external_id);
 CREATE TABLE IF NOT EXISTS wallet_workspaces (
   address TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL UNIQUE,
@@ -331,7 +341,64 @@ class WorkspaceLedger:
             "SELECT COALESCE(SUM(units),0) FROM credit_spends WHERE workspace_id=?",
             (workspace_id,),
         ).fetchone()[0]
-        return int(granted - reversed_ - consumed - spent)
+        disputed = sum(line[3] for line in self._dispute_lines(workspace_id))
+        return int(granted - reversed_ - consumed - spent) - disputed
+
+    def _dispute_lines(
+        self, workspace_id: str | None = None, states: Collection[str] = ("open", "lost")
+    ) -> list[tuple[str, str, str, int, int]]:
+        """(source, ref, workspace_id, runs, cents) withheld by card disputes in `states`: the
+        disputed share of each purchase and of its bonus, never more than refunds left of it.
+        Derived on every read, so a dispute that arrives before its purchase still counts."""
+        marks = ",".join("?" * len(states))
+        rows = self._db.execute(
+            "SELECT g.source, g.ref, g.workspace_id, g.runs, g.amount_usd_cents, "
+            "SUM(d.amount_usd_cents) FROM credit_disputes d JOIN credit_grants g "
+            "ON g.source=d.source AND g.external_id=d.external_id "
+            f"WHERE d.state IN ({marks}) AND (? IS NULL OR g.workspace_id=?) "  # noqa: S608
+            "GROUP BY g.source, g.ref",
+            (*states, workspace_id, workspace_id),
+        ).fetchall()
+        out: list[tuple[str, str, str, int, int]] = []
+        for source, ref, ws, runs, paid, disputed in rows:
+            cents = min(int(disputed), int(paid))
+            bonus = self._db.execute(
+                "SELECT runs FROM credit_grants WHERE source=? AND ref=?", (f"{source}_bonus", ref)
+            ).fetchone()
+            lines = [(source, int(runs), cents)]
+            if bonus is not None:
+                lines.append((f"{source}_bonus", int(bonus[0]), 0))
+            for name, granted, line_cents in lines:
+                back = self._db.execute(
+                    "SELECT runs, amount_usd_cents FROM credit_reversals WHERE source=? AND ref=?",
+                    (name, ref),
+                ).fetchone() or (0, 0)
+                # Rounded up: a partly disputed credit is withheld.
+                share = -(-granted * cents // max(int(paid), 1))
+                out.append((name, ref, ws, min(share, granted - int(back[0])),
+                            min(line_cents, max(int(paid) - int(back[1]), 0))))  # fmt: skip
+        return out
+
+    def record_dispute(
+        self, source: str, dispute_id: str, external_id: str, cents: int, state: str, at: int
+    ) -> bool:
+        """Record a card dispute's latest state. While it is open or lost its credits can't be
+        spent; when it is won or cleared they return. Replays and late events change nothing: an
+        older event never overrides a newer one, and only a decision overrides a decision.
+        Returns whether the purchase it concerns is known."""
+        with self._tx():
+            self._db.execute(
+                "INSERT INTO credit_disputes VALUES (?,?,?,?,?,?) ON CONFLICT(dispute_id) "
+                "DO UPDATE SET amount_usd_cents=excluded.amount_usd_cents, state=excluded.state, "
+                "event_at=excluded.event_at WHERE excluded.event_at>=credit_disputes.event_at "
+                "AND (credit_disputes.state NOT IN ('won','lost') "
+                "OR excluded.state IN ('won','lost'))",
+                (dispute_id, source, external_id, max(cents, 0), state, at),
+            )
+            return self._db.execute(
+                "SELECT 1 FROM credit_grants WHERE source=? AND external_id=?",
+                (source, external_id),
+            ).fetchone() is not None  # fmt: skip
 
     # -- credits spent on other services' results (Web Read pages) ---------------------------
 
@@ -514,20 +581,30 @@ class WorkspaceLedger:
         runs: int,
         amount_usd_cents: int,
         external_id: str | None = None,
+        *,
+        bonus_runs: int = 0,
     ) -> bool:
-        """Grant credits for one confirmed payment. False if `(source, ref)` was already granted."""
+        """Grant credits for one confirmed payment. False if `(source, ref)` was already granted.
+        `bonus_runs` are promotional credits, added in the same transaction as a separate
+        `<source>_bonus` line at $0."""
         with self._tx():
             cur = self._db.execute(
                 "INSERT OR IGNORE INTO credit_grants VALUES (?,?,?,?,?,?,?)",
                 (source, ref, workspace_id, runs, amount_usd_cents, external_id, int(time.time())),
             )
+            if cur.rowcount == 1 and bonus_runs > 0:
+                self._db.execute(
+                    "INSERT OR IGNORE INTO credit_grants VALUES (?,?,?,?,?,?,?)",
+                    (f"{source}_bonus", ref, workspace_id, bonus_runs, 0, None, int(time.time())),
+                )
             return cur.rowcount == 1
 
     def apply_refund(
         self, source: str, ref: str | None, refunded_cents: int, *, external_id: str | None = None
     ) -> int | None:
-        """Reverse credits for a refunded grant, proportionally to the refunded amount. The
-        reversal is monotonic (never decreases), so replays and out-of-order events are safe.
+        """Reverse credits for a refunded grant, proportionally to the refunded amount, and
+        the same share of any bonus credits it came with. The reversal is monotonic (never
+        decreases), so replays and out-of-order events are safe.
         Returns the total runs reversed for the grant, or None if no matching grant exists."""
         with self._tx():
             if ref is None:
@@ -546,17 +623,27 @@ class WorkspaceLedger:
                 return None
             grant_ref, workspace_id, runs, amount = row
             refunded = min(max(refunded_cents, 0), amount)
-            target = runs if refunded >= amount else (runs * refunded) // max(amount, 1)
-            self._db.execute(
-                "INSERT INTO credit_reversals VALUES (?,?,?,?,?,?) "
-                "ON CONFLICT(source, ref) DO UPDATE SET "
-                "runs=MAX(runs, excluded.runs), "
-                "amount_usd_cents=MAX(amount_usd_cents, excluded.amount_usd_cents), "
-                "updated_at=excluded.updated_at",
-                (source, grant_ref, workspace_id, target, refunded, int(time.time())),
-            )
+            bonus = self._db.execute(
+                "SELECT runs FROM credit_grants WHERE source=? AND ref=?",
+                (f"{source}_bonus", grant_ref),
+            ).fetchone()
+            lines = [(source, runs, refunded)]
+            if bonus is not None:
+                lines.append((f"{source}_bonus", bonus[0], 0))
+            for name, granted, cents in lines:
+                full = refunded >= amount
+                target = granted if full else (granted * refunded) // max(amount, 1)
+                self._db.execute(
+                    "INSERT INTO credit_reversals VALUES (?,?,?,?,?,?) "
+                    "ON CONFLICT(source, ref) DO UPDATE SET "
+                    "runs=MAX(runs, excluded.runs), "
+                    "amount_usd_cents=MAX(amount_usd_cents, excluded.amount_usd_cents), "
+                    "updated_at=excluded.updated_at",
+                    (name, grant_ref, workspace_id, target, cents, int(time.time())),
+                )
             total = self._db.execute(
-                "SELECT runs FROM credit_reversals WHERE source=? AND ref=?", (source, grant_ref)
+                "SELECT SUM(runs) FROM credit_reversals WHERE source IN (?,?) AND ref=?",
+                (source, f"{source}_bonus", grant_ref),
             ).fetchone()[0]
             return int(total)
 
@@ -785,6 +872,10 @@ class WorkspaceLedger:
                     (workspace_id,),
                 )
             ]
+            disputed = [
+                {"source": s, "ref": r, "runs": n, "amount_usd_cents": c}
+                for s, r, _ws, n, c in self._dispute_lines(workspace_id)
+            ]
             pending = [
                 {"source": s, "ref": r, "runs": n, "amount_usd_cents": c}
                 for s, r, n, c in self._db.execute(
@@ -813,6 +904,8 @@ class WorkspaceLedger:
             return {
                 "grants": grants,
                 "reversals": reversals,
+                # Credits withheld by an open or lost card dispute, when there is one.
+                **({"disputed": disputed} if disputed else {}),
                 "pending_purchases": pending,
                 # Every signed x402 purchase seen, newest first: pending (wait), settled
                 # (credited), failed (not charged; safe to pay again).
@@ -821,7 +914,7 @@ class WorkspaceLedger:
             }
 
     def revenue(self) -> dict[str, int]:
-        """Confirmed-paid cents by source, net of refunds. Operator metric."""
+        """Confirmed-paid cents by source, net of refunds and lost disputes. Operator metric."""
         with self._lock:
             gross = dict(
                 self._db.execute(
@@ -834,6 +927,8 @@ class WorkspaceLedger:
                     "SELECT source, SUM(amount_usd_cents) FROM credit_reversals GROUP BY source"
                 ).fetchall()
             )
+            for source, _ref, _ws, _runs, cents in self._dispute_lines(states=("lost",)):
+                refunds[source] = int(refunds.get(source, 0)) + cents
             return {k: int(v) - int(refunds.get(k, 0)) for k, v in gross.items()}
 
 

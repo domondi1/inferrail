@@ -800,12 +800,22 @@ def godmode_from_env(web_read: Any, env: dict[str, str] | None = None) -> Any:
 
 
 def _credit_price(hosted_settings: Any, price_usd: Any) -> Decimal:
-    """What one result priced at price_usd earns when paid in bundle credits. A bonus makes each
-    credit earn paid / (paid + bonus) of $0.001 (paid credits are always price x 1000)."""
+    """The least one result priced at price_usd earns when paid in prepaid credits. A bundle's
+    bonus makes each credit earn paid / (paid + bonus) of $0.001 (paid credits are always price
+    x 1000). A card pack sold below $0.001 a credit counts too, after Stripe's highest usual fee
+    (5.4% + $0.30: a foreign card with conversion); at the full rate it changes nothing."""
     paid = int(getattr(hosted_settings, "x402_bundle_credits", 0) or 0)
     bonus = int(getattr(hosted_settings, "x402_bundle_bonus_credits", 0) or 0)
     price = Decimal(str(price_usd))
-    return price * paid / (paid + bonus) if bonus and paid else price
+    earned = price * paid / (paid + bonus) if bonus and paid else price
+    card = getattr(hosted_settings, "stripe", None)
+    if card is not None:
+        cents = Decimal(card.pack_price_cents)
+        full = (card.pack_runs + card.pack_bonus) / Decimal(10)  # its credits at $0.001, in cents
+        if cents < full:
+            kept = max(cents - cents * Decimal("0.054") - 30, Decimal(0))
+            earned = min(earned, price * kept / full)
+    return earned
 
 
 def _bonus_covers_cost(hosted_settings: Any, price_usd: Any, cost_usd: Decimal, what: str) -> bool:
@@ -817,7 +827,7 @@ def _bonus_covers_cost(hosted_settings: Any, price_usd: Any, cost_usd: Decimal, 
     if earned > cost_usd:
         return True
     log.warning(
-        "%s is sold without credits: with the bundle's bonus credits a result bought with them "
+        "%s is sold without credits: with bonus credits a result bought with them "
         "earns $%.5f, not above its $%s supplier cost", what, earned, cost_usd
     )
     return False

@@ -36,6 +36,8 @@ class StripeConfig:
     pack_runs: int
     success_url: str
     cancel_url: str
+    # Promotional credits each pack adds (BG_STRIPE_PACK_BONUS_CREDITS; 0 = none, the default).
+    pack_bonus: int = 0
 
     @property
     def livemode(self) -> bool:
@@ -102,6 +104,43 @@ def paid_session(event: dict[str, Any]) -> tuple[str, str, int, int, str | None]
     )
 
 
+def session_bonus(event: dict[str, Any], cfg: StripeConfig, packs: int) -> int:
+    """Bonus credits promised when this Checkout session was created (our own metadata), so a
+    setting changed while the buyer pays neither removes nor adds any. Never more than the paid
+    credits; anything unreadable is no bonus."""
+    meta = ((event.get("data") or {}).get("object") or {}).get("metadata") or {}
+    raw = str(meta.get("bonus_credits", "0"))
+    return min(int(raw), packs * cfg.pack_runs) if raw.isascii() and raw.isdigit() else 0
+
+
+# Stripe's dispute statuses. An inquiry (warning_*) moves no money, so it holds no credits.
+_DISPUTE_OPEN = frozenset({"needs_response", "under_review"})
+_DISPUTE_CLEAR = frozenset(
+    {"won", "prevented", "warning_needs_response", "warning_under_review", "warning_closed"}
+)
+
+
+def disputed_charge(event: dict[str, Any]) -> tuple[str, str, int, str, int] | None:
+    """(dispute_id, payment_intent, disputed_cents, state, event_time) for a `charge.dispute.*`
+    event, else None. state is open, lost, won or clear."""
+    if not str(event.get("type", "")).startswith("charge.dispute."):
+        return None
+    dispute = (event.get("data") or {}).get("object") or {}
+    status, intent = dispute.get("status"), dispute.get("payment_intent")
+    if not dispute.get("id") or not intent:
+        return None
+    if status in ("lost", "won"):
+        state = str(status)
+    elif status in _DISPUTE_OPEN:
+        state = "open"
+    elif status in _DISPUTE_CLEAR:
+        state = "clear"
+    else:
+        return None
+    return (str(dispute["id"]), str(intent), int(dispute.get("amount") or 0), state,
+            int(event.get("created") or 0))  # fmt: skip
+
+
 def refunded_charge(event: dict[str, Any]) -> tuple[str, int] | None:
     """(payment_intent, cumulative amount_refunded_cents) for a `charge.refunded` event."""
     if event.get("type") != "charge.refunded":
@@ -130,8 +169,11 @@ async def create_session(
         "line_items[0][price_data][product_data][name]": (
             f"Inferrail credits: {cfg.pack_runs:,} ($0.001 each: one Hosted run, or half a Web "
             "Read page)"
+            + (f" + {cfg.pack_bonus:,} bonus credits" if cfg.pack_bonus else "")
         ),
     }
+    if cfg.pack_bonus:
+        form["metadata[bonus_credits]"] = str(packs * cfg.pack_bonus)
     r = await client.post(API, data=form, auth=(cfg.secret_key, ""), timeout=30)
     r.raise_for_status()
     return r.json()["url"]
