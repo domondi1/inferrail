@@ -206,7 +206,7 @@ def test_an_offer_the_facilitator_would_reject_never_starts(mods):  # noqa: F811
 THOUSAND = {**ONE, "BG_X402_BUNDLE_KEYLESS": "1", "BG_X402_BUNDLE_BONUS_CREDITS": "1000"}
 
 
-def test_a_thousand_page_bundle_is_said_everywhere_and_still_fits(build, monkeypatch):  # noqa: F811
+def test_a_thousand_page_bundle_is_said_in_its_offers_and_note_and_fits(build, monkeypatch):  # noqa: F811
     # $1 for 1,000 pages: 1,000 paid credits + 1,000 bonus, 2 credits a page. The bundle sentence
     # in Web Read's own listing is dropped, not truncated, if it doesn't fit: it must be there.
     monkeypatch.setenv("READ_BUNDLE_OFFERS", "first")
@@ -214,10 +214,14 @@ def test_a_thousand_page_bundle_is_said_everywhere_and_still_fits(build, monkeyp
     with TestClient(app) as c:
         r = c.post("/read/v1/page", json={"url": "https://example.com/"})
         listed = decode_payment_required(c.post("/read/v1/page")).resource.description
+        bundle = decode_payment_required(c.post("/hosted/v1/credits/x402/bundle", json={}))
     assert r.json()["prepaid"]["summary"].startswith("Retrieve up to 1,000 supported public")
     assert "1,000 pages" in listed, listed
     svc = sys.modules["web_read_service"]
     assert len(listed) <= svc.OFFER_DESCRIPTION_MAX
+    # The bundle's own offer, echoed to the facilitator (500 characters at most).
+    assert "1,000 Web Read pages" in bundle.resource.description
+    assert len(bundle.resource.description) <= 500
 
 
 def _cohost():
@@ -240,8 +244,6 @@ def test_bonus_credits_never_buy_a_result_below_its_supplier_cost(build, bonus, 
 
     build("guard", **ONE)  # loads the cohost module
     s = SimpleNamespace(x402_bundle_credits=1000, x402_bundle_bonus_credits=bonus)
-    if ok:
-        _cohost()._bonus_safe_cost(s, price, Decimal(cost), "X")
-    else:
-        with pytest.raises(RuntimeError, match="supplier cost"):
-            _cohost()._bonus_safe_cost(s, price, Decimal(cost), "X")
+    assert _cohost()._bonus_covers_cost(s, price, Decimal(cost), "X") is ok
+    expected = Decimal(price) * 1000 / (1000 + bonus)
+    assert _cohost()._credit_price(s, price) == expected

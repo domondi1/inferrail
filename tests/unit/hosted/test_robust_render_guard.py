@@ -91,6 +91,12 @@ def test_the_margin_floor_is_twice_cost_over_price(tmp_path, monkeypatch):
     built.clear()
     assert cohost.robust_read_from_env(Hosted, env={**env, "ROBUST_RENDER_COST_USD": "0.0017"})
     assert abs(built[0].min_yield - 2 * 0.0017 / 0.009) < 1e-9  # a paid-plan compute rate
+    # Sold for bundle credits with 1,000 bonus per 1,000 paid, a result earns half the price:
+    # the floor follows what a sold result earns at the least, not the list price.
+    built.clear()
+    Hosted.x402_bundle_credits, Hosted.x402_bundle_bonus_credits = 1000, 1000
+    cohost.robust_read_from_env(Hosted, env=env, credits=object())
+    assert abs(built[0].min_yield - 2 * 0.0011 / 0.0045) < 1e-9  # 48.9%
 
 
 async def test_the_days_counts_survive_a_restart(tmp_path):

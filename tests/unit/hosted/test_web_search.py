@@ -767,7 +767,7 @@ def test_credit_recovery_copies_expire_on_write_not_only_on_read(tmp_path):
     assert left == ["new"]  # a copy older than the window is gone as soon as anything is written
 
 
-def test_a_bonus_that_would_sell_searches_below_cost_leaves_it_unmounted(tmp_path, caplog):
+def test_a_bonus_that_would_sell_searches_below_cost_drops_only_the_credits_rail(tmp_path, caplog):
     trial_mod, hosted_mod = cohost.load_modules()
     settings = hosted_mod.Settings.from_env(
         {"BG_DATA_DIR": str(tmp_path / "hosted"), "BG_MOUNT_PREFIX": "/hosted",
@@ -777,6 +777,9 @@ def test_a_bonus_that_would_sell_searches_below_cost_leaves_it_unmounted(tmp_pat
     )  # fmt: skip
     env = {**ENV, "WEB_SEARCH_PRICE_USD": "0.001", "WEB_SEARCH_SUPPLIER_CREDIT_USD": "0.0008",
            "WEB_SEARCH_DATA_DIR": str(tmp_path / "ws")}  # fmt: skip
-    # Sold for credits, half of $0.001 is below the $0.0008 a search costs: refused, unmounted.
-    assert cohost.web_search_from_env(settings, env, credits=object()) is None
-    assert "not above its $0.0008 supplier cost" in caplog.text  # refused by the margin guard
+    # Sold for credits, half of $0.001 is below the $0.0008 a search costs: no credits rail, but
+    # MPP keeps selling at the full price. A dummy credits object would break mounting if used.
+    mounted = cohost.web_search_from_env(settings, env, credits=object())
+    assert mounted is not None
+    assert "Web Search is sold without credits" in caplog.text
+    assert "not above its $0.0008 supplier cost" in caplog.text
