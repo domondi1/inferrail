@@ -651,6 +651,23 @@ def godmode_from_env(web_read: Any, env: dict[str, str] | None = None) -> Any:
         return None
 
 
+
+def _bonus_safe_cost(hosted_settings: Any, price_usd: Any, cost_usd: Decimal, what: str) -> None:
+    """Refuse a supplier-cost task whose price, paid in bundle credits diluted by bonus credits,
+    no longer covers its supplier cost. A bonus makes each credit earn paid / (paid + bonus) of
+    $0.001, and credits buy every credits route, so a search or render bought with them must
+    still cost us less than it earns."""
+    paid = int(getattr(hosted_settings, "x402_bundle_credits", 0) or 0)
+    bonus = int(getattr(hosted_settings, "x402_bundle_bonus_credits", 0) or 0)
+    if not bonus or not paid:
+        return
+    earned = Decimal(str(price_usd)) * paid / (paid + bonus)
+    if earned <= cost_usd:
+        raise RuntimeError(
+            f"{what}: with {bonus} bonus credits per {paid} paid, a result bought with bundle "
+            f"credits earns ${earned:.5f}, not above its ${cost_usd} supplier cost"
+        )
+
 def web_search_from_env(
     hosted_settings: Any, env: dict[str, str] | None = None, credits: Any = None
 ) -> Any:
@@ -688,6 +705,9 @@ def web_search_from_env(
         settings = mod.Settings.from_env(e, prefix="WEB_SEARCH_")
         if contract.atomic(settings.price_usd) <= credit:
             raise RuntimeError("WEB_SEARCH_PRICE_USD must exceed the supplier's cost per search")
+        if credits is not None:
+            cost = Decimal(e["WEB_SEARCH_SUPPLIER_CREDIT_USD"])
+            _bonus_safe_cost(hosted_settings, settings.price_usd, cost, "Web Search")
         if settings.x402:
             taken = {
                 a.lower()
@@ -1101,6 +1121,10 @@ def robust_read_from_env(
             per = Decimal(settings.price_usd) * 1000
             if per != per.to_integral_value():
                 raise RuntimeError("ROBUST_PRICE_USD must be whole $0.001 credits")
+            if renderer is not None:  # a page bought with credits may be rendered at our cost
+                _bonus_safe_cost(hosted_settings, settings.price_usd,
+                                 Decimal(e.get("ROBUST_RENDER_COST_USD", "0.0011")),
+                                 "Robust Read")  # fmt: skip
             task = dataclasses.replace(task, credits_per_result=int(per), trial_ok=False)
         return mod.create_app(settings, task=task, credits=credits), settings
     except Exception:
