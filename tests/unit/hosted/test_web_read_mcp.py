@@ -80,7 +80,9 @@ async def _dns(host: str, port: int) -> list[str]:
 
 
 @contextlib.contextmanager
-def _server(tmp_path: Path, fac: FakeFacilitator, mcp: bool = True, **extra: str):
+def _server(
+    tmp_path: Path, fac: FakeFacilitator, mcp: bool = True, credits: Any = None, **extra: str
+):
     env = {
         "READ_PAY_TO": PAY_TO, "READ_RESOURCE_URL": "http://testserver/v1/page",
         "READ_DATA_DIR": str(tmp_path), "BG_OPERATOR_TOKEN": "op-token",
@@ -90,7 +92,7 @@ def _server(tmp_path: Path, fac: FakeFacilitator, mcp: bool = True, **extra: str
         env["READ_MCP"] = "1"
     settings = svc.Settings.from_env(env)
     reader = fetch.Fetcher(settings.user_agent, transport=_site(), resolve=_dns)
-    web = svc.create_app(settings, facilitator=fac, fetcher=reader)
+    web = svc.create_app(settings, facilitator=fac, fetcher=reader, credits=credits)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):  # what the co-host does for the mounted tool
@@ -164,6 +166,11 @@ def test_the_tool_is_listed_with_its_input_schema(tmp_path):
         assert tool["name"] == "read_page"
         assert "url" in tool["inputSchema"]["properties"]
         assert tool["inputSchema"]["required"] == ["url"]
+        assert tool["title"] == "Inferrail Web Read"
+        # A delivered page can use a payment or credits: never announced as read-only.
+        hints = tool["annotations"]
+        assert (hints["readOnlyHint"], hints["destructiveHint"], hints["openWorldHint"]) == (
+            False, False, True)  # fmt: skip
 
 
 def test_an_unpaid_call_gets_the_same_offer_as_the_http_route(tmp_path):
@@ -325,3 +332,80 @@ def test_a_malformed_extra_hostname_stops_the_start(tmp_path, bad):
             {"READ_PAY_TO": PAY_TO, "READ_RESOURCE_URL": "http://t/v1/page",
              "READ_DATA_DIR": str(tmp_path), "PUBLIC_EXTRA_HOSTS": bad}
         )  # fmt: skip
+
+
+class _Credits:
+    """The host's credits adapter over a real workspace ledger, as in the credits tests."""
+
+    units_per_result = 2
+    top_up = {"x402": "POST https://h.test/hosted/v1/credits/x402"}
+
+    def __init__(self, path: Path, credits: int) -> None:
+        ws = sys.modules.get("workspaces") or _load(
+            "workspaces", ROOT / "hosted" / "budget_gateway" / "workspaces.py"
+        )
+        self.ledger = ws.WorkspaceLedger(path / "w.sqlite3", free_runs_per_month=1000)
+        self.workspace, self.key = self.ledger.create_workspace()
+        if credits:
+            self.ledger.grant("x402", "pay-1", self.workspace, credits, 1)
+
+    def authenticate(self, key):
+        return self.ledger.authenticate(key)
+
+    def hold(self, workspace_id, ref, units, fresh_after_s=None):
+        return self.ledger.hold_spend(workspace_id, ref, units, fresh_after_s)
+
+    def finish(self, ref, delivered):
+        self.ledger.finish_spend(ref, delivered)
+
+
+@pytest.mark.parametrize("header", ["authorization", "x-api-key"])
+def test_a_connected_key_reads_from_its_credits_and_pays_nothing_else(tmp_path, header):
+    fac, credits = FakeFacilitator(), _Credits(tmp_path, 10)
+    with _server(tmp_path, fac, credits=credits) as (c, _):
+        c.headers[header] = f"Bearer {credits.key}" if header == "authorization" else credits.key
+        _init(c)
+        first = _call(c, {"url": "https://news.test/a", "request_id": "r1"})
+        assert first.get("isError") is not True
+        receipt = first["structuredContent"]["receipt"]
+        assert (receipt["rail"], receipt["credits_charged"], receipt["credits_remaining"]) == (
+            "credits", 2, 8)  # fmt: skip
+        again = _call(c, {"url": "https://news.test/a", "request_id": "r1"})
+        assert again["structuredContent"]["receipt"]["recovered"] is True
+        refused = _call(c, {"url": "https://news.test/missing"})
+        assert refused["isError"] is True and refused["structuredContent"]["charged"] is False
+        last = _call(c, {"url": "https://news.test/a", "request_id": "r2"})
+        assert last["structuredContent"]["receipt"]["credits_remaining"] == 6
+    assert fac.calls == []  # no payment was asked for, checked or settled
+
+
+def test_a_key_without_credits_or_with_a_typo_is_told_so_and_never_charged(tmp_path):
+    fac, credits = FakeFacilitator(), _Credits(tmp_path, 0)
+    with _server(tmp_path, fac, credits=credits) as (c, _):
+        for key, error in ((credits.key, "insufficient_credits"),
+                           ("irw_wrong", "workspace_key_required")):  # fmt: skip
+            c.headers["authorization"] = f"Bearer {key}"
+            result = _call(c, {"url": "https://news.test/a"})
+            assert result["isError"] is True
+            row = result["structuredContent"]
+            assert (row["error"], row["charged"]) == (error, False)
+    assert fac.calls == []
+
+
+def test_paying_clients_are_unchanged_by_the_credits_route(tmp_path):
+    fac, credits = FakeFacilitator(), _Credits(tmp_path, 10)
+    with _server(tmp_path, fac, credits=credits) as (c, _):
+        c.headers["authorization"] = "Bearer someone-elses-token"  # not ours: ignored as before
+        meta = _pay(_payment_required(_call(c, {"url": "https://news.test/a"})))
+        c.headers["authorization"] = f"Bearer {credits.key}"  # a payment sent with a key is used
+        paid = _call(c, {"url": "https://news.test/a"}, meta)
+        assert paid["structuredContent"]["receipt"]["payment_ref"]
+        assert len(fac.calls_to("settle")) == 1
+        left = _call(c, {"url": "https://news.test/a", "request_id": "x"})
+        assert left["structuredContent"]["receipt"]["credits_remaining"] == 8
+
+
+def test_a_key_is_ignored_where_no_credits_are_sold(tmp_path):
+    with _server(tmp_path, FakeFacilitator()) as (c, _):
+        c.headers["authorization"] = "Bearer irw_anything"
+        assert _payment_required(_call(c, {"url": "https://news.test/a"})).accepts

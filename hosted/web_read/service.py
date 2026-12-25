@@ -1852,6 +1852,7 @@ def create_app(
     app.state.commerce_events = events
     app.state.task = task  # what the route sells (the pre-deploy offer check asks for its 402)
     app.state.mcp = None
+    app.state.credits_app = None  # set below, once the credits route is mounted
     if settings.mcp and settings.x402:
         from mcp.server.transport_security import TransportSecuritySettings
 
@@ -1860,6 +1861,7 @@ def create_app(
             task=task, ledger=ledger, rec=rec,
             payment_ref=_payment_ref, paid_network=_paid_network,
             commerce_events=commerce_events,
+            credits_app=lambda: app.state.credits_app,
         )  # fmt: skip
         hosts = [urlsplit(settings.resource_url).netloc, *settings.extra_hosts]
         app.mount(
@@ -2382,6 +2384,7 @@ def create_app(
                 per_result_elsewhere=per_result_elsewhere,
             )  # fmt: skip
             app.mount("/credits", credits_app)
+            app.state.credits_app = credits_app
         except Exception:
             log.exception("Credits rail not mounted")
     if offers is not None and credits_app is None:  # nothing could be read from what they buy
