@@ -1236,8 +1236,8 @@ def test_the_x402_manifest_lists_each_paid_route_of_the_openapi_description(tmp_
             assert path in paths and "{" not in path
             assert any("x-payment-info" in op for op in paths[path].values())
             # every listed route answers an unpaid request with a payment offer, not a 404
-            if "post" in paths[path] and path == "/read/v1/page":
-                assert c.post(path, json={"url": "https://example.com/"}).status_code == 402
+            if "post" in paths[path]:
+                assert c.post(path, json={}).status_code == 402, path
 
 
 def test_robots_allows_everything_and_points_at_the_descriptions(tmp_path):
