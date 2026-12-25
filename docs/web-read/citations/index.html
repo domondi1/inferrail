@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8"/>
+  <meta content="width=device-width, initial-scale=1" name="viewport"/>
+  <title>
+   Web Page Text with Author, Date and SHA-256 Hash | Inferrail
+  </title>
+  <meta content="Get a web page or PDF as Markdown with its title, authors, dates and a SHA-256 hash in one call, and see what a hash can and can't prove when an agent cites a source." name="description"/>
+  <link href="https://tryinferrail.com/web-read/citations/" rel="canonical"/>
+  <meta content="website" property="og:type"/>
+  <meta content="Web Page Text with Author, Date and SHA-256 Hash | Inferrail" property="og:title"/>
+  <meta content="Get a web page or PDF as Markdown with its title, authors, dates and a SHA-256 hash in one call, and see what a hash can and can't prove when an agent cites a source." property="og:description"/>
+  <meta content="https://tryinferrail.com/web-read/citations/" property="og:url"/>
+  <meta content="https://tryinferrail.com/assets/evidence-preview.png" property="og:image"/>
+  <meta content="summary_large_image" name="twitter:card"/>
+  <meta content="Web Page Text with Author, Date and SHA-256 Hash | Inferrail" name="twitter:title"/>
+  <meta content="Get a web page or PDF as Markdown with its title, authors, dates and a SHA-256 hash in one call, and see what a hash can and can't prove when an agent cites a source." name="twitter:description"/>
+  <meta content="https://tryinferrail.com/assets/evidence-preview.png" name="twitter:image"/>
+  <link href="/favicon.ico" rel="icon"/>
+  <link href="/apple-touch-icon.png" rel="apple-touch-icon"/>
+  <link href="/llms.txt" rel="alternate" title="Agent integration guide" type="text/plain"/>
+  <link href="https://fonts.googleapis.com" rel="preconnect"/>
+  <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Sans+Condensed:wght@600;700&amp;display=swap" rel="stylesheet"/>
+  <link href="/site.css" rel="stylesheet"/>
+  <link href="/commercial.css" rel="stylesheet"/>
+  <script type="application/ld+json">
+   {"@context": "https://schema.org", "@type": "WebPage", "name": "Web Page Text with Author, Date and SHA-256 Hash | Inferrail", "url": "https://tryinferrail.com/web-read/citations/", "description": "Get a web page or PDF as Markdown with its title, authors, dates and a SHA-256 hash in one call, and see what a hash can and can't prove when an agent cites a source.", "dateModified": "2026-12-25"}
+  </script>
+ </head>
+ <body class="commercial">
+  <a class="skip-link" href="#main">
+   Skip to content
+  </a>
+  <header class="site-header">
+   <div class="wrap">
+    <a class="wordmark" href="/">
+     <img alt="" height="28" src="/inferrail-mark.png" width="28"/>
+     Inferrail
+    </a>
+    <div class="header-actions">
+     <a class="button button-primary" href="/developers/#api-key">
+      Start reading
+     </a>
+     <button aria-controls="primary-nav" aria-expanded="false" class="nav-toggle" type="button">
+      Menu
+     </button>
+    </div>
+    <nav aria-label="Primary" class="nav" id="primary-nav">
+     <a href="/#product">
+      Products
+     </a>
+     <a href="/pricing/">
+      Pricing
+     </a>
+     <a href="/developers/">
+      Developers
+     </a>
+     <a href="/llms.txt">
+      For agents
+     </a>
+     <a href="/#company">
+      Company
+     </a>
+     <a class="button button-primary nav-try" href="/developers/#api-key">
+      Start reading
+     </a>
+    </nav>
+   </div>
+  </header>
+  <main id="main">
+   <section class="product-hero wrap">
+    <p class="eyebrow">
+     Web Read / citations
+    </p>
+    <h1 class="display">
+     Page text an agent can cite and check.
+    </h1>
+    <p class="lede">
+     One call returns the text of a public page with its title, authors, dates, retrieval time and a SHA-256 hash of that text. $0.002 per delivered page or PDF. This page says what each field proves, and what it doesn’t.
+    </p>
+   </section>
+   <section class="section wrap" id="fields">
+    <h2 class="section-title">
+     What comes back
+    </h2>
+    <div class="table-scroll">
+     <table class="comparison">
+      <thead>
+       <tr><th scope="col">Field</th><th scope="col">What it is</th><th scope="col">What it doesn’t show</th></tr>
+      </thead>
+      <tbody>
+       <tr><th scope="row"><code>content_markdown</code></th><td>The readable text, as Markdown</td><td>Text that appears only after JavaScript runs</td></tr>
+       <tr><th scope="row"><code>title</code>, and in <code>metadata</code>: <code>authors</code>, <code>published_at</code>, <code>modified_at</code></th><td>What the page itself declares; <code>null</code> or empty when it declares nothing</td><td>That the author or date is right</td></tr>
+       <tr><th scope="row"><code>final_url</code>, <code>metadata.canonical_url</code></th><td>The address reached after redirects, and the one the page prefers</td><td>Who controls the site</td></tr>
+       <tr><th scope="row"><code>fetched_at</code></th><td>When we read it</td><td>What the page said before or after</td></tr>
+       <tr><th scope="row"><code>content_sha256</code></th><td>SHA-256 of exactly the returned Markdown</td><td>That the page said it: anyone can hash any text</td></tr>
+      </tbody>
+     </table>
+    </div>
+   </section>
+   <section class="section wrap" id="call">
+    <h2 class="section-title">
+     Make the call
+    </h2>
+    <p>
+     With <a href="/developers/#api-key">an API key and credits</a>. An agent with its own wallet can call <code>/read/v1/page</code> and pay per request instead.
+    </p>
+    <div class="code-block"><pre><code>curl --fail-with-body -X POST https://inferrail-cost-gateway.onrender.com/read/credits/v1/page \
+  -H "Authorization: Bearer $INFERRAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://example.com/"}' -o page.json</code></pre></div>
+   </section>
+   <section class="section wrap" id="check">
+    <h2 class="section-title">
+     Check a saved copy
+    </h2>
+    <p>
+     Keep the whole response. Later, anyone can confirm that the saved text is the text that was hashed:
+    </p>
+    <div class="code-block"><pre><code>import hashlib, json
+
+page = json.load(open("page.json"))
+text = page["content_markdown"].encode()
+assert hashlib.sha256(text).hexdigest() == page["content_sha256"]</code></pre></div>
+   </section>
+   <section class="section wrap" id="proof">
+    <h2 class="section-title">
+     When you need stronger proof
+    </h2>
+    <ol>
+     <li>Keep the response, not only the hash. The hash alone can’t bring the text back.</li>
+     <li>Have someone else keep a copy too: save the page in a public web archive on the same day and store that address.</li>
+     <li>Read the page again before publishing. A different hash means the extracted text changed. It can also change when the extractor is updated.</li>
+     <li>If the exact original bytes matter, download those yourself. This hash covers the extracted text, not the HTML.</li>
+    </ol>
+   </section>
+   <section class="section wrap" id="limits">
+    <h2 class="section-title">
+     When to choose something else
+    </h2>
+    <ul>
+     <li>Pages that need JavaScript, a login or a paywall: Web Read doesn’t open them, and doesn’t charge for them.</li>
+     <li>Scanned PDFs: there is no OCR. PDFs are read from their text layer, up to 50 pages and 5 MB.</li>
+     <li>Legal evidence: use a service that certifies captures.</li>
+     <li>You already have the HTML: a free library such as Trafilatura extracts text, author and date on your own machine.</li>
+    </ul>
+   </section>
+  </main>
+  <footer class="site-footer">
+   <div class="wrap footer-grid">
+    <div class="footer-brand">
+     <a class="footer-name" href="/">
+      Inferrail
+     </a>
+     <p>
+      External evidence for AI agents.
+      <br/>
+      Public sources. Usable results. Clear economics.
+     </p>
+     <p>
+      <a href="mailto:daniel_omondi@alumni.brown.edu">
+       Contact the team
+      </a>
+     </p>
+    </div>
+    <nav aria-label="Products">
+     <p class="footer-heading">
+      Products
+     </p>
+     <ul>
+      <li>
+       <a href="/web-read/">
+        Web Read
+       </a>
+      </li>
+      <li>
+       <a href="/checks/">
+        Package, domain &amp; API discovery
+       </a>
+      </li>
+       <li>
+        <a href="/web-read/cost/">
+         Cost per 1,000 pages
+        </a>
+       </li>
+      <li>
+       <a href="/tools/">
+        Apify tools
+       </a>
+      </li>
+      <li>
+       <a href="/hosted/">
+        Hosted budgets
+       </a>
+      </li>
+      <li>
+       <a href="/spending-controls/">
+        Self-hosted gateway
+       </a>
+      </li>
+     </ul>
+    </nav>
+    <nav aria-label="Developer resources">
+     <p class="footer-heading">
+      Developers
+     </p>
+     <ul>
+      <li>
+       <a href="/developers/">
+        Quickstart
+       </a>
+      </li>
+      <li>
+       <a href="https://github.com/domondi1/inferrail">
+        GitHub
+       </a>
+      </li>
+      <li>
+       <a href="/llms.txt">
+        llms.txt
+       </a>
+      </li>
+      <li>
+       <a href="https://inferrail-cost-gateway.onrender.com/openapi.json">
+        Production OpenAPI
+       </a>
+      </li>
+       <li>
+        <a href="/integrations.html">
+         Gateway integrations
+        </a>
+       </li>
+       <li>
+        <a href="/self-hosting.html">
+         Self-hosting guide
+        </a>
+       </li>
+      <li>
+       <a href="/product-catalog.json">
+        Product inventory
+       </a>
+      </li>
+     </ul>
+    </nav>
+    <nav aria-label="Company and research">
+     <p class="footer-heading">
+      Company
+     </p>
+     <ul>
+      <li>
+       <a href="/#team">
+        Team
+       </a>
+      </li>
+      <li>
+       <a href="/#careers">
+        Careers
+       </a>
+      </li>
+      <li>
+       <a href="/#investors">
+        Investors
+       </a>
+      </li>
+       <li>
+        <a href="/machine-economy/">
+         Machine Economy Index
+        </a>
+       </li>
+      <li>
+       <a href="/labs/">
+        Labs
+       </a>
+      </li>
+      <li>
+       <a href="/ap/">
+        AP recovery experiment
+       </a>
+      </li>
+      <li>
+       <a href="https://github.com/domondi1/inferrail/blob/main/SECURITY.md">
+        Security
+       </a>
+      </li>
+     </ul>
+    </nav>
+   </div>
+   <div class="wrap">
+    <div class="footer-legal">
+     <span>
+      © 2026 Inferrail
+     </span>
+     <span>
+      Open-source software:
+      <a href="https://github.com/domondi1/inferrail/blob/main/LICENSE">
+       Apache 2.0
+      </a>
+     </span>
+     <a href="https://github.com/domondi1/inferrail/blob/main/docs/privacy/usage-ping.md">
+      Gateway privacy
+     </a>
+     <a href="https://x.com/tryinferrail">
+      X
+     </a>
+     <a href="https://www.linkedin.com/company/inferrail/">
+      LinkedIn
+     </a>
+    </div>
+   </div>
+  </footer>
+  <script src="/site.js">
+  </script>
+ </body>
+</html>

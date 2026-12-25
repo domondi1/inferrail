@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8"/>
+  <meta content="width=device-width, initial-scale=1" name="viewport"/>
+  <title>
+   Use the Firecrawl Python SDK with Web Read | Inferrail
+  </title>
+  <meta content="Point firecrawl-py at Inferrail Web Read by changing the key and address: what works, what is refused, what each page costs, and when to stay with Firecrawl." name="description"/>
+  <link href="https://tryinferrail.com/web-read/firecrawl-sdk/" rel="canonical"/>
+  <meta content="website" property="og:type"/>
+  <meta content="Use the Firecrawl Python SDK with Web Read | Inferrail" property="og:title"/>
+  <meta content="Point firecrawl-py at Inferrail Web Read by changing the key and address: what works, what is refused, what each page costs, and when to stay with Firecrawl." property="og:description"/>
+  <meta content="https://tryinferrail.com/web-read/firecrawl-sdk/" property="og:url"/>
+  <meta content="https://tryinferrail.com/assets/evidence-preview.png" property="og:image"/>
+  <meta content="summary_large_image" name="twitter:card"/>
+  <meta content="Use the Firecrawl Python SDK with Web Read | Inferrail" name="twitter:title"/>
+  <meta content="Point firecrawl-py at Inferrail Web Read by changing the key and address: what works, what is refused, what each page costs, and when to stay with Firecrawl." name="twitter:description"/>
+  <meta content="https://tryinferrail.com/assets/evidence-preview.png" name="twitter:image"/>
+  <link href="/favicon.ico" rel="icon"/>
+  <link href="/apple-touch-icon.png" rel="apple-touch-icon"/>
+  <link href="/llms.txt" rel="alternate" title="Agent integration guide" type="text/plain"/>
+  <link href="https://fonts.googleapis.com" rel="preconnect"/>
+  <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Sans+Condensed:wght@600;700&amp;display=swap" rel="stylesheet"/>
+  <link href="/site.css" rel="stylesheet"/>
+  <link href="/commercial.css" rel="stylesheet"/>
+  <script type="application/ld+json">
+   {"@context": "https://schema.org", "@type": "WebPage", "name": "Use the Firecrawl Python SDK with Web Read | Inferrail", "url": "https://tryinferrail.com/web-read/firecrawl-sdk/", "description": "Point firecrawl-py at Inferrail Web Read by changing the key and address: what works, what is refused, what each page costs, and when to stay with Firecrawl.", "dateModified": "2026-12-25"}
+  </script>
+ </head>
+ <body class="commercial">
+  <a class="skip-link" href="#main">
+   Skip to content
+  </a>
+  <header class="site-header">
+   <div class="wrap">
+    <a class="wordmark" href="/">
+     <img alt="" height="28" src="/inferrail-mark.png" width="28"/>
+     Inferrail
+    </a>
+    <div class="header-actions">
+     <a class="button button-primary" href="/developers/#api-key">
+      Start reading
+     </a>
+     <button aria-controls="primary-nav" aria-expanded="false" class="nav-toggle" type="button">
+      Menu
+     </button>
+    </div>
+    <nav aria-label="Primary" class="nav" id="primary-nav">
+     <a href="/#product">
+      Products
+     </a>
+     <a href="/pricing/">
+      Pricing
+     </a>
+     <a href="/developers/">
+      Developers
+     </a>
+     <a href="/llms.txt">
+      For agents
+     </a>
+     <a href="/#company">
+      Company
+     </a>
+     <a class="button button-primary nav-try" href="/developers/#api-key">
+      Start reading
+     </a>
+    </nav>
+   </div>
+  </header>
+  <main id="main">
+   <section class="product-hero wrap">
+    <p class="eyebrow">
+     Web Read / Firecrawl SDK
+    </p>
+    <h1 class="display">
+     Keep firecrawl-py. Change the key and the address.
+    </h1>
+    <p class="lede">
+     If you only scrape single pages to Markdown, Web Read answers the same request in the same response shape, for $0.002 per delivered page with no subscription. It replaces one Firecrawl feature, not all of them. Inferrail isn’t affiliated with Firecrawl.
+    </p>
+   </section>
+   <section class="section wrap" id="change">
+    <h2 class="section-title">
+     The change
+    </h2>
+    <p>
+     Get <a href="/developers/#api-key">an API key and credits</a>, then:
+    </p>
+    <div class="code-block"><pre><code>from firecrawl import Firecrawl  # pip install firecrawl-py
+
+app = Firecrawl(api_key=INFERRAIL_API_KEY, api_url="https://inferrail-cost-gateway.onrender.com")
+doc = app.scrape("https://example.com/", formats=["markdown"])
+print(doc.metadata.title, doc.markdown[:200])</code></pre></div>
+    <p>
+     Checked with firecrawl-py 4.63.0. For the older client use <code>V1FirecrawlApp</code> with <code>api_url="https://inferrail-cost-gateway.onrender.com/read"</code>.
+    </p>
+   </section>
+   <section class="section wrap" id="works">
+    <h2 class="section-title">
+     What works and what doesn’t
+    </h2>
+    <div class="table-scroll">
+     <table class="comparison">
+      <thead>
+       <tr><th scope="col">You use</th><th scope="col">With Web Read</th></tr>
+      </thead>
+      <tbody>
+       <tr><th scope="row"><code>scrape</code> with <code>markdown</code></th><td>Works. <code>markdown</code> and <code>metadata</code> are where your code expects them</td></tr>
+       <tr><th scope="row">Other formats: HTML, screenshots, JSON extraction</th><td>Refused before anything is charged</td></tr>
+       <tr><th scope="row"><code>crawl</code>, <code>map</code>, <code>search</code>, batch jobs</th><td>Not available</td></tr>
+       <tr><th scope="row">Pages that need JavaScript, or show a bot check</th><td>Not read, and not charged</td></tr>
+       <tr><th scope="row">Options such as <code>onlyMainContent</code> or <code>timeout</code></th><td>Accepted and ignored</td></tr>
+       <tr><th scope="row"><code>maxAge: 0</code></th><td>A fresh read. Otherwise repeating an address with the same key within minutes returns the stored copy free</td></tr>
+      </tbody>
+     </table>
+    </div>
+   </section>
+   <section class="section wrap" id="cost">
+    <h2 class="section-title">
+     Cost
+    </h2>
+    <p>
+     A delivered page or PDF costs 2 credits, $0.002, whatever its length up to the PDF limit of 50 pages. A page that can’t be read costs nothing. The smallest card purchase is $10. <a href="/web-read/cost/">Compare list prices</a>, checked on 2026-12-25.
+    </p>
+   </section>
+   <section class="section wrap" id="stay">
+    <h2 class="section-title">
+     When to stay with Firecrawl
+    </h2>
+    <ul>
+     <li>You crawl sites, take screenshots, extract structured data or need JavaScript.</li>
+     <li>You read up to 1,000 pages a month: its free plan covers that.</li>
+     <li>You have steady volume: its monthly plans cost less per page.</li>
+    </ul>
+   </section>
+   <section class="section wrap" id="test">
+    <h2 class="section-title">
+     Try it on your own pages first
+    </h2>
+    <p>
+     Run both services on 20 addresses you really use, and compare the text and the pages that fail. Go back by restoring the old key and address.
+    </p>
+   </section>
+  </main>
+  <footer class="site-footer">
+   <div class="wrap footer-grid">
+    <div class="footer-brand">
+     <a class="footer-name" href="/">
+      Inferrail
+     </a>
+     <p>
+      External evidence for AI agents.
+      <br/>
+      Public sources. Usable results. Clear economics.
+     </p>
+     <p>
+      <a href="mailto:daniel_omondi@alumni.brown.edu">
+       Contact the team
+      </a>
+     </p>
+    </div>
+    <nav aria-label="Products">
+     <p class="footer-heading">
+      Products
+     </p>
+     <ul>
+      <li>
+       <a href="/web-read/">
+        Web Read
+       </a>
+      </li>
+      <li>
+       <a href="/checks/">
+        Package, domain &amp; API discovery
+       </a>
+      </li>
+       <li>
+        <a href="/web-read/cost/">
+         Cost per 1,000 pages
+        </a>
+       </li>
+      <li>
+       <a href="/tools/">
+        Apify tools
+       </a>
+      </li>
+      <li>
+       <a href="/hosted/">
+        Hosted budgets
+       </a>
+      </li>
+      <li>
+       <a href="/spending-controls/">
+        Self-hosted gateway
+       </a>
+      </li>
+     </ul>
+    </nav>
+    <nav aria-label="Developer resources">
+     <p class="footer-heading">
+      Developers
+     </p>
+     <ul>
+      <li>
+       <a href="/developers/">
+        Quickstart
+       </a>
+      </li>
+      <li>
+       <a href="https://github.com/domondi1/inferrail">
+        GitHub
+       </a>
+      </li>
+      <li>
+       <a href="/llms.txt">
+        llms.txt
+       </a>
+      </li>
+      <li>
+       <a href="https://inferrail-cost-gateway.onrender.com/openapi.json">
+        Production OpenAPI
+       </a>
+      </li>
+       <li>
+        <a href="/integrations.html">
+         Gateway integrations
+        </a>
+       </li>
+       <li>
+        <a href="/self-hosting.html">
+         Self-hosting guide
+        </a>
+       </li>
+      <li>
+       <a href="/product-catalog.json">
+        Product inventory
+       </a>
+      </li>
+     </ul>
+    </nav>
+    <nav aria-label="Company and research">
+     <p class="footer-heading">
+      Company
+     </p>
+     <ul>
+      <li>
+       <a href="/#team">
+        Team
+       </a>
+      </li>
+      <li>
+       <a href="/#careers">
+        Careers
+       </a>
+      </li>
+      <li>
+       <a href="/#investors">
+        Investors
+       </a>
+      </li>
+       <li>
+        <a href="/machine-economy/">
+         Machine Economy Index
+        </a>
+       </li>
+      <li>
+       <a href="/labs/">
+        Labs
+       </a>
+      </li>
+      <li>
+       <a href="/ap/">
+        AP recovery experiment
+       </a>
+      </li>
+      <li>
+       <a href="https://github.com/domondi1/inferrail/blob/main/SECURITY.md">
+        Security
+       </a>
+      </li>
+     </ul>
+    </nav>
+   </div>
+   <div class="wrap">
+    <div class="footer-legal">
+     <span>
+      © 2026 Inferrail
+     </span>
+     <span>
+      Open-source software:
+      <a href="https://github.com/domondi1/inferrail/blob/main/LICENSE">
+       Apache 2.0
+      </a>
+     </span>
+     <a href="https://github.com/domondi1/inferrail/blob/main/docs/privacy/usage-ping.md">
+      Gateway privacy
+     </a>
+     <a href="https://x.com/tryinferrail">
+      X
+     </a>
+     <a href="https://www.linkedin.com/company/inferrail/">
+      LinkedIn
+     </a>
+    </div>
+   </div>
+  </footer>
+  <script src="/site.js">
+  </script>
+ </body>
+</html>
