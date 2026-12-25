@@ -100,6 +100,17 @@ hosted = [
     "fiat-extension-for-x402==1.0.2",
 ]
 
+[dependency-groups]
+# Installed by a plain `uv sync` / `uv run` in a checkout (uv enables the
+# `dev` group by default), so the MCP server starts from source without
+# `--extra mcp`; MCP directories that build this repo with `uv sync` rely on
+# it. Dependency groups are never written to the published wheel's metadata,
+# so `pip install inferrail` still does not pull in `mcp` (see the `mcp`
+# extra above). Keep the requirement identical to that extra.
+dev = [
+    "mcp>=2.0",
+]
+
 [project.scripts]
 inferrail = "inferrail.cli.main:main"
 inferrail-mcp = "inferrail_mcp.server:main"
