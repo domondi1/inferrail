@@ -651,8 +651,6 @@ def godmode_from_env(web_read: Any, env: dict[str, str] | None = None) -> Any:
         return None
 
 
-
-
 def _credit_price(hosted_settings: Any, price_usd: Any) -> Decimal:
     """What one result priced at price_usd earns when paid in bundle credits. A bonus makes each
     credit earn paid / (paid + bonus) of $0.001 (paid credits are always price x 1000)."""
@@ -1123,6 +1121,10 @@ def robust_read_from_env(
                 cost = Decimal(e.get("ROBUST_RENDER_COST_USD", "0.0011"))
                 # Paid in bundle credits a result may earn less than the price (bonus credits):
                 # the floor is set by the lowest a sold result earns.
+                if credits is not None and not _bonus_covers_cost(
+                    hosted_settings, settings.price_usd, cost, "Robust Read"
+                ):
+                    credits = None  # decided first, so the floor matches what is on sale
                 lowest = (_credit_price(hosted_settings, settings.price_usd)
                           if credits is not None else Decimal(settings.price_usd))  # fmt: skip
                 floor = float(min(Decimal(1), 2 * cost / lowest))
@@ -1137,11 +1139,6 @@ def robust_read_from_env(
             per = Decimal(settings.price_usd) * 1000
             if per != per.to_integral_value():
                 raise RuntimeError("ROBUST_PRICE_USD must be whole $0.001 credits")
-            render_cost = Decimal(e.get("ROBUST_RENDER_COST_USD", "0.0011"))
-            if renderer is not None and not _bonus_covers_cost(
-                hosted_settings, settings.price_usd, render_cost, "Robust Read"
-            ):
-                credits = None  # a page bought with credits may be rendered at our cost
             task = dataclasses.replace(task, credits_per_result=int(per), trial_ok=False)
         return mod.create_app(settings, task=task, credits=credits), settings
     except Exception:

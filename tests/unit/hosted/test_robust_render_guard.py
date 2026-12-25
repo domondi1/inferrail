@@ -97,6 +97,13 @@ def test_the_margin_floor_is_twice_cost_over_price(tmp_path, monkeypatch):
     Hosted.x402_bundle_credits, Hosted.x402_bundle_bonus_credits = 1000, 1000
     cohost.robust_read_from_env(Hosted, env=env, credits=object())
     assert abs(built[0].min_yield - 2 * 0.0011 / 0.0045) < 1e-9  # 48.9%
+    # A bonus that would sell renders below cost drops only the credits rail; x402 and MPP keep
+    # selling at the full price, with the full-price floor.
+    built.clear()
+    Hosted.x402_bundle_credits, Hosted.x402_bundle_bonus_credits = 1000, 1000
+    cheap = {**env, "ROBUST_PRICE_USD": "0.002"}  # half of it, $0.001, is below $0.0011
+    assert cohost.robust_read_from_env(Hosted, env=cheap, credits=object()) is not None
+    assert abs(built[0].min_yield - min(1.0, 2 * 0.0011 / 0.002)) < 1e-9
 
 
 async def test_the_days_counts_survive_a_restart(tmp_path):

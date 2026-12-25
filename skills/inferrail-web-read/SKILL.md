@@ -98,7 +98,7 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1
   -m POST -H "Content-Type: application/json" -b '{}' --max-amount 1
 ```
 
-- `status: settled`, `credits` (the live offer's total, bonus included: 1,200 while it
+- `status: settled`, `credits` (the live offer's total, bonus included: 2,000 while it
   says so) and `api_key`: done. The key is shown once: store it
   where your user can find it, tell them where, and never print it in logs, commit it or put it
   in a URL. Read on the credits route with it. Paying again from the same wallet with no key
