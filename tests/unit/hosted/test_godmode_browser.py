@@ -111,6 +111,20 @@ def test_enroll_sign_in_step_up_and_sign_out(origin, chromium, tmp_path, capsys,
     page.click("#pk-add")
     page.wait_for_selector("text=already has a passkey")
 
+    # A second device, so the old secret may be turned off (its own prompts are covered above).
+    other = page.context.browser.new_page()
+    _touch_id(other)
+    assert gmod.pk.main(["enroll-link"], env) == 0
+    other.goto(next(x for x in capsys.readouterr().out.split() if x.startswith("http")))
+    other.click("#pk-enroll")
+    other.wait_for_url("**/ops/security")
+    other.click("text=Sign out >> nth=0")
+    other.wait_for_url("**/ops/login")
+    other.click("text=Sign in with passkey")
+    other.wait_for_url(f"{origin}/ops/")
+    other.context.close()
+    page.goto(f"{origin}/ops/security")
+
     # Turning the old secret off removes it from the login page; after sign-out, Back shows nothing.
     page.click("#disable-secret")
     page.wait_for_selector("text=Only passkeys work")

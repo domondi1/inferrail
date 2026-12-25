@@ -13,8 +13,12 @@ only its hash, and ends the session after 8 hours, after 1 idle hour, on sign-ou
 passkey is removed. Changing passkeys needs a passkey sign-in from the last 5 minutes.
 
 The login secret is the previous way in, kept only for the move to passkeys. It opens 1-hour
-sessions that can read but not manage passkeys, and it stops working for good when the operator
-turns it off, or 7 days after the first passkey sign-in. `GODMODE_PASSKEYS=1` ignores it entirely.
+sessions that can read but not manage passkeys. The operator can turn it off once two different
+passkeys have signed in (so a way back in is proven), and 7 days after that it turns itself off.
+That is recorded in both data files, so losing either one doesn't bring the secret back, and a
+trigger in the event file makes older builds refuse it too (a rollback can restore an old build and
+its old variables, but not the disk). A restored disk copy is covered only by deleting the
+variable, so every page says so until it is gone. `GODMODE_PASSKEYS=1` retires the secret at once.
 
 Failed logins are throttled per source, and every login and export is written to an access log
 (sources are keyed hashes, never IP addresses). Every response is `no-store` and `noindex` with a
@@ -90,7 +94,11 @@ def request_key_of(request_id: str) -> str:
 PREFIX = "/ops"
 MIN_SECRET = 32
 FRESH_S = 300  # how recent a passkey sign-in must be to change passkeys or the old secret
-LEGACY_GRACE_S = 7 * 86400  # the old secret's life after the first passkey sign-in
+LEGACY_GRACE_S = 7 * 86400  # the old secret's life once two passkeys have signed in
+# Builds from before passkeys record a successful sign-in with the secret before opening a session.
+# Once the secret is retired this stops that write, and so the sign-in, in any of them.
+RETIRE_SECRET = """CREATE TRIGGER IF NOT EXISTS secret_retired BEFORE INSERT ON access_log
+WHEN NEW.kind='login' AND NEW.ok=1 BEGIN SELECT RAISE(ABORT, 'access secret retired'); END"""
 # Failed sign-ins per source before further failures are slowed and answered 429. There is no
 # lockout: the correct secret is always accepted, so nobody can deny the operator access by
 # failing on purpose. Guessing is not a threat model here: the secret is 32+ random bytes.
@@ -150,6 +158,7 @@ def _pairs(raw: str) -> dict[str, str]:
 class GodModeSettings:
     login_secret: str | None = None
     origin: str | None = None  # the exact browser origin passkeys are bound to
+    secret_set: bool = False  # the variable still exists on the host, honoured or not
     archive_token: str | None = None
     chain_check: bool = False
     payer_classes: dict[str, str] = field(default_factory=dict)
@@ -184,6 +193,7 @@ class GodModeSettings:
         return cls(
             login_secret=secret,
             origin=origin,
+            secret_set=bool(env.get("GODMODE_LOGIN_SECRET")),
             archive_token=archive,
             chain_check=env.get("GODMODE_CHAIN_CHECK") == "1",
             payer_classes=classes,
@@ -753,6 +763,8 @@ class Auth:
         self.db = pk.AuthStore(Path(store.path).with_name(pk.DB_NAME))
         self.key = bytes.fromhex(self.db.meta("key"))
         self.passkeys: Any = None
+        if gm.login_secret is None or self.retired():
+            self.disable_legacy()  # also repairs whichever file lost its record
         if gm.origin is not None:
             try:
                 self.passkeys = pk.Passkeys(gm.origin, self.db)
@@ -765,15 +777,54 @@ class Auth:
         return hmac.new(self.key, payload, hashlib.sha256).hexdigest()
 
     def legacy_ends_at(self) -> float | None:
-        first = self.db.meta("first_passkey_login")
-        return float(first) + LEGACY_GRACE_S if first else None
+        proven = self.db.meta("backup_proven_at")
+        return float(proven) + LEGACY_GRACE_S if proven else None
+
+    def backup_proven(self) -> bool:
+        """At least two registered passkeys have each signed in."""
+        return sum(c["last_used_at"] is not None for c in self.db.credentials()) >= 2
+
+    def signed_in(self) -> None:
+        """After a passkey sign-in: start the old secret's last days once a backup is proven."""
+        if self.backup_proven():
+            self.db.set_meta_once("backup_proven_at", str(time.time()))
+
+    def retired(self) -> bool:
+        marked = "SELECT 1 FROM access_log WHERE kind='secret_disabled' LIMIT 1"
+        return bool(self.db.meta("legacy_disabled") or self.store.rows(marked))
+
+    def disable_legacy(self) -> None:
+        """For good, in both files: neither alone can bring the old secret back."""
+        if not self.store.rows("SELECT 1 FROM access_log WHERE kind='secret_disabled' LIMIT 1"):
+            self.store.log_access("secret_disabled", True, None)
+        self.store.rows(RETIRE_SECRET)
+        self.db.set_meta_once("legacy_disabled", str(time.time()))
 
     def legacy_open(self) -> bool:
         """Whether the old access secret still works. Checked on every request it opened."""
-        if not self.gm.login_secret or self.db.meta("legacy_disabled"):
+        if not self.gm.login_secret or self.retired():
             return False
         ends = self.legacy_ends_at()
-        return ends is None or time.time() < ends
+        if ends is not None and time.time() >= ends and self.backup_proven():
+            self.disable_legacy()
+            self.db.audit("secret_disabled", True, "host", "automatic")
+            return False
+        return True
+
+    def notice(self) -> str:
+        """What is left of the move to passkeys, shown on every page until it is done."""
+        if self.legacy_open():
+            if self.passkeys is None:
+                return ""
+            if not self.backup_proven():
+                return ("The old access secret still works. Sign in once with each of two "
+                        "different passkeys, then turn it off in Security.")  # fmt: skip
+            return "The old access secret still works. Turn it off in Security."
+        if self.gm.secret_set or self.gm.login_secret:
+            return ("The old access secret is off, but GODMODE_LOGIN_SECRET is still set on the "
+                    "host. Delete it: until then, restoring an old copy of the disk could "
+                    "bring it back.")  # fmt: skip
+        return ""
 
     def session(self, request: Request, touch: bool = True) -> Any:
         """The live session behind this request's cookie, or None."""
@@ -1455,7 +1506,8 @@ def security_html(auth: Auth, session: Any) -> str:
         ends = auth.legacy_ends_at()
         legacy = f"<p>Still works{f' until {iso(ends)}' if ends else ''}.</p>" + (
             '<button type="button" id="disable-secret">Turn off the old access secret</button>'
-            if session.credential_id is not None else ""
+            if session.credential_id is not None and auth.backup_proven()
+            else "<p>It can be turned off once two different passkeys have each signed in.</p>"
         )  # fmt: skip
     else:
         legacy = "<p>Off. Only passkeys work.</p>"
@@ -1499,6 +1551,13 @@ def create_app(
         for k, v in SECURITY_HEADERS.items():
             response.headers[k] = v
         return response
+
+    def private(content: str, status: int = 200) -> Response:
+        """A signed-in page, with what is left of the move to passkeys on top."""
+        notice = auth.notice()
+        if notice:
+            content = content.replace("<main>", f'<main><p class="alert">{_e(notice)}</p>', 1)
+        return page(content, status)
 
     def page(content: str, status: int = 200) -> Response:
         return secure(Response(content, status_code=status, media_type="text/html"))
@@ -1630,7 +1689,7 @@ def create_app(
             cid = auth.passkeys.authenticate(state, data.get("credential"))
         except pk.Refused as exc:
             return await failed("passkey_login", source, str(exc), "Sign-in failed. Try again.")
-        auth.db.set_meta_once("first_passkey_login", str(time.time()))
+        auth.signed_in()
         auth.db.audit("passkey_login", True, source, auth.db.credential(cid)["label"])
         csrf = secrets.token_urlsafe(24)
         response = secure(JSONResponse({"csrf": csrf}))
@@ -1735,7 +1794,9 @@ def create_app(
         s = data if isinstance(data, Response) else allowed(request)
         if isinstance(s, Response):
             return s
-        auth.db.set_meta_once("legacy_disabled", str(time.time()))
+        if not auth.backup_proven():
+            return refuse(409, "no_backup", "First sign in once with each of two passkeys.")
+        auth.disable_legacy()
         auth.db.audit("secret_disabled", True, auth.source(request))
         return secure(JSONResponse({"ok": True}))
 
@@ -1746,7 +1807,7 @@ def create_app(
         session = require(request)
         if isinstance(session, Response):
             return session
-        return page(security_html(auth, session))
+        return private(security_html(auth, session))
 
     async def logout(request: Request) -> Response:
         session = require(request)
@@ -1769,7 +1830,7 @@ def create_app(
             return session
         await prepare()
         s = evidence.summary()
-        return page(overview_html(s, evidence.purchases(), session.csrf))
+        return private(overview_html(s, evidence.purchases(), session.csrf))
 
     async def transactions(request: Request) -> Response:
         session = require(request)
@@ -1778,7 +1839,7 @@ def create_app(
         await prepare()
         f = {k: request.query_params.get(k, "").strip()[:80] for k in FILTERS}
         seq = store.head()["seq"]
-        return page(transactions_html(evidence.purchases(), f, seq, session.csrf))
+        return private(transactions_html(evidence.purchases(), f, seq, session.csrf))
 
     async def detail(request: Request) -> Response:
         session = require(request)
@@ -1791,14 +1852,14 @@ def create_app(
                 _page("Not found", "<p>No such purchase.</p>", None, session.csrf), 404
             )
         seq = store.head()["seq"]
-        return page(detail_html(found, evidence.timeline(pid), seq, session.csrf))
+        return private(detail_html(found, evidence.timeline(pid), seq, session.csrf))
 
     async def reconciliation(request: Request) -> Response:
         session = require(request)
         if isinstance(session, Response):
             return session
         await prepare()
-        return page(
+        return private(
             reconciliation_html(evidence.summary(), store.head()["seq"], session.csrf)
         )
 
@@ -1808,7 +1869,7 @@ def create_app(
             return session
         await prepare()
         store.log_access("export_view", True, auth.source(request))
-        return page(
+        return private(
             export_html(evidence.investor_export(), store.head()["seq"], session.csrf)
         )
 

@@ -478,11 +478,20 @@ def test_the_audit_trail_names_events_without_secrets(ops, mac, capsys):
 # -- the old secret -------------------------------------------------------------------------------
 
 
+def _backup(c, device, csrf, ops):
+    """Add a second passkey and prove it by signing in."""
+    assert _enroll(c, device, csrf=csrf, label="Backup").status_code == 200
+    assert _sign_in(ops.browser(), device).status_code == 200
+
+
 def test_the_old_secret_works_until_turned_off_then_never_again(ops, mac):
     old, c = ops.browser(), ops.browser()
     assert _secret_login(old).status_code == 303 and old.get("/ops/").status_code == 200
     assert "Turn off" not in old.get("/ops/security").text
     csrf = _sign_in(c, mac).json()["csrf"]
+    early = _post(c, "/legacy/disable", csrf=csrf)
+    assert early.status_code == 409 and early.json()["error"] == "no_backup"
+    _backup(c, Device(), csrf, ops)
     assert "Turn off the old access secret" in c.get("/ops/security").text
     assert _post(c, "/legacy/disable", csrf=csrf).status_code == 200
     assert old.get("/ops/").status_code == 303  # its open session ends too
@@ -492,14 +501,93 @@ def test_the_old_secret_works_until_turned_off_then_never_again(ops, mac):
     assert c.get("/ops/").status_code == 200
 
 
-def test_the_old_secret_expires_seven_days_after_the_first_passkey_sign_in(ops, mac):
-    assert _secret_login(ops.browser()).status_code == 303
-    assert ops.sql("SELECT value FROM meta WHERE key='first_passkey_login'") == []  # not started
-    _sign_in(ops.browser(), mac)
-    assert _secret_login(ops.browser()).status_code == 303
-    ops.sql("UPDATE meta SET value=? WHERE key='first_passkey_login'",
+def _seven_days_pass(ops):
+    ops.sql("UPDATE meta SET value=? WHERE key='backup_proven_at'",
             str(time.time() - gmod.LEGACY_GRACE_S))  # fmt: skip
+
+
+def test_the_old_secret_ends_by_itself_only_after_a_backup_has_signed_in(ops, mac):
+    started = "SELECT COUNT(*) FROM meta WHERE key='backup_proven_at'"
+    c, backup = ops.browser(), Device()
+    csrf = _sign_in(c, mac).json()["csrf"]
+    _sign_in(c, mac)  # the same passkey twice proves nothing more
+    csrf = _sign_in(c, mac).json()["csrf"]
+    assert _enroll(c, backup, csrf=csrf).status_code == 200
+    assert ops.sql(started) == [(0,)]  # registered, but never used: not proven
+    assert _sign_in(ops.browser(), backup).status_code == 200
+    assert ops.sql(started) == [(1,)]
+    assert _secret_login(ops.browser()).status_code == 303
+    # The backup is removed before the week is up: no proven way back in, so no cutoff.
+    bid = websafe_encode(backup.cid)
+    assert _post(c, "/passkeys/remove", {"id": bid}, csrf).status_code == 200
+    _seven_days_pass(ops)
+    assert _secret_login(ops.browser()).status_code == 303
+    _backup(c, Device(), csrf, ops)
     assert _secret_login(ops.browser()).status_code == 401
+    assert ("secret_disabled", "automatic") in ops.sql("SELECT kind, detail FROM audit")
+    ops.sql("DELETE FROM credentials WHERE label='Backup'")
+    assert _secret_login(ops.browser()).status_code == 401  # once off, off for good
+
+
+@pytest.mark.parametrize("lost", [pk.DB_NAME, "commerce_events.sqlite3"])
+@pytest.mark.parametrize("how", ["button", "automatic"])
+def test_losing_either_file_does_not_bring_the_old_secret_back(ops, mac, lost, how):
+    c = ops.browser()
+    csrf = _sign_in(c, mac).json()["csrf"]
+    _backup(c, Device(), csrf, ops)
+    if how == "button":
+        assert _post(c, "/legacy/disable", csrf=csrf).status_code == 200
+    else:
+        _seven_days_pass(ops)
+        assert _secret_login(ops.browser()).status_code == 401
+    (ops.dir / lost).unlink()
+    store = ce.EventStore(ops.dir / "commerce_events.sqlite3")
+    app = gmod.create_app(store, ops.dir / "web_read.sqlite3", ops.ledger, ops.settings)
+    c = TestClient(Starlette(routes=[Mount("/ops", app=app)]), base_url=ORIGIN,
+                   follow_redirects=False)  # fmt: skip
+    assert _secret_login(c).status_code == 401
+    assert 'name="secret"' not in c.get("/ops/login").text
+
+
+def test_an_older_build_refuses_the_retired_secret_too(ops, mac):
+    """A rollback restores the old build and its old variables but not the disk. Older builds call
+    log_access("login", True, ...) before they open a session."""
+    store = ce.EventStore(ops.dir / "commerce_events.sqlite3")
+    store.log_access("login", True, "x")  # allowed until the secret is retired
+    c = ops.browser()
+    csrf = _sign_in(c, mac).json()["csrf"]
+    _backup(c, Device(), csrf, ops)
+    assert _post(c, "/legacy/disable", csrf=csrf).status_code == 200
+    old_build = ce.EventStore(ops.dir / "commerce_events.sqlite3")
+    with pytest.raises(sqlite3.IntegrityError, match="retired"):
+        old_build.log_access("login", True, "x")
+    old_build.log_access("login", False, "x")  # everything else is still recorded
+    old_build.log_access("export_view", True, "x")
+    assert old_build.append("delivered", purchase_id="p1")  # payment events are untouched
+
+
+def test_every_page_says_what_is_left_until_the_variable_is_deleted(tmp_path, capsys):
+    ops, mac, c = Ops(tmp_path, secret_set=True), Device(), None
+    assert _enroll(ops.browser(), mac, ops.link(capsys)).status_code == 200
+    c = ops.browser()
+    csrf = _sign_in(c, mac).json()["csrf"]
+    assert "Sign in once with each of two" in c.get("/ops/").text
+    _backup(c, Device(), csrf, ops)
+    assert "Turn it off in Security" in c.get("/ops/transactions").text
+    _post(c, "/legacy/disable", csrf=csrf)
+    for path in ("/ops/", "/ops/reconciliation", "/ops/export", "/ops/security"):
+        assert "GODMODE_LOGIN_SECRET is still set" in c.get(path).text
+    assert "GODMODE_LOGIN_SECRET" not in ops.browser().get("/ops/login").text  # visitors: no hint
+    env = {"GODMODE_PASSKEYS": "1", "GODMODE_ORIGIN": ORIGIN}
+    done = gmod.GodModeSettings.from_env(env)
+    assert not done.secret_set and gmod.GodModeSettings.from_env(
+        {**env, "GODMODE_LOGIN_SECRET": SECRET}).secret_set  # fmt: skip
+    app = gmod.create_app(ce.EventStore(tmp_path / "commerce_events.sqlite3"),
+                          tmp_path / "web_read.sqlite3", ops.ledger, done)  # fmt: skip
+    after = TestClient(Starlette(routes=[Mount("/ops", app=app)]), base_url=ORIGIN)
+    after.cookies.set(gmod.COOKIE, c.cookies.get(gmod.COOKIE), domain="ops.test", path="/ops")
+    page = after.get("/ops/")
+    assert page.status_code == 200 and "old access secret" not in page.text
 
 
 def test_old_secret_sessions_last_an_hour(ops):
