@@ -12,8 +12,10 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
 import sqlite3
 import sys
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -1192,7 +1194,7 @@ def test_a_bundle_settlement_never_relists_the_page_at_its_price(tmp_path):
     run(go())
 
 
-def test_preflight_checks_the_offers_this_deploy_would_serve(tmp_path, monkeypatch, capsys):
+def test_preflight_checks_the_offers_this_deploy_would_serve(tmp_path, monkeypatch, capsys, caplog):
     pytest.importorskip("cdp")
     monkeypatch.syspath_prepend(str(ROOT / "hosted" / "budget_gateway"))
     preflight = _load("preflight_bundle_offers", ROOT / "hosted/budget_gateway/preflight.py")
@@ -1205,6 +1207,12 @@ def test_preflight_checks_the_offers_this_deploy_would_serve(tmp_path, monkeypat
         "BG_PUBLIC_BASE_URL": "https://h.test/hosted"})  # fmt: skip
     env = {"READ_PAY_TO": READ, "READ_CREDITS": "1", "READ_SIWX_CREDITS": "on",
            "READ_BUNDLE_OFFERS": "first"}  # fmt: skip
+    # Building Web Read on its own (no Hosted credits) doesn't log either feature as off: the
+    # live service is the combined app, checked below.
+    with caplog.at_level(logging.WARNING):
+        with tempfile.TemporaryDirectory() as tmp:
+            cohost.web_read_from_env(settings, {**preflight._standalone(env), "READ_DATA_DIR": tmp})
+    assert not [r for r in caplog.records if "are off on" in r.getMessage()]
     assert preflight.check_read_bundle_offers(cohost, settings, env) == []
     assert "first; every offer passes" in capsys.readouterr().out
     for mode in ("first", "redeem"):
