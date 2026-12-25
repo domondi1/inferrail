@@ -80,11 +80,12 @@ async def _dns(host: str, port: int) -> list[str]:
 
 
 @contextlib.contextmanager
-def _server(tmp_path: Path, fac: FakeFacilitator, mcp: bool = True):
+def _server(tmp_path: Path, fac: FakeFacilitator, mcp: bool = True, **extra: str):
     env = {
         "READ_PAY_TO": PAY_TO, "READ_RESOURCE_URL": "http://testserver/v1/page",
         "READ_DATA_DIR": str(tmp_path), "BG_OPERATOR_TOKEN": "op-token",
     }  # fmt: skip
+    env |= extra
     if mcp:
         env["READ_MCP"] = "1"
     settings = svc.Settings.from_env(env)
@@ -286,3 +287,41 @@ def test_the_mcp_settle_call_carries_the_tools_discovery_metadata(tmp_path):
         assert settled.resource is not None and settled.resource.url == "mcp://tool/read_page"
         bazaar = (settled.extensions or {}).get("bazaar")
         assert bazaar and bazaar["info"]["input"]["toolName"] == "read_page"
+
+
+def _status_on(c: TestClient, host: str) -> int:
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    return c.post("/mcp/", headers={**HEADERS, "host": host}, json=message).status_code
+
+
+def test_an_extra_hostname_is_refused_until_it_is_configured(tmp_path):
+    with _server(tmp_path, FakeFacilitator()) as (c, _):
+        assert _status_on(c, "testserver") == 200
+        assert _status_on(c, "api.example.test") == 421
+
+
+def test_a_configured_hostname_sells_the_same_offer_and_settles_once(tmp_path):
+    fac = FakeFacilitator()
+    with _server(tmp_path, fac, PUBLIC_EXTRA_HOSTS=" API.example.test ") as (c, _):
+        assert _status_on(c, "testserver") == 200
+        assert _status_on(c, "other.example.test") == 421
+        c.headers["host"] = "api.example.test"
+        _init(c)
+        required = _payment_required(_call(c, {"url": "https://news.test/a"}))
+        assert str(required.resource.url) == "mcp://tool/read_page"  # no hostname in the offer
+        meta = _pay(required)
+        paid = _call(c, {"url": "https://news.test/a", "request_id": "r"}, meta)
+        assert paid.get("isError") is not True
+        c.headers["host"] = "testserver"  # the same payment on the other hostname
+        _call(c, {"url": "https://news.test/a", "request_id": "r"}, meta)
+        assert _stats(c)["settled_reads"] == 1
+        assert len(fac.calls_to("settle")) == 1
+
+
+@pytest.mark.parametrize("bad", ["https://api.example.test", "api.example.test/x", "*", "*.a.test"])
+def test_a_malformed_extra_hostname_stops_the_start(tmp_path, bad):
+    with pytest.raises(RuntimeError, match="PUBLIC_EXTRA_HOSTS"):
+        svc.Settings.from_env(
+            {"READ_PAY_TO": PAY_TO, "READ_RESOURCE_URL": "http://t/v1/page",
+             "READ_DATA_DIR": str(tmp_path), "PUBLIC_EXTRA_HOSTS": bad}
+        )  # fmt: skip
