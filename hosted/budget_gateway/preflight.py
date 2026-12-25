@@ -161,7 +161,8 @@ def check(
             )
     if env.get("READ_PAY_TO"):
         with tempfile.TemporaryDirectory() as tmp:  # never touch the real disk here
-            web_read = cohost.web_read_from_env(settings, {**env, "READ_DATA_DIR": tmp})
+            alone = {**_standalone(env), "READ_DATA_DIR": tmp}
+            web_read = cohost.web_read_from_env(settings, alone)
         if web_read is None:
             problems.append(
                 "Web Read is configured (READ_PAY_TO) but would not mount; the configuration "
@@ -281,6 +282,14 @@ def _offline_facilitator(s: Any) -> Any:
     return mock.patch.object(HTTPFacilitatorClient, "get_supported", lambda self: answer)
 
 
+def _standalone(env: dict[str, str]) -> dict[str, str]:
+    """The environment for building a Web Read route on its own, without Hosted's credits. Sign-in
+    credits and bundle offers only work with those credits, so on their own they would log that
+    they are off: a false alarm on every deploy, since the live service is the combined app.
+    `check_read_bundle_offers` checks both there, with Hosted's credits."""
+    return {**env, "READ_SIWX_CREDITS": "off", "READ_BUNDLE_OFFERS": "off"}
+
+
 def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
     """Each paid route's own unpaid 402, as this deploy would serve it, checked against the CDP
     facilitator's published verify schema (hosted/web_read/x402_contract.py). A buyer echoes the
@@ -313,7 +322,7 @@ def check_offers(cohost: Any, settings: Any, env: dict[str, str]) -> list[str]:
         if not env.get(flag) or factory is None:
             continue
         with tempfile.TemporaryDirectory() as tmp:  # never touch the real disk here
-            mounted = factory(settings, {**env, "READ_DATA_DIR": tmp + "/r",
+            mounted = factory(settings, {**_standalone(env), "READ_DATA_DIR": tmp + "/r",
                                          **{d: f"{tmp}/{d.lower()}" for d in dirs}})  # fmt: skip
             if flag == "INTEL_PAY_TO" and (mounted is None or mounted[1] is None):
                 # Its free index keeps serving, so nothing else would show the paid route is off.
