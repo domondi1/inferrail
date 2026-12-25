@@ -11,7 +11,7 @@ Desktop asks for two settings when you install it:
   signed.
 - **Prepaid Web Read credits (USD per day):** default 0, which never buys anything prepaid. With a
   wallet key and a value of at least 0.50 (and a daily budget at least 0.01 higher), the extension may
-  buy a Web Read bundle from the wallet, at most that much a day: $1 (1,200 credits, 600 pages), or
+  buy a Web Read bundle from the wallet, at most that much a day: $1 (2,000 credits, 1,000 pages), or
   $0.50 (500 credits, 250 pages) when $1 doesn't fit. Credits the
   wallet already holds are always used first; otherwise each page is paid at $0.002.
 

@@ -135,7 +135,7 @@ way you have authorized:
    credits your wallet bought with no key, by signing in with the same wallet; no payment);
 2. a purchase whose outcome isn't known yet is checked before anything else is bought: never
    paid twice;
-3. the $1 bundle (1,200 credits, 600 pages, while the live offer says so) is bought once when
+3. the $1 bundle (2,000 credits, 1,000 pages, while the live offer says so) is bought once when
    you authorized prepaid purchases and the offer is exactly the expected one (amount, address,
    USDC on Base);
 4. the $0.50 bundle (500 credits, 250 pages; from 0.6.0) is bought instead when $1 is more than

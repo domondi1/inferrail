@@ -4,7 +4,7 @@
   "display_name": "Inferrail Web Read",
   "version": "0.6.0",
   "description": "Read web pages as clean Markdown with their dates, authors and a content hash. $0.002 per delivered page, from prepaid credits or your own wallet, under a daily budget.",
-  "long_description": "Read public webpages and text-layer PDFs as Markdown with source metadata and a content hash, check package versions for known vulnerabilities, look up a domain's DNS, SPF/DMARC and registration, and profile a Base address's x402 payments. Pay with a prepaid Inferrail API key, or a funded x402 wallet on Base. A delivered result costs $0.002 (an address profile $0.01); failed delivery is uncharged, and matching requests can recover a paid result within 10 minutes. With a wallet, Web Read credits the wallet already holds are used first. Buying a prepaid bundle ($1 for 1,200 credits, or $0.50 for 500 when $1 doesn't fit) needs a prepaid allowance that covers it, and it must also fit the daily budget; otherwise each page is paid at $0.002. The local daily budget persists across restarts; it is not an account-wide cap across separate clients. A person authorizes and funds the workspace or wallet first. Nothing here creates or funds a wallet.",
+  "long_description": "Read public webpages and text-layer PDFs as Markdown with source metadata and a content hash, check package versions for known vulnerabilities, look up a domain's DNS, SPF/DMARC and registration, and profile a Base address's x402 payments. Pay with a prepaid Inferrail API key, or a funded x402 wallet on Base. A delivered result costs $0.002 (an address profile $0.01); failed delivery is uncharged, and matching requests can recover a paid result within 10 minutes. With a wallet, Web Read credits the wallet already holds are used first. Buying a prepaid bundle ($1 for 2,000 credits, or $0.50 for 500 when $1 doesn't fit) needs a prepaid allowance that covers it, and it must also fit the daily budget; otherwise each page is paid at $0.002. The local daily budget persists across restarts; it is not an account-wide cap across separate clients. A person authorizes and funds the workspace or wallet first. Nothing here creates or funds a wallet.",
   "author": {
     "name": "Inferrail",
     "url": "https://github.com/domondi1/inferrail"
@@ -101,7 +101,7 @@
     "prepaid_max_usd_per_day": {
       "type": "number",
       "title": "Prepaid Web Read credits (USD per day)",
-      "description": "With a wallet key: the most spent per UTC day buying prepaid Web Read credits ($1 for 1,200 credits, 600 pages; or $0.50 for 500 credits, 250 pages, when $1 doesn't fit). 0 (default): never buy; each page is paid at $0.002. A purchase must also fit the daily budget: set that at least $0.01 higher.",
+      "description": "With a wallet key: the most spent per UTC day buying prepaid Web Read credits ($1 for 2,000 credits, 1,000 pages; or $0.50 for 500 credits, 250 pages, when $1 doesn't fit). 0 (default): never buy; each page is paid at $0.002. A purchase must also fit the daily budget: set that at least $0.01 higher.",
       "default": 0,
       "min": 0,
       "max": 5

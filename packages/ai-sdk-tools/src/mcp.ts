@@ -16,7 +16,7 @@
  *   INFERRAIL_PREPAID_MAX_USD_PER_DAY
  *                              with INFERRAIL_WALLET_KEY: explicit authorization to buy prepaid
  *                              Web Read credits, at most this much per UTC day: the $1 bundle
- *                              (1,200 credits, 600 pages, while the live offer says so), or the
+ *                              (2,000 credits, 1,000 pages, while the live offer says so), or the
  *                              $0.50 one (500 credits, 250 pages) when $1 doesn't fit. Unset or
  *                              0: nothing prepaid is ever bought. A purchase must also fit
  *                              INFERRAIL_MAX_USD_PER_DAY, which needs $0.01 more than it.
