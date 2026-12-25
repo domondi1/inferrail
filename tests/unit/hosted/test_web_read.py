@@ -1219,3 +1219,32 @@ def test_formats_never_reaches_the_published_or_echoed_schema(tmp_path):
     assert "formats" not in svc.PageRequest.model_json_schema()["properties"]
     c = _client(tmp_path, {}, FakeFacilitator())
     assert '"formats": ["markdown"]' in c.get("/llms.txt").text
+
+
+def test_the_x402_manifest_lists_each_paid_route_of_the_openapi_description(tmp_path):
+    # x402scan's fallback discovery document: {"version": 1, "resources": [absolute URLs]}.
+    app, _ = _combined(tmp_path, {"READ_PAY_TO": PAY_TO})
+    with TestClient(app) as c:
+        r = c.get("/.well-known/x402")
+        assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"
+        assert c.get("/.well-known/x402.json").json() == r.json()
+        body = r.json()
+        assert body["version"] == 1 and "http://testserver/read/v1/page" in body["resources"]
+        paths = c.get("/openapi.json").json()["paths"]
+        for url in body["resources"]:
+            path = url.removeprefix("http://testserver")
+            assert path in paths and "{" not in path
+            assert any("x-payment-info" in op for op in paths[path].values())
+            # every listed route answers an unpaid request with a payment offer, not a 404
+            if "post" in paths[path] and path == "/read/v1/page":
+                assert c.post(path, json={"url": "https://example.com/"}).status_code == 402
+
+
+def test_robots_allows_everything_and_points_at_the_descriptions(tmp_path):
+    app, _ = _combined(tmp_path, {"READ_PAY_TO": PAY_TO})
+    with TestClient(app) as c:
+        r = c.get("/robots.txt")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+        assert r.text.startswith("User-agent: *\nAllow: /\n")
+        assert "http://testserver/.well-known/x402" in r.text
+        assert "Disallow" not in r.text

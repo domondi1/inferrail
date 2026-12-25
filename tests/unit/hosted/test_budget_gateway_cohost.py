@@ -419,7 +419,7 @@ def test_unmatched_paths_on_the_shared_origin_log_as_unmatched_with_a_fixed_prob
     caplog.set_level(logging.INFO, logger="inferrail.cost_gateway")
     with TestClient(build()) as client:
         ids = {}
-        for path in ("/mcp", "/.well-known/x402", "/secret-caller-text-123"):
+        for path in ("/mcp", "/.well-known/mcp.json", "/secret-caller-text-123"):
             r = client.get(path)
             assert r.status_code == 404
             ids[path] = r.headers["x-request-id"]
@@ -430,7 +430,7 @@ def test_unmatched_paths_on_the_shared_origin_log_as_unmatched_with_a_fixed_prob
             line = json.loads(formatter.format(record))
             lines[line.get("request_id")] = line
     assert [lines[ids[p]]["route"] for p in ids] == ["unmatched"] * 3
-    assert [lines[ids[p]]["probe"] for p in ids] == ["mcp", "x402-discovery", "other"]
+    assert [lines[ids[p]]["probe"] for p in ids] == ["mcp", "mcp-discovery", "other"]
     assert not any("secret-caller-text" in json.dumps(line) for line in lines.values())
 
 

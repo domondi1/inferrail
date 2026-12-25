@@ -359,6 +359,13 @@ def create_combined_app(
     async def llms(_: Request) -> PlainTextResponse:
         return PlainTextResponse(origin_llms(app))
 
+    async def x402_manifest(_: Request) -> JSONResponse:
+        headers = {"access-control-allow-origin": "*", "cache-control": "public, max-age=3600"}
+        return JSONResponse(origin_x402_manifest(app), headers=headers)
+
+    async def robots(_: Request) -> PlainTextResponse:
+        return PlainTextResponse(origin_robots(app))
+
     async def favicon(_: Request) -> RedirectResponse:
         return RedirectResponse(SITE + "/favicon.ico", status_code=301)
 
@@ -368,6 +375,9 @@ def create_combined_app(
         Route("/", home),
         Route("/llms.txt", llms),
         Route("/.well-known/api-catalog", api_catalog),
+        Route("/.well-known/x402", x402_manifest),
+        Route("/.well-known/x402.json", x402_manifest),
+        Route("/robots.txt", robots),
         Route("/favicon.ico", favicon),
         Route("/v1/operator/memory", operator_memory),
         Mount(PREFIX, app=hosted_app),
@@ -2130,6 +2140,36 @@ def origin_api_catalog(app: Starlette) -> dict[str, Any]:
             }
         ]
     }
+
+
+def origin_x402_manifest(app: Starlette) -> dict[str, Any]:
+    """`/.well-known/x402`: the paid routes as absolute URLs, in the shape x402scan's discovery
+    reads when it falls back from the OpenAPI description. Derived from that description, so the
+    two can't disagree; a templated path (`{address}`) is left out because it is not a URL."""
+    origin = app.state.hosted_settings.public_base_url.removesuffix(PREFIX)
+    resources = []
+    for path, ops in origin_openapi(app)["paths"].items():
+        paid = any(
+            isinstance(op, dict)
+            and any("x402" in proto for proto in op.get("x-payment-info", {}).get("protocols", []))
+            for op in ops.values()
+        )
+        if paid and "{" not in path:
+            resources.append(f"{origin}{path}")
+    return {"version": 1, "resources": resources}
+
+
+def origin_robots(app: Starlette) -> str:
+    """`/robots.txt`: everything may be fetched; where the machine-readable descriptions are."""
+    origin = app.state.hosted_settings.public_base_url.removesuffix(PREFIX)
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "\n"
+        f"# API description: {origin}/openapi.json\n"
+        f"# Paid x402 routes: {origin}/.well-known/x402\n"
+        f"# Guide for agents: {origin}/llms.txt\n"
+    )
 
 
 def _bundle_line(settings: Any, base: str, origin: str) -> str:
