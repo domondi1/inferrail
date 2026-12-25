@@ -44,7 +44,7 @@
         "paid_credits": 1000,
         "bonus_credits": 1000,
         "results": 1000,
-        "terms_status": "unverified: the 2,000-credit terms take effect with BG_X402_BUNDLE_BONUS_CREDITS=1000; the verification below is of the earlier 1,200-credit terms",
+        "terms_status": "verified 2026-12-25 from live /hosted/pricing: 2,000 credits (1,000 paid + 1,000 bonus) for $1; no purchase made",
         "payment_methods": [
           "x402_base_usdc"
         ],

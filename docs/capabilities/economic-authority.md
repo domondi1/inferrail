@@ -200,7 +200,7 @@ Any x402-capable agent with a plain EVM private key (e.g. `x402`'s
 `EthAccountSigner`), plus an `a2a-sdk` client for the operations above —
 no CDP account, no Inferrail account, no prior relationship with
 Inferrail. See
-[`examples/economic_authority_session.py`](../../examples/economic_authority_session.py)
+[`examples/economic_authority_session.py`](https://github.com/domondi1/inferrail/blob/main/examples/economic_authority_session.py)
 for a complete, standalone client covering discovery through recovery.
 
 ## Limitations

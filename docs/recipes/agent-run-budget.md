@@ -117,7 +117,7 @@ reservation, that call gets a 402 like:
 ```
 
 A complete, runnable version is in
-[`examples/agent_run_budget.py`](../../examples/agent_run_budget.py). It
+[`examples/agent_run_budget.py`](https://github.com/domondi1/inferrail/blob/main/examples/agent_run_budget.py). It
 is exercised in CI against the gateway: 8 parallel calls on a budget with
 room for 4 → 4 answered, 4 refused, 4 provider calls.
 

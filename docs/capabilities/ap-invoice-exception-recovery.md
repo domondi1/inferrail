@@ -242,7 +242,7 @@ invoice field values or provider credentials.
 If you'd rather not run your own store, an authenticated hosted API
 performs the decide/persist/report steps remotely — retry execution
 still always happens in your own process. See
-[`hosted/ap_exceptions/README.md`](../../hosted/ap_exceptions/README.md)
+[`hosted/ap_exceptions/README.md`](https://github.com/domondi1/inferrail/blob/main/hosted/ap_exceptions/README.md)
 for the full contract, env vars, and deployment instructions.
 
 ```
@@ -265,7 +265,7 @@ hosted service never executes your retry adapter itself (see "Data
 boundary," below), a caller using the hosted API is responsible for
 running `estimate_cost`/`authorize_retry_cost` locally, before calling
 `.../retry-attempts` — see
-[`examples/ap_invoice_exception_recovery/hosted_client_example.py`](../../examples/ap_invoice_exception_recovery/hosted_client_example.py)
+[`examples/ap_invoice_exception_recovery/hosted_client_example.py`](https://github.com/domondi1/inferrail/blob/main/examples/ap_invoice_exception_recovery/hosted_client_example.py)
 for the full pattern.
 
 **The hosted API enforces the same lifecycle rules as the local SDK
@@ -298,7 +298,7 @@ that file would make it drift from whichever is actually deployed).
 
 The smallest useful connection between this module's own records and
 Inferrail's separate Work Economics reporting:
-[`inferrail.ap.work_economics_export.export_work_economics_events`](../../src/inferrail/ap/work_economics_export.py)
+[`inferrail.ap.work_economics_export.export_work_economics_events`](https://github.com/domondi1/inferrail/blob/main/src/inferrail/ap/work_economics_export.py)
 reads one `work_id`'s recorded retry attempt and/or review outcome from
 `RecoveryStore` and returns 0–2 plain dicts shaped exactly like
 `hosted/work_economics/capability.py`'s `EconomicEvent.from_dict()`
@@ -333,7 +333,7 @@ guessed shape.
   recovery," above) is, by definition, not acknowledged by anything —
   feeding it into the same list a caller sums into a cost total would
   let an unconfirmed number quietly become part of an accepted figure.
-  [`export_unconfirmed_late_result`](../../src/inferrail/ap/work_economics_export.py)
+  [`export_unconfirmed_late_result`](https://github.com/domondi1/inferrail/blob/main/src/inferrail/ap/work_economics_export.py)
   surfaces it instead as a **structurally distinct**, non-`EconomicEvent`-
   shaped dict (no `price_basis`, no `currency`, explicitly marked
   `"confirmed": False`) for a caller to display or log for audit —
@@ -371,7 +371,7 @@ is not a claim that AP and Work Economics already share one ledger.
 ## Platform notes
 
 Verified natively on Windows, macOS, and Linux —
-[`.github/workflows/platform-verify.yml`](../../.github/workflows/platform-verify.yml)
+[`.github/workflows/platform-verify.yml`](https://github.com/domondi1/inferrail/blob/main/.github/workflows/platform-verify.yml)
 builds the wheel and installs it into a clean venv on each OS
 (`windows-latest`, `macos-latest`, `ubuntu-latest`, not an emulated
 container), then runs the documented demo/report commands, the local
@@ -418,6 +418,6 @@ pip install "inferrail[ap]"    # + OpenAIRetryAdapter's openai dependency
 inferrail ap demo              # fixture-based, zero-key walkthrough
 ```
 
-See [`examples/ap_invoice_exception_recovery/`](../../examples/ap_invoice_exception_recovery/)
+See [`examples/ap_invoice_exception_recovery/`](https://github.com/domondi1/inferrail/tree/main/examples/ap_invoice_exception_recovery)
 for the full walkthrough, including live-provider execution and a custom
 integration example.

@@ -31,7 +31,7 @@ kind of payload; this is a structural property of the schema, not a filter.
 Any x402-capable agent. A plain EVM private key is sufficient (e.g.
 `x402`'s `EthAccountSigner`) — no CDP account, no Inferrail account, no
 prior relationship with Inferrail is required. See
-[`examples/work_economics_purchase.py`](../../examples/work_economics_purchase.py)
+[`examples/work_economics_purchase.py`](https://github.com/domondi1/inferrail/blob/main/examples/work_economics_purchase.py)
 for a complete, standalone buyer.
 
 ## Endpoint

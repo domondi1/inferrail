@@ -59,3 +59,10 @@ Tokens are estimated as characters ÷ 4.
 - **Metadata.** Most pages declare a canonical URL, a description and a language, and Web
   Read returns them as JSON fields. News and encyclopedia pages also declare a published date
   and authors. Raw HTML has the same facts buried in markup.
+
+## List prices
+
+`cost.py` computes what reading pages costs at published prices, from the dated and sourced
+`prices.json`. It backs [the cost page](https://tryinferrail.com/web-read/cost/) and calls no
+provider. When a price changes, update `prices.json` and its date, then the page;
+`tests/unit/test_web_read_cost_page.py` fails if they disagree.

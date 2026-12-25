@@ -1,0 +1,10 @@
+{
+  "checked": "2026-12-25",
+  "note": "List prices for reading pages one at a time as Markdown, without a subscription. pdf_page_usd is what each page of a PDF adds; null means the provider's pricing page doesn't say.",
+  "offers": [
+    {"id": "inferrail_card", "name": "Inferrail Web Read, card", "page_usd": "0.002", "minimum_usd": "10", "pdf_page_usd": "0", "source": "https://tryinferrail.com/pricing/"},
+    {"id": "inferrail_usdc", "name": "Inferrail Web Read, $1 USDC bundle", "page_usd": "0.001", "minimum_usd": "1", "pdf_page_usd": "0", "source": "https://tryinferrail.com/pricing/"},
+    {"id": "firecrawl_payg", "name": "Firecrawl, pay as you go", "page_usd": "0.002", "minimum_usd": "5", "pdf_page_usd": "0.002", "free_pages_month": 1000, "source": "https://docs.firecrawl.dev/billing"},
+    {"id": "webcrawlerapi_payg", "name": "WebCrawlerAPI, pay as you go", "page_usd": "0.002", "minimum_usd": null, "pdf_page_usd": null, "source": "https://webcrawlerapi.com/pricing"}
+  ]
+}

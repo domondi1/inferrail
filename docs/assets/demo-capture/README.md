@@ -2,7 +2,7 @@
 
 The exact output behind [`../inferrail-demo.gif`](../inferrail-demo.gif),
 recorded from a real run of the published `inferrail` package by
-[`scripts/render_demo_gif.py --capture`](../../../scripts/render_demo_gif.py).
+[`scripts/render_demo_gif.py --capture`](https://github.com/domondi1/inferrail/blob/main/scripts/render_demo_gif.py).
 All data is synthetic: a fake provider, made-up prices labeled `DEMO`,
 and no provider billing.
 
