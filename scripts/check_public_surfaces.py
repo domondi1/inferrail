@@ -112,7 +112,7 @@ def check_local() -> list[str]:
             # checks the catalog against the live offer.
             skill = (ROOT / "skills" / "inferrail-web-read" / "SKILL.md").read_text()
             developers = (DOCS / "developers" / "index.html").read_text()
-            credits, pages = f"{bundle['credits']:,} credits", f"{bundle['results']}"
+            credits, pages = f"{bundle['credits']:,} credits", f"{bundle['results']:,}"
             surfaces = {"llms.txt": repo, "docs/llms.txt": website, "README": readme,
                         "pricing page": pricing, "developers page": developers,
                         "Web Read skill": skill}  # fmt: skip

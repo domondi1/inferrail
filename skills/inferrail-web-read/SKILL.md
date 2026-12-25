@@ -1,6 +1,6 @@
 ---
 name: inferrail-web-read
-description: Read public web pages as clean markdown with each page's own metadata (description, canonical URL, authors, published and modified dates, language), one URL for $0.002 or up to 10 URLs in one call at $0.002 per page, paid in USDC from a wallet your agent already has (AgentCash or any x402/MPP client), from prepaid credits when your user has authorized it ($1 of USDC on Base buys 600 pages), or with no wallet from an Inferrail API key your agent can create itself. Use when a task needs the text of an article, docs page, changelog or product page, or evidence from several sources; a page that can't be read (blocked, missing, bot check, JavaScript-only) is never charged, and a retry never pays twice.
+description: Read public web pages as clean markdown with each page's own metadata (description, canonical URL, authors, published and modified dates, language), one URL for $0.002 or up to 10 URLs in one call at $0.002 per page, paid in USDC from a wallet your agent already has (AgentCash or any x402/MPP client), from prepaid credits when your user has authorized it ($1 of USDC on Base buys 1,000 pages), or with no wallet from an Inferrail API key your agent can create itself. Use when a task needs the text of an article, docs page, changelog or product page, or evidence from several sources; a page that can't be read (blocked, missing, bot check, JavaScript-only) is never charged, and a retry never pays twice.
 ---
 
 # Inferrail Web Read
@@ -38,7 +38,7 @@ refused and never charged.
 ## Choosing how to pay
 
 Every page costs the same $0.002 (2 credits), however you pay. Prepaying changes how often you
-pay, not the price: one payment and one on-chain settlement for up to 600 pages, then each
+pay, not the price: one payment and one on-chain settlement for up to 1,000 pages, then each
 read is a single request with an API key, with no 402 round trip and no signature per page.
 Go down this list and take the first that fits:
 
@@ -49,7 +49,7 @@ Go down this list and take the first that fits:
 2. **A purchase that may still settle, or a key you lost.** If a prepaid purchase's answer was
    lost, timed out or came back 402 after you paid, or you bought with no key and lost the key,
    recover it before buying anything else (below): your wallet's credits are still there.
-3. **The $1 bundle: 1,200 credits (1,000 + 200 bonus), 600 pages.** It's the preferred
+3. **The $1 bundle: 2,000 credits (1,000 + 1,000 bonus), 1,000 pages.** It's the preferred
    purchase when *all* of these hold:
    - you may prepay $1: either your user or the policy you run under gave you a prepaid
      allowance, or a standing budget for web reading or Inferrail, and you expect to keep
@@ -98,7 +98,7 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/hosted/v1
   -m POST -H "Content-Type: application/json" -b '{}' --max-amount 1
 ```
 
-- `status: settled`, `credits` (the live offer's total, bonus included: 1,200 while it
+- `status: settled`, `credits` (the live offer's total, bonus included: 2,000 while it
   says so) and `api_key`: done. The key is shown once: store it
   where your user can find it, tell them where, and never print it in logs, commit it or put it
   in a URL. Read on the credits route with it. Paying again from the same wallet with no key
@@ -178,7 +178,7 @@ npx agentcash@0.17.1 fetch https://inferrail-cost-gateway.onrender.com/read/v1/p
 ```
 
 - A wallet with credits is served from them and pays nothing. Without credits, it buys the $1
-  bundle (600 pages) if your limit and wallet both cover $1; else the $0.50 one (250 pages) if both
+  bundle (1,000 pages) if your limit and wallet both cover $1; else the $0.50 one (250 pages) if both
   cover that; else it pays $0.002 for the page. This page comes from the bundle it buys.
 - `X-Inferrail-Max-Usd` tells the service your limit, so it offers nothing above it; `--max-amount`
   enforces it. Never set either above what your user or policy allows.

@@ -28,7 +28,7 @@ need a page's text to finish a task: research, citation checks, docs lookups, ex
   when every page is delivered. If any page fails, nothing is charged, no content is returned,
   and `results` says which URLs failed so you can send again without them (`batch.py`).
 - **Prepaid bundles in the same 402 (off by default, `READ_BUNDLE_OFFERS=listed` or `first`):**
-  the `PAYMENT-REQUIRED` header also offers prepaid bundles (for example $1.00 for 600 pages), so
+  the `PAYMENT-REQUIRED` header also offers prepaid bundles (for example $1.00 for 1,000 pages), so
   a client can choose one there. One signed payment buys the bundle, adds the credits to the
   paying wallet and reads the page from them. `listed` keeps the page price first; `first` puts
   the bundles first; a client that doesn't take one gets the page price first on its next try.

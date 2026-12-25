@@ -8,7 +8,7 @@
 Two ways to pay for the same page, at the same $0.002:
 - per page: one x402 or MPP payment per delivered page (`/read/v1/page`), no account, no key;
 - prepaid credits: one USDC payment on Base for 1,000 credits ($1, 500 pages: the pack), or
-  the bundle with its bonus credits (1,200 credits, 600 pages, while its live offer says so;
+  the bundle with its bonus credits (2,000 credits, 1,000 pages, while its live offer says so;
   `live_offers()` reads the current terms) on a free workspace key, then
   one plain request per page (`/read/credits/v1/page`), with no 402 round trip, signature or
   settlement per page.

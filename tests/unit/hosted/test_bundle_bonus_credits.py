@@ -201,3 +201,49 @@ def test_an_offer_the_facilitator_would_reject_never_starts(mods):  # noqa: F811
     with pytest.raises(ValueError, match="CDP accepts at most 500"):
         mods._bundle_description("x" * 501)
     assert mods._bundle_description("x" * 500) == "x" * 500
+
+
+THOUSAND = {**ONE, "BG_X402_BUNDLE_KEYLESS": "1", "BG_X402_BUNDLE_BONUS_CREDITS": "1000"}
+
+
+def test_a_thousand_page_bundle_is_said_in_its_offers_and_note_and_fits(build, monkeypatch):  # noqa: F811
+    # $1 for 1,000 pages: 1,000 paid credits + 1,000 bonus, 2 credits a page. The bundle sentence
+    # in Web Read's own listing is dropped, not truncated, if it doesn't fit: it must be there.
+    monkeypatch.setenv("READ_BUNDLE_OFFERS", "first")
+    app = build("thousand", **THOUSAND)
+    with TestClient(app) as c:
+        r = c.post("/read/v1/page", json={"url": "https://example.com/"})
+        listed = decode_payment_required(c.post("/read/v1/page")).resource.description
+        bundle = decode_payment_required(c.post("/hosted/v1/credits/x402/bundle", json={}))
+    assert r.json()["prepaid"]["summary"].startswith("Retrieve up to 1,000 supported public")
+    assert "1,000 pages" in listed, listed
+    svc = sys.modules["web_read_service"]
+    assert len(listed) <= svc.OFFER_DESCRIPTION_MAX
+    # The bundle's own offer, echoed to the facilitator (500 characters at most).
+    assert "1,000 Web Read pages" in bundle.resource.description
+    assert len(bundle.resource.description) <= 500
+
+
+def _cohost():
+    return sys.modules.get("budget_gateway_cohost")
+
+
+@pytest.mark.parametrize(
+    ("bonus", "price", "cost", "ok"),
+    [
+        (0, "0.002", "0.0015", True),  # no bonus: the existing price guard alone applies
+        (200, "0.002", "0.0015", True),  # 1,000/1,200 of $0.002 = $0.00167 > $0.0015
+        (1000, "0.002", "0.0015", False),  # half of $0.002 = $0.001, below the cost
+        (1000, "0.009", "0.0011", True),  # Robust Read's price and render cost: $0.0045 > $0.0011
+        (1000, "0.0022", "0.0011", False),  # exactly at cost is not a margin
+    ],
+)
+def test_bonus_credits_never_buy_a_result_below_its_supplier_cost(build, bonus, price, cost, ok):  # noqa: F811
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    build("guard", **ONE)  # loads the cohost module
+    s = SimpleNamespace(x402_bundle_credits=1000, x402_bundle_bonus_credits=bonus)
+    assert _cohost()._bonus_covers_cost(s, price, Decimal(cost), "X") is ok
+    expected = Decimal(price) * 1000 / (1000 + bonus)
+    assert _cohost()._credit_price(s, price) == expected

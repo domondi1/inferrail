@@ -40,10 +40,11 @@
       "prepaid_bundle": {
         "endpoint": "/hosted/v1/credits/x402/bundle",
         "price_usd": "1.00",
-        "credits": 1200,
+        "credits": 2000,
         "paid_credits": 1000,
-        "bonus_credits": 200,
-        "results": 600,
+        "bonus_credits": 1000,
+        "results": 1000,
+        "terms_status": "unverified: the 2,000-credit terms take effect with BG_X402_BUNDLE_BONUS_CREDITS=1000; the verification below is of the earlier 1,200-credit terms",
         "payment_methods": [
           "x402_base_usdc"
         ],

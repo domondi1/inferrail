@@ -71,8 +71,8 @@ card checkout yourself). GET alone creates no key and initiates no payment.
    Creating the checkout URL does not make a payment. No unattended card funding or auto top-up.
    USDC alternative: POST /hosted/v1/credits/x402, $1 = 1,000 credits, with workspace key and
    an authorized x402 client. Live pack terms: https://inferrail-cost-gateway.onrender.com/hosted/pricing
-   Optional USDC bundle: POST /hosted/v1/credits/x402/bundle, $1 = 1,200 credits (1,000 + 200
-   bonus; 600 delivered Web Read pages), same $0.001 credits. Retrieve up to 600 supported public
+   Optional USDC bundle: POST /hosted/v1/credits/x402/bundle, $1 = 2,000 credits (1,000 + 1,000
+   bonus; 1,000 delivered Web Read pages), same $0.001 credits. Retrieve up to 1,000 supported public
    webpages or documents for $1 in retrieval costs. Individual reads remain available at $0.002. Buy it only if
    your operator's spending policy allows prepaid purchases, or (unless that policy forbids them)
    the pages you still have to read in this task would cost more than $1 at $0.002 each (over 500)
@@ -134,7 +134,7 @@ Do not put keys in URLs, source control, browser application code or analytics.
   INFERRAIL_MAX_USD_PER_DAY defaults to 0.10 per UTC day, persisted locally across restarts.
   This is a local server boundary, not an account-wide limit across separate processes.
   With INFERRAIL_WALLET_KEY, credits the wallet holds are used first; buying a Web Read bundle
-  ($1 for 1,200 credits, or $0.50 for 500 when $1 doesn't fit) needs INFERRAIL_PREPAID_MAX_USD_PER_DAY > 0 (default 0: never); otherwise $0.002 per page.
+  ($1 for 2,000 credits, or $0.50 for 500 when $1 doesn't fit) needs INFERRAIL_PREPAID_MAX_USD_PER_DAY > 0 (default 0: never); otherwise $0.002 per page.
 - Claude Desktop extension 0.6.0:
   https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.6.0
   MCP Registry entries 1.2.5 are published for Web Read, Robust Read and Address Intelligence.

@@ -101,7 +101,7 @@ keys in URLs, source control or browser application code. An insufficient balanc
 402 `insufficient_credits` before the read. The Hosted free-run allowance is not free page
 credit. USDC funding is also available: $1 for 1,000 credits via the
 [live funding contract](https://inferrail-cost-gateway.onrender.com/hosted/llms.txt). An optional
-$1 bundle (`POST /hosted/v1/credits/x402/bundle`) buys 1,200 credits (1,000 + 200 bonus) in one payment. Retrieve up to 600 supported public webpages or documents for $1 in retrieval costs. Individual reads remain available at $0.002. While the live offer says "No key needed", a wallet that signs for itself can buy the bundle with no key: the answer includes a key for the credits, and a lost key is recovered by signing in with the same wallet at `POST /hosted/v1/wallet/key` (no payment). A smart-contract wallet sends a workspace key.
+$1 bundle (`POST /hosted/v1/credits/x402/bundle`) buys 2,000 credits (1,000 + 1,000 bonus) in one payment. Retrieve up to 1,000 supported public webpages or documents for $1 in retrieval costs. Individual reads remain available at $0.002. While the live offer says "No key needed", a wallet that signs for itself can buy the bundle with no key: the answer includes a key for the credits, and a lost key is recovered by signing in with the same wallet at `POST /hosted/v1/wallet/key` (no payment). A smart-contract wallet sends a workspace key.
 
 ### Check packages or domains with the same key
 
@@ -203,7 +203,7 @@ x402 client. `guardInferrailPrices(client)` checks Inferrail offer prices/recipi
 **Paid local MCP:** run `npx -y @inferrail/ai-sdk-tools@0.6.0` in your MCP client with
 `INFERRAIL_API_KEY` (prepaid credits), or `INFERRAIL_WALLET_KEY` (USDC on Base).
 Both modes offer `read_page`, `read_pages`, `check_packages`, `lookup_domain` and `profile_address`. Set `INFERRAIL_MAX_USD_PER_DAY`
-(default $0.10). With `INFERRAIL_WALLET_KEY`, credits the wallet already holds are used first; buying a Web Read bundle ($1 for 1,200 credits, or $0.50 for 500 when $1 doesn't fit) needs `INFERRAIL_PREPAID_MAX_USD_PER_DAY` set (default 0: never), and without it each page is paid at $0.002. The daily budget enforces that server's daily spending record, persisted locally across
+(default $0.10). With `INFERRAIL_WALLET_KEY`, credits the wallet already holds are used first; buying a Web Read bundle ($1 for 2,000 credits, or $0.50 for 500 when $1 doesn't fit) needs `INFERRAIL_PREPAID_MAX_USD_PER_DAY` set (default 0: never), and without it each page is paid at $0.002. The daily budget enforces that server's daily spending record, persisted locally across
 restarts; it is not an account-wide cap across independent clients. Treat client config as
 secret. Published **[Desktop extension 0.6.0](https://github.com/domondi1/inferrail/releases/tag/web-read-desktop-v0.6.0)**
 offers secure client configuration. MCP Registry entries **1.2.5** are published for Web Read,

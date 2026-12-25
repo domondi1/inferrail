@@ -34,8 +34,8 @@ The optional live mode sends no credentials and cannot authorize a purchase.
   Web Read (listing npm 0.6.0), Robust Read and Address Intelligence (all three latest), and Desktop
   extension 0.6.0, built from npm 0.6.0. The Claude Code plugin (1.4.12) starts npm 0.6.0. PyPI
   stays 0.4.18.
-- Web Read's own 402 (`/read/v1/page`) offers prepaid bundles next to the page: $1 (1,200 credits,
-  600 pages) and $0.50 (500 credits, 250 pages), then $0.002 for one page. `x-inferrail-offers: page`
+- Web Read's own 402 (`/read/v1/page`) offers prepaid bundles next to the page: $1 (2,000 credits,
+  1,000 pages) and $0.50 (500 credits, 250 pages), then $0.002 for one page. `x-inferrail-offers: page`
   asks for the page price only; `x-inferrail-max-usd` offers nothing above the stated amount.
 - 0.6.0 wallet mode uses held credits first, then buys the $1 bundle, or the $0.50 one when $1
   doesn't fit, only under an explicit prepaid allowance (default 0); otherwise $0.002 per page. No
