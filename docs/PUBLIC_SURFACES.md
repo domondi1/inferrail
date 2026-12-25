@@ -27,17 +27,17 @@ canonical URLs, inventory evidence and essential payment/discovery consistency. 
 does not depend on live services or assert that static documentation proves deployment.
 The optional live mode sends no credentials and cannot authorize a purchase.
 
-## Verification: 2026-12-23
+## Verification: 2026-12-25
 
-- Released: npm `@inferrail/ai-sdk-tools` 0.6.0 (trusted publishing with provenance; a clean install
-  from npm checked signatures, the file contents and the MCP server), MCP Registry entries 1.2.5 for
-  Web Read (listing npm 0.6.0), Robust Read and Address Intelligence (all three latest), and Desktop
-  extension 0.6.0, built from npm 0.6.0. The Claude Code plugin (1.4.12) starts npm 0.6.0. PyPI
-  stays 0.4.18.
+- Released: npm `@inferrail/ai-sdk-tools` 0.6.1 (trusted publishing with provenance; a clean install
+  from npm checked signatures, the integrity of the built tarball and the MCP server), MCP Registry
+  entries 1.2.6 for Web Read (listing npm 0.6.1), Robust Read and Address Intelligence, and Desktop
+  extension 0.6.1, built from npm 0.6.1. The Claude Code plugin (1.4.14) starts npm 0.6.1. PyPI
+  stays 0.4.18. 0.6.1 changes wording only: the $1 bundle's terms, 2,000 credits (1,000 pages).
 - Web Read's own 402 (`/read/v1/page`) offers prepaid bundles next to the page: $1 (2,000 credits,
   1,000 pages) and $0.50 (500 credits, 250 pages), then $0.002 for one page. `x-inferrail-offers: page`
   asks for the page price only; `x-inferrail-max-usd` offers nothing above the stated amount.
-- 0.6.0 wallet mode uses held credits first, then buys the $1 bundle, or the $0.50 one when $1
+- Wallet mode (since 0.6.0) uses held credits first, then buys the $1 bundle, or the $0.50 one when $1
   doesn't fit, only under an explicit prepaid allowance (default 0); otherwise $0.002 per page. No
   purchase was made for this check.
 

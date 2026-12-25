@@ -29,6 +29,14 @@ checks the installed version, then runs `mcpb validate` and `mcpb pack` (`@anthr
 2.1.2). The bundle therefore runs exactly what `npx -y @inferrail/ai-sdk-tools` runs. Bump
 `version` in `manifest.json` with each package release.
 
+## Checked (0.6.1)
+
+- Built by `build.sh` from the published `@inferrail/ai-sdk-tools@0.6.1`; `mcpb validate` passes;
+  the release asset's SHA-256 matches the build.
+- Unpacked and started the way Claude Desktop starts it: no keys starts in not-paid mode and lists 5
+  tools; allowance 0 can buy nothing prepaid; allowance 0.50 with a budget of 0.51 logs that prepaid
+  credits are authorized; a malformed allowance stops startup.
+
 ## Checked (0.6.0)
 
 - Built by `build.sh` from the published `@inferrail/ai-sdk-tools@0.6.0`; `mcpb validate` passes;
