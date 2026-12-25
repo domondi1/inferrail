@@ -103,6 +103,26 @@ credit. USDC funding is also available: $1 for 1,000 credits via the
 [live funding contract](https://inferrail-cost-gateway.onrender.com/hosted/llms.txt). An optional
 $1 bundle (`POST /hosted/v1/credits/x402/bundle`) buys 2,000 credits (1,000 + 1,000 bonus) in one payment. Retrieve up to 1,000 supported public webpages or documents for $1 in retrieval costs. Individual reads remain available at $0.002. While the live offer says "No key needed", a wallet that signs for itself can buy the bundle with no key: the answer includes a key for the credits, and a lost key is recovered by signing in with the same wallet at `POST /hosted/v1/wallet/key` (no payment). A smart-contract wallet sends a workspace key.
 
+### Already using a Firecrawl SDK?
+
+Point it at Inferrail and keep your code. With a workspace key from above, the scrape endpoints
+(`POST /v2/scrape`, and `/read/v1/scrape` for v1 clients) read one page per call as Markdown, in
+Firecrawl's response shape. Each call is one Web Read: 2 credits ($0.002) for a delivered page, and
+nothing for a page that can't be read (blocked, missing, bot check, JavaScript only).
+
+```python
+from firecrawl import Firecrawl  # pip install firecrawl-py
+
+app = Firecrawl(api_key=INFERRAIL_API_KEY, api_url="https://inferrail-cost-gateway.onrender.com")
+doc = app.scrape("https://example.com/", formats=["markdown"])
+print(doc.metadata.title, doc.markdown[:200])
+```
+
+Checked with `firecrawl-py` 4.63.0: the v2 client at the origin and `V1FirecrawlApp` with
+`api_url=".../read"`. Only `markdown` is supported; other formats, crawling and JavaScript rendering
+are refused before anything is charged. `maxAge: 0` asks for a fresh read; otherwise a repeat of the
+same URL with the same key within minutes is served from the stored copy, free.
+
 ### Check packages or domains with the same key
 
 Each delivered check or lookup costs 2 credits ($0.002). A package check covers 1–20 versions;

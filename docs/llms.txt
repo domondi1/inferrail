@@ -128,6 +128,9 @@ Do not put keys in URLs, source control, browser application code or analytics.
   Install: npm install @inferrail/ai-sdk-tools@0.6.1 ai zod @x402/fetch @x402/evm viem.
   Credit batches charge delivered pages individually and report failures; whole-call
   authentication or credit refusals are distinguished from partial delivery.
+- Firecrawl SDK users: set api_url to https://inferrail-cost-gateway.onrender.com (v1 clients: .../read) and
+  api_key to an Inferrail workspace key. POST /v2/scrape reads one page as Markdown in Firecrawl's shape,
+  2 credits ($0.002) per delivered page, nothing for a page that cannot be read.
 - Paid local MCP: npx -y @inferrail/ai-sdk-tools@0.6.1. INFERRAIL_API_KEY enables prepaid
   read_page/read_pages/check_packages/lookup_domain/profile_address. INFERRAIL_WALLET_KEY enables the same
   tools with wallet payments.
