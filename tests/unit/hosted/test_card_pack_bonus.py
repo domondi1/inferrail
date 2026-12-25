@@ -10,8 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from tests.unit.hosted.test_budget_gateway import (
+from test_budget_gateway import (
     STRIPE_ENV,
     _auth,
     _client,
