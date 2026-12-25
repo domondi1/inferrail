@@ -5,10 +5,18 @@ event file written by the payment code (commerce_events.py). It shows each purch
 reconciles the ledger, the event history and (optionally) the chain, and produces a sanitized
 evidence export. It never sells, settles, refunds or edits a ledger row.
 
-**Off unless configured.** Nothing is mounted without `GODMODE_LOGIN_SECRET` (at least 32
-characters). Access: a login form posts the secret once; the service answers with a signed,
-short-lived session cookie (`HttpOnly; Secure; SameSite=Strict; Path=/ops`). Failed logins are
-throttled per source and in total, and every login and export is written to an access log
+**Off unless configured.** Nothing is mounted without `GODMODE_PASSKEYS=1` or
+`GODMODE_LOGIN_SECRET` (at least 32 characters). Access is by passkey (godmode_passkeys.py), on the
+https origin in `GODMODE_ORIGIN` (default: the host's `RENDER_EXTERNAL_URL`). A sign-in gets a
+random session token in a `HttpOnly; Secure; SameSite=Strict; Path=/ops` cookie; the server keeps
+only its hash, and ends the session after 8 hours, after 1 idle hour, on sign-out, or when its
+passkey is removed. Changing passkeys needs a passkey sign-in from the last 5 minutes.
+
+The login secret is the previous way in, kept only for the move to passkeys. It opens 1-hour
+sessions that can read but not manage passkeys, and it stops working for good when the operator
+turns it off, or 7 days after the first passkey sign-in. `GODMODE_PASSKEYS=1` ignores it entirely.
+
+Failed logins are throttled per source, and every login and export is written to an access log
 (sources are keyed hashes, never IP addresses). Every response is `no-store` and `noindex` with a
 strict content security policy; nothing here is listed in OpenAPI, llms.txt or the API catalog.
 
@@ -27,13 +35,14 @@ Optional, each off unless set:
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import datetime as dt
 import hashlib
 import hmac
 import html
+import importlib.util
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -52,7 +61,25 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-COOKIE, CSRF_COOKIE = "gm_session", "gm_csrf"
+
+def _sibling(name: str) -> Any:
+    """Load a module from this directory (the service runs from files, not as a package)."""
+    full = f"web_read_{name}"
+    if full not in sys.modules:
+        spec = importlib.util.spec_from_file_location(full, Path(__file__).with_name(f"{name}.py"))
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[full] = module
+        spec.loader.exec_module(module)
+    return sys.modules[full]
+
+
+pk = _sibling("godmode_passkeys")
+log = logging.getLogger("inferrail.godmode")
+
+COOKIE, CSRF_COOKIE = "__Secure-gm_session", "gm_csrf"
+CEREMONY_COOKIE = "__Secure-gm_ceremony"
+MAX_JSON = 64 * 1024
 
 
 def request_key_of(request_id: str) -> str:
@@ -62,6 +89,8 @@ def request_key_of(request_id: str) -> str:
 
 PREFIX = "/ops"
 MIN_SECRET = 32
+FRESH_S = 300  # how recent a passkey sign-in must be to change passkeys or the old secret
+LEGACY_GRACE_S = 7 * 86400  # the old secret's life after the first passkey sign-in
 # Failed sign-ins per source before further failures are slowed and answered 429. There is no
 # lockout: the correct secret is always accepted, so nobody can deny the operator access by
 # failing on purpose. Guessing is not a threat model here: the secret is 32+ random bytes.
@@ -119,20 +148,27 @@ def _pairs(raw: str) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class GodModeSettings:
-    login_secret: str
+    login_secret: str | None = None
+    origin: str | None = None  # the exact browser origin passkeys are bound to
     archive_token: str | None = None
     chain_check: bool = False
     payer_classes: dict[str, str] = field(default_factory=dict)
     tx_hints: dict[str, str] = field(default_factory=dict)
     rpcs: dict[str, str] = field(default_factory=lambda: dict(RPCS))
-    session_s: int = 12 * 3600
+    session_s: int = 8 * 3600
+    idle_s: int = 3600
+    legacy_session_s: int = 3600
 
     @classmethod
     def from_env(cls, env: dict[str, str]) -> GodModeSettings | None:
-        secret = env.get("GODMODE_LOGIN_SECRET", "")
-        if not secret:
+        passkeys_only = env.get("GODMODE_PASSKEYS") == "1"
+        secret = None if passkeys_only else env.get("GODMODE_LOGIN_SECRET") or None
+        if not secret and not passkeys_only:
             return None
-        if len(secret) < MIN_SECRET:
+        origin = pk.origin_from_env(env)
+        if passkeys_only and origin is None:
+            raise RuntimeError("GODMODE_PASSKEYS=1 needs GODMODE_ORIGIN")
+        if secret and len(secret) < MIN_SECRET:
             raise RuntimeError(f"GODMODE_LOGIN_SECRET must be at least {MIN_SECRET} characters")
         archive = env.get("GODMODE_ARCHIVE_TOKEN") or None
         if archive is not None and (len(archive) < MIN_SECRET or archive == secret):
@@ -147,6 +183,7 @@ class GodModeSettings:
                 rpcs[network] = override
         return cls(
             login_secret=secret,
+            origin=origin,
             archive_token=archive,
             chain_check=env.get("GODMODE_CHAIN_CHECK") == "1",
             payer_classes=classes,
@@ -713,31 +750,52 @@ class Evidence:
 class Auth:
     def __init__(self, gm: GodModeSettings, store: Any):
         self.gm, self.store = gm, store
-        self.key = hashlib.sha256(b"godmode-session|" + gm.login_secret.encode()).digest()
+        self.db = pk.AuthStore(Path(store.path).with_name(pk.DB_NAME))
+        self.key = bytes.fromhex(self.db.meta("key"))
+        self.passkeys: Any = None
+        if gm.origin is not None:
+            try:
+                self.passkeys = pk.Passkeys(gm.origin, self.db)
+            except Exception:
+                if gm.login_secret is None:
+                    raise  # no other way in: leave God Mode unmounted rather than half-open
+                log.exception("passkey sign-in is off: WebAuthn setup failed")
 
     def _sign(self, payload: bytes) -> str:
         return hmac.new(self.key, payload, hashlib.sha256).hexdigest()
 
-    def issue(self) -> str:
-        body = json.dumps(
-            {"exp": int(time.time()) + self.gm.session_s, "n": secrets.token_hex(16)}
-        ).encode()
-        b64 = base64.urlsafe_b64encode(body).decode().rstrip("=")
-        return f"{b64}.{self._sign(b64.encode())}"
+    def legacy_ends_at(self) -> float | None:
+        first = self.db.meta("first_passkey_login")
+        return float(first) + LEGACY_GRACE_S if first else None
 
-    def session(self, request: Request) -> dict[str, Any] | None:
-        token = request.cookies.get(COOKIE, "")
-        b64, _, sig = token.partition(".")
-        if not b64 or not hmac.compare_digest(sig, self._sign(b64.encode())):
-            return None
-        try:
-            data = json.loads(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)))
-        except ValueError:
-            return None
-        return data if isinstance(data, dict) and data.get("exp", 0) > time.time() else None
+    def legacy_open(self) -> bool:
+        """Whether the old access secret still works. Checked on every request it opened."""
+        if not self.gm.login_secret or self.db.meta("legacy_disabled"):
+            return False
+        ends = self.legacy_ends_at()
+        return ends is None or time.time() < ends
 
-    def csrf_for(self, session: dict[str, Any]) -> str:
-        return self._sign(f"csrf|{session['n']}".encode())
+    def session(self, request: Request, touch: bool = True) -> Any:
+        """The live session behind this request's cookie, or None."""
+        s = self.db.session(request.cookies.get(COOKIE, ""))
+        if s is None:
+            return None
+        now, legacy = time.time(), s.credential_id is None
+        life = self.gm.legacy_session_s if legacy else self.gm.session_s
+        if (
+            now >= s.created_at + life
+            or now >= s.last_seen_at + self.gm.idle_s
+            or (legacy and not self.legacy_open())
+        ):
+            self.db.end_session(s)
+            return None
+        if touch and now - s.last_seen_at > 30:
+            self.db.touch_session(s)
+        return s
+
+    def fresh(self, s: Any) -> bool:
+        """Signed in with a passkey in the last few minutes."""
+        return s.credential_id is not None and time.time() - s.created_at < FRESH_S
 
     def source(self, request: Request) -> str:
         """A keyed hash of the client address (never stored raw). Prefers the edge's
@@ -754,12 +812,13 @@ class Auth:
     def throttled(self, source: str) -> bool:
         """Too many recent failures from this source: further failures wait and get 429."""
         since = time.time() - SOURCE_WINDOW_S
-        return self.store.access_failures_since(since, source) >= FAILS_PER_SOURCE
+        failures = self.store.access_failures_since(since, source)
+        return failures + self.db.failures_since(since, source) >= FAILS_PER_SOURCE
 
     def check_secret(self, given: str) -> bool:
-        return hmac.compare_digest(
+        return self.legacy_open() and hmac.compare_digest(
             hashlib.sha256(given.encode()).digest(),
-            hashlib.sha256(self.gm.login_secret.encode()).digest(),
+            hashlib.sha256((self.gm.login_secret or "").encode()).digest(),
         )
 
 
@@ -783,6 +842,7 @@ def _page(title: str, body: str, seq: int | None = None, csrf: str | None = None
             f'<a href="{PREFIX}/transactions">Transactions</a>'
             f'<a href="{PREFIX}/reconciliation">Reconciliation</a>'
             f'<a href="{PREFIX}/export">Investor export</a>'
+            f'<a href="{PREFIX}/security">Security</a>'
             f'<form method="post" action="{PREFIX}/logout">'
             f'<input type="hidden" name="csrf" value="{csrf}">'
             '<button type="submit" class="link">Sign out</button></form></nav>'
@@ -797,7 +857,8 @@ def _page(title: str, body: str, seq: int | None = None, csrf: str | None = None
         f'<link rel="stylesheet" href="{PREFIX}/static/app.css"></head>'
         f'<body{seq_attr}><header class="top"><div class="brand">Inferrail <span>God Mode</span>'
         f"</div>{nav}</header><main>{body}</main>"
-        f'<script src="{PREFIX}/static/app.js"></script></body></html>'
+        f'<script src="{PREFIX}/static/app.js"></script>'
+        f'<script src="{PREFIX}/static/passkeys.js"></script></body></html>'
     )
 
 
@@ -1314,16 +1375,106 @@ def export_html(x: dict[str, Any], seq: int, csrf: str) -> str:
     return _page("Investor export", body, seq, csrf)
 
 
-def login_html(token: str, message: str = "") -> str:
+MESSAGE = '<p id="pk-message" role="status" hidden></p>'
+
+
+def login_html(token: str, message: str = "", passkeys: bool = False, secret: bool = True) -> str:
+    form = (
+        f'<form method="post" action="{PREFIX}/login"><label>Access secret'
+        '<input type="password" name="secret" autocomplete="current-password" required>'
+        f'</label><input type="hidden" name="csrf" value="{_e(token)}">'
+        '<button type="submit">Sign in</button></form>'
+    )
+    if passkeys and secret:
+        form = f"<details><summary>Use the old access secret</summary>{form}</details>"
     body = (
         '<section class="login"><h1>Sign in</h1>'
         + (f'<p class="alert">{_e(message)}</p>' if message else "")
-        + f'<form method="post" action="{PREFIX}/login"><label>Access secret'
-        '<input type="password" name="secret" autocomplete="current-password" required autofocus>'
-        f'</label><input type="hidden" name="csrf" value="{_e(token)}">'
-        '<button type="submit">Sign in</button></form></section>'
-    )
+        + ('<button type="button" id="pk-sign-in">Sign in with passkey</button>' + MESSAGE
+           if passkeys else "")
+        + (form if secret else "")
+        + "</section>"
+    )  # fmt: skip
     return _page("Sign in", body)
+
+
+def enroll_html() -> str:
+    """Public and inert: without a live one-time code the server refuses to register anything."""
+    return _page(
+        "Add a passkey",
+        '<section class="login"><h1>Add a passkey</h1><p class="muted">Your device will ask for '
+        "your fingerprint, face or screen lock.</p><label>Name this passkey"
+        f'<input id="pk-label" maxlength="{pk.LABEL_MAX}"></label>'
+        f'<button type="button" id="pk-enroll">Create passkey</button>{MESSAGE}</section>',
+    )
+
+
+AUDIT_LABELS = {
+    "passkey_login": "Passkey sign-in",
+    "secret_login": "Sign-in with the old access secret",
+    "passkey_add": "Passkey added",
+    "passkey_rename": "Passkey renamed",
+    "passkey_remove": "Passkey removed",
+    "enroll_link": "One-time link created on the host",
+    "reset": "All passkeys removed on the host",
+    "secret_disabled": "Old access secret turned off",
+    "sessions_ended": "Signed out everywhere",
+}
+
+
+def security_html(auth: Auth, session: Any) -> str:
+    creds = auth.db.credentials()
+    rows = "".join(
+        f"<tr><td>{_e(c['label'])}</td>"
+        f"<td>{'Synced' if c['synced'] else 'This device only'}</td>"
+        f"<td>{iso(c['created_at'])}</td><td>{iso(c['last_used_at'])}</td>"
+        f'<td><button type="button" class="link" data-rename="{_e(c["id"])}" '
+        f'data-label="{_e(c["label"])}">Rename</button>'
+        + (f' <button type="button" class="link" data-remove="{_e(c["id"])}" '
+           f'data-label="{_e(c["label"])}">Remove</button>' if len(creds) > 1 else "")
+        + "</td></tr>"
+        for c in creds
+    )  # fmt: skip
+    if session.credential_id is None:
+        manage = (
+            '<p class="callout">You signed in with the old access secret, which can\'t manage '
+            "passkeys. Sign in with a passkey, or create a one-time link on the host.</p>"
+        )
+    else:
+        manage = (
+            '<div class="filters"><label>Name for a new passkey'
+            f'<input id="pk-label" maxlength="{pk.LABEL_MAX}"></label>'
+            '<button type="button" id="pk-add">Add a passkey</button></div>'
+        )
+    if len(creds) < 2:
+        manage += (
+            '<p class="callout">Add a backup that doesn\'t depend on the same account: a passkey '
+            "synced to your Mac and iPhone is one passkey, not two.</p>"
+        )
+    if auth.legacy_open():
+        ends = auth.legacy_ends_at()
+        legacy = f"<p>Still works{f' until {iso(ends)}' if ends else ''}.</p>" + (
+            '<button type="button" id="disable-secret">Turn off the old access secret</button>'
+            if session.credential_id is not None else ""
+        )  # fmt: skip
+    else:
+        legacy = "<p>Off. Only passkeys work.</p>"
+    audit = "".join(
+        f"<tr><td>{iso(a['at'])}</td><td>{_e(AUDIT_LABELS.get(a['kind'], a['kind']))}</td>"
+        f"<td>{'OK' if a['ok'] else 'Refused'}</td><td>{_e(a['detail'] or '')}</td></tr>"
+        for a in auth.db.recent_audit()
+    )
+    body = (
+        f'<div id="security" data-csrf="{_e(session.csrf)}"><h1>Security</h1>{MESSAGE}'
+        "<h2>Passkeys</h2><table><tr><th>Name</th><th>Kind</th><th>Added</th><th>Last used</th>"
+        f"<th></th></tr>{rows}</table>{manage}"
+        f"<h2>Old access secret</h2>{legacy}"
+        "<h2>Sessions</h2><p>A session ends after 8 hours, or 1 hour without use.</p>"
+        '<button type="button" id="end-sessions">Sign out everywhere</button>'
+        "<h2>Recent activity</h2><table><tr><th>When</th><th>What</th><th>Result</th>"
+        f"<th>Detail</th></tr>{audit}</table></div>"
+    )
+    return _page("Security", body, None, session.csrf)
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "godmode_static"
@@ -1341,6 +1492,7 @@ def create_app(
     static = {
         "app.css": ((STATIC_DIR / "app.css").read_text(), "text/css"),
         "app.js": ((STATIC_DIR / "app.js").read_text(), "text/javascript"),
+        "passkeys.js": ((STATIC_DIR / "passkeys.js").read_text(), "text/javascript"),
     }
 
     def secure(response: Response) -> Response:
@@ -1351,8 +1503,8 @@ def create_app(
     def page(content: str, status: int = 200) -> Response:
         return secure(Response(content, status_code=status, media_type="text/html"))
 
-    def require(request: Request, api: bool = False) -> dict[str, Any] | Response:
-        session = auth.session(request)
+    def require(request: Request, api: bool = False, touch: bool = True) -> Any:
+        session = auth.session(request, touch)
         if session is None:
             if api:
                 return secure(JSONResponse({"error": "authentication required"}, status_code=401))
@@ -1375,14 +1527,33 @@ def create_app(
                 if http is None:
                     await client.aclose()
 
-    async def login_form(request: Request) -> Response:
+    def login_page(message: str = "", status: int = 200) -> Response:
         token = secrets.token_urlsafe(24)
-        response = page(login_html(token))
+        usable = auth.passkeys is not None and bool(auth.db.credentials())
+        legacy = auth.legacy_open()
+        if not usable and not legacy:
+            message = message or "No passkey is registered. Create a one-time link on the host."
+        response = page(login_html(token, message, usable, legacy), status)
         response.set_cookie(CSRF_COOKIE, token, httponly=True, secure=True, samesite="strict",
                             path=PREFIX, max_age=900)  # fmt: skip
         return response
 
+    def start_session(request: Request, response: Response, credential_id: str | None,
+                      csrf: str | None = None) -> None:  # fmt: skip
+        """A new random token at every sign-in; whatever session the browser had is ended."""
+        auth.db.purge_sessions(time.time() - gm.session_s)
+        token = auth.db.new_session(credential_id, auth.session(request), csrf)
+        life = gm.legacy_session_s if credential_id is None else gm.session_s
+        response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite="strict",
+                            path=PREFIX, max_age=life)  # fmt: skip
+
+    async def login_form(request: Request) -> Response:
+        if auth.session(request) is not None:
+            return secure(RedirectResponse(f"{PREFIX}/", status_code=303))
+        return login_page()
+
     async def login(request: Request) -> Response:
+        """The old access secret, while it lasts."""
         source = auth.source(request)
         throttled = auth.throttled(source)
         form = await request.form()
@@ -1391,21 +1562,191 @@ def create_app(
         csrf_ok = bool(token) and hmac.compare_digest(token, cookie) and same_origin(request)
         if not csrf_ok or not auth.check_secret(str(form.get("secret") or "")):
             store.log_access("login", False, source)
-            fresh = secrets.token_urlsafe(24)
             if throttled:  # slow repeated failures down; the right secret still works
                 await asyncio.sleep(THROTTLE_DELAY_S)
-                response = page(login_html(fresh, "Too many failed attempts. Slow down."), 429)
-            else:
-                response = page(login_html(fresh, "Sign-in failed."), 401)
-            response.set_cookie(CSRF_COOKIE, fresh, httponly=True, secure=True,
-                                samesite="strict", path=PREFIX, max_age=900)  # fmt: skip
-            return response
+                return login_page("Too many failed attempts. Slow down.", 429)
+            return login_page("Sign-in failed.", 401)
         store.log_access("login", True, source)
+        auth.db.audit("secret_login", True, source)
         response = secure(RedirectResponse(f"{PREFIX}/", status_code=303))
-        response.set_cookie(COOKIE, auth.issue(), httponly=True, secure=True, samesite="strict",
-                            path=PREFIX, max_age=gm.session_s)  # fmt: skip
         response.delete_cookie(CSRF_COOKIE, path=PREFIX)
+        start_session(request, response, None)
         return response
+
+    # -- passkeys (JSON, same origin only) --
+
+    def refuse(status: int, error: str, message: str) -> Response:
+        return secure(JSONResponse({"error": error, "message": message}, status_code=status))
+
+    async def body_of(request: Request) -> dict[str, Any] | Response:
+        """The JSON body of a request our own page sent, or the refusal."""
+        if auth.passkeys is None or request.headers.get("origin") != gm.origin:
+            return refuse(403, "wrong_origin", f"Passkeys work only at {gm.origin}{PREFIX}/.")
+        raw = b""
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > MAX_JSON:
+                return refuse(413, "too_large", "Request too large.")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return refuse(400, "invalid_json", "Invalid request.")
+        return data
+
+    async def failed(kind: str, source: str, why: str, message: str) -> Response:
+        slow = auth.throttled(source)
+        auth.db.audit(kind, False, source, why)
+        if slow:
+            await asyncio.sleep(THROTTLE_DELAY_S)
+        return refuse(429 if slow else 401, "refused", message)
+
+    def ceremony(
+        kind: str, made: tuple[dict[str, Any], dict[str, Any]], source: str, grant: str | None
+    ) -> Response:
+        options, state = made
+        token = auth.db.begin(kind, state, source, grant)
+        if token is None:
+            return refuse(429, "slow_down", "Too many unfinished attempts. Wait 5 minutes.")
+        response = secure(JSONResponse({"publicKey": options}))
+        response.set_cookie(CEREMONY_COOKIE, token, httponly=True, secure=True, samesite="strict",
+                            path=PREFIX, max_age=pk.CEREMONY_S)  # fmt: skip
+        return response
+
+    async def passkey_login_options(request: Request) -> Response:
+        data = await body_of(request)
+        if isinstance(data, Response):
+            return data
+        return ceremony("login", auth.passkeys.authentication(), auth.source(request), None)
+
+    async def passkey_login_verify(request: Request) -> Response:
+        data = await body_of(request)
+        if isinstance(data, Response):
+            return data
+        source = auth.source(request)
+        try:
+            state = auth.db.finish("login", request.cookies.get(CEREMONY_COOKIE, ""), None)
+            cid = auth.passkeys.authenticate(state, data.get("credential"))
+        except pk.Refused as exc:
+            return await failed("passkey_login", source, str(exc), "Sign-in failed. Try again.")
+        auth.db.set_meta_once("first_passkey_login", str(time.time()))
+        auth.db.audit("passkey_login", True, source, auth.db.credential(cid)["label"])
+        csrf = secrets.token_urlsafe(24)
+        response = secure(JSONResponse({"csrf": csrf}))
+        start_session(request, response, cid, csrf)
+        response.delete_cookie(CEREMONY_COOKIE, path=PREFIX, secure=True)
+        return response
+
+    def allowed(request: Request, need_fresh: bool = True) -> Any:
+        """The session allowed to change sign-in settings, or the refusal."""
+        s = auth.session(request)
+        if s is None:
+            return refuse(401, "signed_out", "Your session ended. Sign in again.")
+        if not hmac.compare_digest(request.headers.get("x-csrf", ""), s.csrf):
+            return refuse(403, "bad_csrf", "Reload the page and try again.")
+        if need_fresh and not auth.fresh(s):
+            return refuse(403, "fresh_sign_in_required", "Sign in with a passkey to continue.")
+        return s
+
+    def enroller(request: Request, data: dict[str, Any]) -> Any:
+        """Who may register a passkey: a live one-time code, else a fresh passkey session.
+        Returns what the challenge is bound to, or the refusal."""
+        code = str(data.get("code") or "")
+        if code:
+            return pk.digest(code) if auth.db.enroll_code_ok(code) else None
+        s = allowed(request)
+        return s if isinstance(s, Response) else s.id_hash
+
+    async def passkey_add_options(request: Request) -> Response:
+        data = await body_of(request)
+        if isinstance(data, Response):
+            return data
+        source, grant = auth.source(request), enroller(request, data)
+        if isinstance(grant, Response):
+            return grant
+        if grant is None:
+            return await failed("passkey_add", source, "unknown or expired link",
+                                "This link was already used or has expired.")  # fmt: skip
+        return ceremony("register", auth.passkeys.registration(), source, grant)
+
+    async def passkey_add_verify(request: Request) -> Response:
+        data = await body_of(request)
+        if isinstance(data, Response):
+            return data
+        source, grant = auth.source(request), enroller(request, data)
+        if isinstance(grant, Response):
+            return grant
+        code, label = str(data.get("code") or ""), pk.clean_label(data.get("label"))
+
+        def spend() -> bool:
+            return not code or auth.db.use_enroll_code(code)
+
+        try:
+            if grant is None:
+                raise pk.Refused("unknown or expired link")
+            state = auth.db.finish("register", request.cookies.get(CEREMONY_COOKIE, ""), grant)
+            cid = auth.passkeys.register(state, data.get("credential"), label, spend)
+        except pk.Refused as exc:
+            return await failed("passkey_add", source, str(exc), "The passkey was not added.")
+        auth.db.audit("passkey_add", True, source, label)
+        response = secure(JSONResponse({"ok": True}))
+        response.delete_cookie(CEREMONY_COOKIE, path=PREFIX, secure=True)
+        if code:  # the ceremony just verified this person on this device
+            start_session(request, response, cid)
+        return response
+
+    async def passkey_rename(request: Request) -> Response:
+        data = await body_of(request)
+        s = data if isinstance(data, Response) else allowed(request)
+        if isinstance(data, Response) or isinstance(s, Response):
+            return s
+        label = pk.clean_label(data.get("label"))
+        if not auth.db.rename_credential(str(data.get("id") or ""), label):
+            return refuse(404, "not_found", "No such passkey.")
+        auth.db.audit("passkey_rename", True, auth.source(request), label)
+        return secure(JSONResponse({"ok": True}))
+
+    async def passkey_remove(request: Request) -> Response:
+        data = await body_of(request)
+        s = data if isinstance(data, Response) else allowed(request)
+        if isinstance(data, Response) or isinstance(s, Response):
+            return s
+        cid = str(data.get("id") or "")
+        found = auth.db.credential(cid)
+        if found is None:
+            return refuse(404, "not_found", "No such passkey.")
+        if not auth.db.remove_credential(cid):
+            return refuse(409, "last_passkey", "Add another passkey before removing the last one.")
+        auth.db.audit("passkey_remove", True, auth.source(request), found["label"])
+        return secure(JSONResponse({"ok": True}))
+
+    async def end_all_sessions(request: Request) -> Response:
+        data = await body_of(request)
+        s = data if isinstance(data, Response) else allowed(request, need_fresh=False)
+        if isinstance(s, Response):
+            return s
+        auth.db.end_all_sessions()
+        auth.db.audit("sessions_ended", True, auth.source(request))
+        return secure(JSONResponse({"ok": True}))
+
+    async def disable_legacy(request: Request) -> Response:
+        data = await body_of(request)
+        s = data if isinstance(data, Response) else allowed(request)
+        if isinstance(s, Response):
+            return s
+        auth.db.set_meta_once("legacy_disabled", str(time.time()))
+        auth.db.audit("secret_disabled", True, auth.source(request))
+        return secure(JSONResponse({"ok": True}))
+
+    async def enroll_page(request: Request) -> Response:
+        return page(enroll_html())
+
+    async def security_page(request: Request) -> Response:
+        session = require(request)
+        if isinstance(session, Response):
+            return session
+        return page(security_html(auth, session))
 
     async def logout(request: Request) -> Response:
         session = require(request)
@@ -1413,12 +1754,13 @@ def create_app(
             return session
         form = await request.form()
         if not same_origin(request) or not hmac.compare_digest(
-            str(form.get("csrf") or ""), auth.csrf_for(session)
+            str(form.get("csrf") or ""), session.csrf
         ):
             return page(_page("Error", "<p>Request refused.</p>"), 403)
         store.log_access("logout", True, auth.source(request))
         response = secure(RedirectResponse(f"{PREFIX}/login", status_code=303))
-        response.delete_cookie(COOKIE, path=PREFIX)
+        auth.db.end_session(session)
+        response.delete_cookie(COOKIE, path=PREFIX, secure=True)
         return response
 
     async def overview(request: Request) -> Response:
@@ -1427,7 +1769,7 @@ def create_app(
             return session
         await prepare()
         s = evidence.summary()
-        return page(overview_html(s, evidence.purchases(), auth.csrf_for(session)))
+        return page(overview_html(s, evidence.purchases(), session.csrf))
 
     async def transactions(request: Request) -> Response:
         session = require(request)
@@ -1436,7 +1778,7 @@ def create_app(
         await prepare()
         f = {k: request.query_params.get(k, "").strip()[:80] for k in FILTERS}
         seq = store.head()["seq"]
-        return page(transactions_html(evidence.purchases(), f, seq, auth.csrf_for(session)))
+        return page(transactions_html(evidence.purchases(), f, seq, session.csrf))
 
     async def detail(request: Request) -> Response:
         session = require(request)
@@ -1446,10 +1788,10 @@ def create_app(
         found = next((p for p in evidence.purchases() if p["purchase_id"] == pid), None)
         if found is None:
             return page(
-                _page("Not found", "<p>No such purchase.</p>", None, auth.csrf_for(session)), 404
+                _page("Not found", "<p>No such purchase.</p>", None, session.csrf), 404
             )
         seq = store.head()["seq"]
-        return page(detail_html(found, evidence.timeline(pid), seq, auth.csrf_for(session)))
+        return page(detail_html(found, evidence.timeline(pid), seq, session.csrf))
 
     async def reconciliation(request: Request) -> Response:
         session = require(request)
@@ -1457,7 +1799,7 @@ def create_app(
             return session
         await prepare()
         return page(
-            reconciliation_html(evidence.summary(), store.head()["seq"], auth.csrf_for(session))
+            reconciliation_html(evidence.summary(), store.head()["seq"], session.csrf)
         )
 
     async def export_page(request: Request) -> Response:
@@ -1467,7 +1809,7 @@ def create_app(
         await prepare()
         store.log_access("export_view", True, auth.source(request))
         return page(
-            export_html(evidence.investor_export(), store.head()["seq"], auth.csrf_for(session))
+            export_html(evidence.investor_export(), store.head()["seq"], session.csrf)
         )
 
     async def export_json(request: Request) -> Response:
@@ -1497,7 +1839,7 @@ def create_app(
         }))  # fmt: skip
 
     async def api_summary(request: Request) -> Response:
-        session = require(request, api=True)
+        session = require(request, api=True, touch=False)  # an open tab's polling isn't use
         if isinstance(session, Response):
             return session
         head = store.head()
@@ -1546,7 +1888,17 @@ def create_app(
             Route("/", overview),
             Route("/login", login_form, methods=["GET"]),
             Route("/login", login, methods=["POST"]),
+            Route("/login/options", passkey_login_options, methods=["POST"]),
+            Route("/login/verify", passkey_login_verify, methods=["POST"]),
             Route("/logout", logout, methods=["POST"]),
+            Route("/enroll", enroll_page),
+            Route("/security", security_page),
+            Route("/passkeys/options", passkey_add_options, methods=["POST"]),
+            Route("/passkeys/verify", passkey_add_verify, methods=["POST"]),
+            Route("/passkeys/rename", passkey_rename, methods=["POST"]),
+            Route("/passkeys/remove", passkey_remove, methods=["POST"]),
+            Route("/sessions/end-all", end_all_sessions, methods=["POST"]),
+            Route("/legacy/disable", disable_legacy, methods=["POST"]),
             Route("/transactions", transactions),
             Route("/transactions/{pid:str}", detail),
             Route("/reconciliation", reconciliation),

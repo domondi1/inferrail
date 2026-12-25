@@ -20,3 +20,6 @@ pypdf==7.0.1
 # Web Read on AWS Marketplace Agentic Commerce; only imported when READ_AWS_PRODUCT_ID is set
 # (hosted/web_read/aws_rail.py). AWS's seller SDK for x402 (quote signing, payment tokens).
 fiat-extension-for-x402==1.0.2
+# Passkey sign-in for the operator view (hosted/web_read/godmode_passkeys.py). Needs only
+# cryptography, already installed above.
+fido2==2.3.0

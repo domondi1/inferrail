@@ -171,6 +171,7 @@ jobs:
           ruff check hosted/budget_gateway hosted/web_read tests/unit/hosted/test_web_read.py tests/unit/hosted/test_web_read_mpp.py
           tests/unit/hosted/test_web_read_mcp.py tests/unit/hosted/test_web_read_buyer_example.py examples/web_read
           tests/unit/hosted/test_web_search.py tests/unit/hosted/test_godmode.py
+          tests/unit/hosted/test_godmode_passkeys.py tests/unit/hosted/test_godmode_browser.py
           tests/unit/hosted/test_x402_finder.py
           tests/unit/hosted/test_package_check.py
           tests/unit/hosted/test_domain_check.py
@@ -265,6 +266,7 @@ jobs:
             tests/unit/hosted/test_package_check_ci_action.py \
             tests/unit/hosted/test_x402_verify_request.py \
             tests/unit/hosted/test_x402_facilitator_contract.py \
+            tests/unit/hosted/test_godmode_passkeys.py \
             tests/unit/hosted/test_godmode.py -v -rs | tee budget-gateway.log
           if grep -q "SKIPPED" budget-gateway.log; then
             echo "::error::a skipped Inferrail Hosted test must fail this job." >&2

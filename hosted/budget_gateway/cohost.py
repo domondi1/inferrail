@@ -6,7 +6,8 @@
     /search/*  -> hosted/web_read/search.py (Inferrail Web Search, a Web Read task), only when
                   WEB_SEARCH_PAY_TO and its supplier approvals are set
     /ops/*     -> hosted/web_read/godmode.py (the operator's private commercial view), only when
-                  GODMODE_LOGIN_SECRET and READ_COMMERCE_EVENTS=1 are set; never listed
+                  READ_COMMERCE_EVENTS=1 and GODMODE_PASSKEYS=1 (or the older
+                  GODMODE_LOGIN_SECRET) are set; never listed
     /openapi.json -> Hosted's operations, for agent catalogs (see origin_openapi)
 
 Why one process: it reuses an already-paid instance. Both apps are small (measured in this
@@ -777,11 +778,13 @@ def _intel_retry_secret(e: dict[str, str]) -> bytes:
 
 
 def godmode_from_env(web_read: Any, env: dict[str, str] | None = None) -> Any:
-    """The private operator view (hosted/web_read/godmode.py) when GODMODE_LOGIN_SECRET is set,
-    else None. It needs Web Read mounted with READ_COMMERCE_EVENTS=1 (the event history it
-    shows). Fail-isolated like Web Read: a configuration error leaves it unmounted."""
+    """The private operator view (hosted/web_read/godmode.py) when GODMODE_PASSKEYS=1 or
+    GODMODE_LOGIN_SECRET is set, else None. It needs Web Read mounted with READ_COMMERCE_EVENTS=1
+    (the event history it shows). Fail-isolated like Web Read: a configuration error leaves it
+    unmounted."""
     e = dict(os.environ if env is None else env)
-    if not e.get("GODMODE_LOGIN_SECRET") or web_read is None:
+    wanted = e.get("GODMODE_PASSKEYS") == "1" or e.get("GODMODE_LOGIN_SECRET")
+    if not wanted or web_read is None:
         return None
     try:
         mod = _load("web_read_godmode", HOSTED_DIR.parent / "web_read" / "godmode.py")
