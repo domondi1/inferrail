@@ -48,6 +48,47 @@ jobs:
           python scripts/generate_errors_md.py
           git diff --exit-code ERRORS.md
 
+  mcp-source-startup:
+    # MCP directories build this repo with a plain `uv sync` and start
+    # `inferrail-mcp`. `mcp` is optional for `pip install inferrail`, so that
+    # path needs its own check: the `test` job installs `[dev,mcp]` with pip
+    # and cannot see it break.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Plain `uv sync` gives a working MCP server
+        run: |
+          uv sync
+          python scripts/check_mcp_startup.py -- uv run inferrail-mcp
+
+      - name: The `mcp` extra alone gives a working MCP server
+        run: |
+          rm -rf .venv
+          uv sync --no-default-groups --extra mcp
+          python scripts/check_mcp_startup.py -- uv run --no-default-groups --extra mcp inferrail-mcp
+
+      - name: The built wheel does not require `mcp`
+        run: |
+          uv build --wheel
+          python - <<'PY'
+          import glob, zipfile
+          wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0])
+          name = next(n for n in wheel.namelist() if n.endswith(".dist-info/METADATA"))
+          lines = wheel.read(name).decode().splitlines()
+          mcp = [x for x in lines if x.startswith("Requires-Dist: mcp")]
+          assert mcp and all("extra ==" in x for x in mcp), mcp
+          print("ok:", mcp)
+          PY
+
   hosted-economic-authority:
     # Dedicated, required job for hosted/a2a_economic_authority/: the main
     # `test` job above only installs `[dev,mcp]`, so its transport tests
