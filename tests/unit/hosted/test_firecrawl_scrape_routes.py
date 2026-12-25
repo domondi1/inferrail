@@ -56,9 +56,10 @@ def _call(app, body: bytes, method: str = "POST", auth: bytes = b"Bearer irw_k")
     async def send(m):
         sent.append(m)
 
+    length = str(len(body)).encode()
     scope = {"type": "http", "method": method, "path": "/v2/scrape", "raw_path": b"/v2/scrape",
-             "query_string": b"", "headers": [(b"authorization", auth),
-                                              (b"content-length", str(len(body)).encode())]}  # fmt: skip
+             "query_string": b"",
+             "headers": [(b"authorization", auth), (b"content-length", length)]}  # fmt: skip
     asyncio.run(app(scope, receive, send))
     start = sent[0]
     return start["status"], dict(start["headers"]), json.loads(sent[1]["body"])
@@ -140,3 +141,11 @@ def test_no_credits_rail_no_scrape_routes(build, monkeypatch):  # noqa: F811
     app = build("nocredits")
     with TestClient(app) as c:
         assert c.post("/v2/scrape", json=SDK_V2).status_code in (404, 405)
+
+
+def test_the_origin_guide_names_the_firecrawl_endpoints_only_with_credits(build, monkeypatch):  # noqa: F811
+    with TestClient(build("guide", READ_CREDITS="1")) as c:
+        assert "/v2/scrape" in c.get("/llms.txt").text
+    monkeypatch.setenv("READ_CREDITS", "0")
+    with TestClient(build("noguide")) as c:
+        assert "/v2/scrape" not in c.get("/llms.txt").text

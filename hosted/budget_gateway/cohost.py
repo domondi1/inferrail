@@ -2118,6 +2118,13 @@ def origin_llms(app: Starlette) -> str:
             f"${read_batch.price_usd}; it is charged only if every page is delivered, and a "
             "failure lists which URLs to drop.",
         ]
+    if getattr(app.state, "read_credits", False):
+        lines.append(
+            f"- Firecrawl clients: point a Firecrawl SDK's api_url at {origin} (v1 clients: "
+            f"{origin}{READ_PREFIX}) with an Inferrail workspace key as its API key. POST "
+            "/v1/scrape and /v2/scrape read one page as markdown in Firecrawl's response shape "
+            "from the key's credits, at Web Read's price; only the markdown format is served."
+        )
     found = getattr(app.state, "web_search_settings", None)
     if app.state.discovery_paths and found is not None:
         lines += [
