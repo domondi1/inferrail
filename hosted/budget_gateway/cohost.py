@@ -38,6 +38,7 @@ import importlib.util
 import json
 import logging
 import os
+import secrets
 import sys
 import time
 from collections.abc import AsyncIterator
@@ -114,6 +115,135 @@ def load_modules() -> tuple[ModuleType, ModuleType]:
     trial = _load("cost_gateway_service", TRIAL_DIR / "service.py")
     hosted = _load("budget_gateway_service", HOSTED_DIR / "service.py")
     return trial, hosted
+
+
+class _FirecrawlScrape:
+    """Firecrawl's scrape endpoints (POST /v1/scrape and /v2/scrape, at the origin and under
+    /read), for code already written against a Firecrawl client: point its api_url at this
+    origin and use an Inferrail workspace key as the API key. Each call is a Web Read paid from
+    the key's credits, in Firecrawl's response shape; nothing else changes. Firecrawl's other
+    options (onlyMainContent, timeout, ...) are accepted and ignored; any format but markdown
+    is refused before anything is read or charged. No key: the credits route's own 401.
+
+    It re-enters the app at Web Read's credits route with {"url", "formats": ["markdown"]}, so
+    authentication, the credit hold, delivery, retry recovery and refunds are that route's own.
+    Errors keep their fields and add Firecrawl's `success: false` and a readable `error`."""
+
+    TARGET = f"{READ_PREFIX}/credits/v1/page"
+    MAX_BODY = 64 * 1024  # a scrape request is a URL and options; nothing upstream caps it
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    @staticmethod
+    async def _reply(send: Any, status: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload).encode()
+        await send({"type": "http.response.start", "status": status, "headers": [
+            (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("method") != "POST":
+            await self._reply(send, 405, {"success": False, "error": "use POST"})
+            return
+        buf = bytearray()
+        while True:
+            message = await receive()
+            buf += message.get("body", b"")
+            if len(buf) > self.MAX_BODY:
+                await self._reply(send, 413, {"success": False, "charged": False,
+                                              "error": "request body over 64 KiB"})  # fmt: skip
+                return
+            if not message.get("more_body"):
+                break
+        raw = bytes(buf)
+        try:
+            asked = json.loads(raw or b"{}")
+            url = asked["url"]
+            if not isinstance(url, str):
+                raise TypeError("url")
+        except (ValueError, KeyError, TypeError):
+            await self._reply(send, 400, {"success": False, "error": "send JSON with a url",
+                                          "charged": False})  # fmt: skip
+            return
+        formats = asked.get("formats")
+        if formats is not None and (not isinstance(formats, list)
+                                    or any(f != "markdown" for f in formats)):  # fmt: skip
+            await self._reply(send, 400, {
+                "success": False, "charged": False,
+                "error": 'only formats ["markdown"] is supported: the page as Markdown with its '
+                         "metadata"})  # fmt: skip
+            return
+        forward: dict[str, Any] = {"url": url, "formats": ["markdown"]}
+        rid = asked.get("request_id")
+        if isinstance(rid, str) and 0 < len(rid) <= 128:
+            forward["request_id"] = rid  # the caller's own retry identity
+        elif asked.get("maxAge") == 0:
+            # Firecrawl's "no cached copy": a new identity, so this is a fresh read, charged once,
+            # not the stored result of an earlier scrape of the same URL by the same key.
+            forward["request_id"] = "fresh-" + secrets.token_hex(12)
+        body = json.dumps(forward).encode()
+        headers = [(k, v) for k, v in scope.get("headers", [])
+                   if k not in (b"content-length", b"content-type")]  # fmt: skip
+        headers += [(b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode())]  # fmt: skip
+        inner = {**scope, "path": self.TARGET, "raw_path": self.TARGET.encode(),
+                 "query_string": b"", "headers": headers}  # fmt: skip
+        sent = False
+
+        async def once() -> dict[str, Any]:
+            nonlocal sent
+            if sent:
+                return {"type": "http.disconnect"}
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        start: dict[str, Any] = {}
+        chunks: list[bytes] = []
+
+        async def keep(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                start.update(message)
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        try:
+            await self.app(inner, once, keep)
+        except Exception:
+            log.exception("Firecrawl scrape failed inside Web Read")
+            await self._reply(send, 500, {"success": False, "error": "internal error"})
+            return
+        status, out = start.get("status", 500), b"".join(chunks)
+        if status == 200:
+            extra = [(k, v) for k, v in start.get("headers", [])
+                     if k.lower() not in (b"content-length", b"content-type")]  # fmt: skip
+            await send({"type": "http.response.start", "status": 200, "headers": [
+                *extra, (b"content-type", b"application/json"),
+                (b"content-length", str(len(out)).encode())]})  # fmt: skip
+            await send({"type": "http.response.body", "body": out})
+            return
+        try:
+            row = json.loads(out)
+            row = row if isinstance(row, dict) else {"detail": row}
+        except ValueError:
+            row = {}
+        said = row.get("detail") or row.get("error") or "the page was not delivered"
+        if isinstance(said, list):  # a validation error: its messages, not a Python repr
+            said = "; ".join(str(d.get("msg", d)) if isinstance(d, dict) else str(d) for d in said)
+        if status == 409:
+            said = f"{said} (Firecrawl clients: retry in a few seconds, or send maxAge: 0 for a "
+            said += "fresh read)"
+        await self._reply(send, status, {**row, "success": False, "error": str(said),
+                                         "code": row.get("error")})  # fmt: skip
+
+
+class _Late:
+    """An ASGI app whose target is set once the app it belongs to has been built."""
+
+    target: Any = None
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        await self.target(scope, receive, send)
 
 
 def create_combined_app(
@@ -249,6 +379,11 @@ def create_combined_app(
         if robust is not None:  # point the refusals Robust Read can help with at it
             read_app = _RobustHint(read_app, robust[1],
                                    hosted_settings.public_base_url.removesuffix(PREFIX))
+        if read_credits is not None:  # Firecrawl clients pay with a key: credits only
+            scrape = _Late()
+            for path in ("/v1/scrape", "/v2/scrape", f"{READ_PREFIX}/v1/scrape",
+                         f"{READ_PREFIX}/v2/scrape"):  # fmt: skip
+                routes.append(Route(path, endpoint=scrape, methods=["POST", "GET"]))
         routes.append(Mount(READ_PREFIX, app=read_app))
     if web_search is not None:
         routes.append(Mount(SEARCH_PREFIX, app=web_search[0]))
@@ -273,6 +408,9 @@ def create_combined_app(
     if godmode is not None:
         routes.append(Mount(OPS_PREFIX, app=godmode))
     app = Starlette(routes=[*routes, Mount("/", app=trial_app)], lifespan=lifespan)
+    for route in routes:  # the scrape routes re-enter this app, which exists only now
+        if isinstance(getattr(route, "app", None), _Late):
+            route.app.target = _FirecrawlScrape(app)
     app.state.trial_app, app.state.hosted_app = trial_app, hosted_app
     app.state.hosted_settings = hosted_settings
     app.state.wallet_key_recovery = bool(getattr(hosted_app.state, "wallet_key_recovery", False))
@@ -2042,6 +2180,13 @@ def origin_llms(app: Starlette) -> str:
             f"${read_batch.price_usd}; it is charged only if every page is delivered, and a "
             "failure lists which URLs to drop.",
         ]
+    if getattr(app.state, "read_credits", False):
+        lines.append(
+            f"- Firecrawl clients: point a Firecrawl SDK's api_url at {origin} (v1 clients: "
+            f"{origin}{READ_PREFIX}) with an Inferrail workspace key as its API key. POST "
+            "/v1/scrape and /v2/scrape read one page as markdown in Firecrawl's response shape "
+            "from the key's credits, at Web Read's price; only the markdown format is served."
+        )
     found = getattr(app.state, "web_search_settings", None)
     if app.state.discovery_paths and found is not None:
         lines += [
