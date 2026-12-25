@@ -109,6 +109,10 @@ def build(
             ledger,
             "SELECT source, ref, workspace_id, runs, amount_usd_cents FROM credit_reversals",
         )
+        # A lost card dispute took the money back, so it counts like a refund.
+        lost = ledger._dispute_lines(states=("lost",))
+        reversals = [*reversals, *lost]
+        disputes_open = ledger._dispute_lines(states=("open",))
         pending = _table(
             ledger,
             "SELECT source, ref, workspace_id, amount_usd_cents, authorizer, state "
@@ -349,7 +353,11 @@ def build(
         "money_cents": {
             "gross_sales": gross,
             "x402_usdc_settled": sum(int(g[4]) for g in bought if g[0] == "x402"),
-            "refunds_recorded": refunded,
+            "refunds_recorded": refunded,  # includes lost card disputes
+            "lost_card_disputes": sum(int(x[4]) for x in lost if (x[0], x[1]) in grant_keys),
+            "open_card_disputes": sum(
+                int(x[4]) for x in disputes_open if (x[0], x[1]) in grant_keys
+            ),
             "x402_refunds_verified_on_chain": verified,
             "x402_refunds_recorded_without_chain_proof": max(x402_refunded - verified, 0),
             "net_cash_received": gross - refunded,

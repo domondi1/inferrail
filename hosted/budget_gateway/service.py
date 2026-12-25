@@ -406,11 +406,18 @@ class Settings:
                 # credits with Stripe's public test cards. Card sales stay off instead.
                 log.error("STRIPE_SECRET_KEY is a test key on a mainnet deployment: card sales off")
             else:
+                pack_runs = int(e.get("BG_STRIPE_PACK_RUNS", "10000"))
+                pack_bonus = int(e.get("BG_STRIPE_PACK_BONUS_CREDITS", "0") or 0)
+                if not 0 <= pack_bonus <= pack_runs:
+                    raise RuntimeError(
+                        "BG_STRIPE_PACK_BONUS_CREDITS must be between 0 and BG_STRIPE_PACK_RUNS"
+                    )
                 stripe = stripe_checkout.StripeConfig(
                     secret_key=e["STRIPE_SECRET_KEY"],
                     webhook_secret=e["STRIPE_WEBHOOK_SECRET"],
                     pack_price_cents=int(e.get("BG_STRIPE_PACK_CENTS", "1000")),
-                    pack_runs=int(e.get("BG_STRIPE_PACK_RUNS", "10000")),
+                    pack_runs=pack_runs,
+                    pack_bonus=pack_bonus,
                     success_url=f"{base}/v1/credits/thanks",
                     cancel_url=f"{base}/pricing",
                 )
@@ -820,8 +827,14 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
             rails["card"] = {
                 "endpoint": f"POST {settings.mount_prefix}/v1/credits/checkout",
                 "price_usd": f"{settings.stripe.pack_price_cents / 100:.2f}",
-                "governed_runs": settings.stripe.pack_runs,
+                "governed_runs": settings.stripe.pack_runs + settings.stripe.pack_bonus,
             }
+            if settings.stripe.pack_bonus:
+                rails["card"].update(
+                    credits=settings.stripe.pack_runs + settings.stripe.pack_bonus,
+                    paid_credits=settings.stripe.pack_runs,
+                    bonus_credits=settings.stripe.pack_bonus,
+                )
         return {
             "product": "Inferrail Hosted",
             "status": "experimental pricing",
@@ -1204,7 +1217,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
 
     def _pack_line() -> str:
         cfg = settings.stripe
-        return start_page.pack_line(cfg.pack_price_cents, cfg.pack_runs) if cfg else ""
+        if cfg is None:
+            return ""
+        return start_page.pack_line(cfg.pack_price_cents, cfg.pack_runs, cfg.pack_bonus)
 
     async def _checkout_url(workspace_id: str) -> str | None:
         if settings.stripe is None:
@@ -1221,8 +1236,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
     async def start() -> HTMLResponse:
         cfg = settings.stripe
         cents, credits = (cfg.pack_price_cents, cfg.pack_runs) if cfg else (1000, 10_000)
-        return _html(start_page.start(settings.public_base_url, cents, credits, cfg is not None,
-                                      settings.trial_credits))  # fmt: skip
+        page = start_page.start(settings.public_base_url, cents, credits, cfg is not None,
+                                settings.trial_credits, cfg.pack_bonus if cfg else 0)  # fmt: skip
+        return _html(page)
 
     @app.post("/v1/start", response_class=HTMLResponse)
     async def start_create(request: Request) -> HTMLResponse:
@@ -1274,6 +1290,15 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
             intent, refunded = refund
             reversed_runs = ledger.apply_refund("stripe", None, refunded, external_id=intent)
             return {"refund_applied": reversed_runs is not None, "runs_reversed": reversed_runs}
+        if str(event.get("type", "")).startswith("charge.dispute."):
+            dispute = stripe_checkout.disputed_charge(event)
+            if dispute is None:
+                log.error("card dispute event not understood; no credits withheld: check Stripe")
+                return {"dispute_recorded": False}
+            dispute_id, intent, cents, state, at = dispute
+            known = ledger.record_dispute("stripe", dispute_id, intent, cents, state, at)
+            log.warning("card dispute %s: %s (%d cents)", dispute_id, state, cents)
+            return {"dispute_recorded": True, "state": state, "purchase_known": known}
         paid = stripe_checkout.paid_session(event)
         if paid is None:
             return {"granted": False, "reason": "not a paid checkout session"}
@@ -1290,6 +1315,7 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
             packs * settings.stripe.pack_runs,
             amount,
             external_id=intent,
+            bonus_runs=stripe_checkout.session_bonus(event, settings.stripe, packs),
         )
         return {"granted": granted}
 

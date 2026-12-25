@@ -124,6 +124,8 @@ To try it locally with no payments: `python hosted/budget_gateway/service.py`, t
 | **No surprise charges** | No subscription, no auto top-up, no overage billing. Past the allowance with no credits, a call gets `402 allowance_exhausted`, listing how to buy, and nothing reaches the provider |
 | **Model spend** | Billed by your provider on your own key. Inferrail never resells model access |
 | **Refunds** | A Stripe refund reverses the matching credits automatically (proportional for partial refunds). A negative balance blocks paid runs until topped up |
+| **Card disputes** | While a dispute is open or lost, its share of the purchase's credits, bonus included, can't be spent. They return if it is won. An inquiry withholds nothing. Needs the Stripe endpoint subscribed to `charge.dispute.*` |
+| **Card bonus** | `BG_STRIPE_PACK_BONUS_CREDITS` adds promotional credits to each card pack: 0 (default) up to the pack's own credits. Supplier-cost results stop being sold for credits if the bonus would sell them at a loss |
 
 While a run's first call is in flight, the run *holds* one unit (a free slot, or one credit), so
 concurrent new runs can't overspend. The hold is released if no call is answered.

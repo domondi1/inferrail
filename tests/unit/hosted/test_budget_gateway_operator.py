@@ -270,6 +270,7 @@ def test_report_reads_no_request_content(mods, ledger):
         "wallet_workspaces",  # keyless bundle: paying wallet address, workspace id, time
         "siwx_nonces",  # used sign-in nonces (random strings) and time; kept a day
         "purchase_bonuses",  # bonus credits fixed with a purchase: source, payment ref, credits
+        "credit_disputes",  # card disputes: Stripe dispute and payment ids, amount, state, time
     }
 
 

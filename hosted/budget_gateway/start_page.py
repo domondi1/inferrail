@@ -31,8 +31,13 @@ def _page(title: str, body: str) -> str:
     )
 
 
-def pack_line(pack_cents: int, pack_credits: int) -> str:
-    pages = pack_credits // 2
+def pack_line(pack_cents: int, pack_credits: int, bonus: int = 0) -> str:
+    pages = (pack_credits + bonus) // 2
+    if bonus:
+        return (
+            f"${pack_cents / 100:,.2f} buys {pack_credits:,} credits plus {bonus:,} bonus credits: "
+            f"{pages:,} Web Read pages"
+        )
     return (
         f"${pack_cents / 100:,.2f} buys {pack_credits:,} credits: {pages:,} Web Read pages at "
         "$0.002 each"
@@ -50,7 +55,9 @@ def trial_terms(trial: int) -> str:
     )
 
 
-def start(base: str, pack_cents: int, pack_credits: int, card: bool, trial: int = 0) -> str:
+def start(
+    base: str, pack_cents: int, pack_credits: int, card: bool, trial: int = 0, bonus: int = 0
+) -> str:
     """The landing page: what credits buy and a button that creates a key."""
     free = (
         f"<p><strong>Try it free.</strong> {escape(trial_terms(trial))}</p>"
@@ -58,9 +65,9 @@ def start(base: str, pack_cents: int, pack_credits: int, card: bool, trial: int 
         else ""
     )
     pay = free + (
-        f"<p>{escape(pack_line(pack_cents, pack_credits))}. You pay by card on Stripe's checkout "
-        "page. You create and configure the key and complete checkout yourself; your agents, "
-        "workflows and scripts can then spend the available balance programmatically.</p>"
+        f"<p>{escape(pack_line(pack_cents, pack_credits, bonus))}. You pay by card on Stripe's "
+        "checkout page. You create and configure the key and complete checkout yourself; your "
+        "agents, workflows and scripts can then spend the available balance programmatically.</p>"
         if card
         else "<p>Card payments are not enabled on this deployment. Credits can be bought with "
         f"USDC over x402 at <code>POST {escape(base)}/v1/credits/x402</code>.</p>"
