@@ -53,6 +53,7 @@ jobs:
           python -m pip install --quiet -e . pytest pytest-asyncio jsonschema
           python -m pytest -q tests/unit/test_machine_economy_data.py
       - name: Open a pull request
+        id: pr
         if: steps.build.outputs.snapshot != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,8 +73,13 @@ jobs:
           # A branch with no pull request (an earlier run stopped here) still gets one.
           existing="$(gh pr list --head "$branch" --state all --json number --jq length)"
           if [ "$existing" = 0 ]; then
-            gh pr create --head "$branch" --title "Machine economy index: snapshot $SNAPSHOT" \
-              --body "Rebuilt from public chain data by the weekly refresh. Compare the totals with the previous snapshot before merging."
+            # A refused pull request must not stop the profile upload below: the hosted service refuses
+            # profiles older than 21 days, so a skipped upload takes the paid lookup offline.
+            if ! gh pr create --head "$branch" --title "Machine economy index: snapshot $SNAPSHOT" \
+              --body "Rebuilt from public chain data by the weekly refresh. Compare the totals with the previous snapshot before merging."; then
+              echo "::error::Could not open the pull request for $branch; open it by hand."
+              echo "failed=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Upload address profiles
         if: steps.build.outputs.snapshot != ''
@@ -91,3 +97,6 @@ jobs:
             hosted/machine_intel/data/facilitators_base.json "$RUNNER_TEMP/own.txt" "$RUNNER_TEMP/p.sqlite3"
           python -m hosted.machine_intel.upload "$RUNNER_TEMP/p.sqlite3" "$index" \
             https://inferrail-cost-gateway.onrender.com
+      - name: Report a pull request that could not be opened
+        if: steps.pr.outputs.failed == 'true'
+        run: exit 1
