@@ -2,14 +2,14 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.domondi1/inferrail-web-read",
   "title": "Inferrail Web Read",
-  "description": "Public webpages and PDF text as Markdown: $0.002 per delivery, API-key credits or a funded wallet.",
+  "description": "URL to Markdown: webpages and PDFs, $0.002 a page. x402 (USDC) or API key. $1 USDC prepays 1,000.",
   "repository": {
     "url": "https://github.com/domondi1/inferrail",
     "source": "github",
     "subfolder": "hosted/web_read"
   },
-  "websiteUrl": "https://tryinferrail.com",
-  "version": "1.2.6",
+  "websiteUrl": "https://tryinferrail.com/web-read/",
+  "version": "1.2.7",
   "remotes": [
     {
       "type": "streamable-http",

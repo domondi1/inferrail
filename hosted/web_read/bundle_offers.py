@@ -641,6 +641,17 @@ def label(tier: Any, per_page: int) -> str:
     return f"Prepaid bundle: {tier.total // per_page:,} pages, not one page"
 
 
+def volume(price_usd: Any, results: int, single_usd: Any) -> dict[str, Any]:
+    """What a bundle is worth next to paying per result, as numbers an agent can compare: the
+    price of each if all are used, and the count above which it is cheaper (None: never)."""
+    if results <= 0:  # too few credits for even one
+        return {"usd_each_if_all_used": None, "cheaper_above": None}
+    price, single = Decimal(str(price_usd)), Decimal(str(single_usd))
+    each = price / results
+    return {"usd_each_if_all_used": f"{Decimal(f'{each:.3g}').normalize():f}",
+            "cheaper_above": int(price / single) if each < single else None}  # fmt: skip
+
+
 def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> dict[str, Any]:
     """The bundles in words, for the 402's JSON body."""
     kind = shown.removeprefix(LARGEST)
@@ -659,7 +670,8 @@ def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> 
         ),
         "bundles": [
             {"price_usd": t.price_usd, "credits": t.total, "pages": t.total // per_page,
-             "bonus_credits": t.bonus}
+             "bonus_credits": t.bonus,
+             **volume(t.price_usd, t.total // per_page, price_usd)}
             for t in tiers
         ],
         "then": "Credits belong to the paying wallet and don't expire; unused credits aren't "

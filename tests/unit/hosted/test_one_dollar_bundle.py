@@ -17,7 +17,7 @@ import json
 import sys
 from decimal import Decimal
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -135,6 +135,63 @@ def test_every_surface_that_offers_the_bundle_says_when_to_buy_it(build):
         assert "unless that policy forbids them" in text  # never overrides an operator's no
         assert "would cost more than" in text and "fits your budget" in text
         assert "aren't refunded" in text
+
+
+@pytest.mark.parametrize("bonus,each,above", [("0", "0.002", None), ("1000", "0.001", 500)])
+def test_every_surface_says_what_the_bundle_saves_and_none_denies_it(build, bonus, each, above):
+    # With bonus credits the bundle is a discount; without them it isn't, and nothing says it is.
+    app = build("two", **ONE_DOLLAR, BG_X402_BUNDLE_BONUS_CREDITS=bonus, READ_MCP="1")
+    with TestClient(app) as c:
+        pricing = c.get("/hosted/pricing").json()["credits"]["x402_bundle"]["note"]
+        doc = c.get("/openapi.json").json()["paths"]["/hosted/v1/credits/x402/bundle"]["post"]
+        guide = c.get("/hosted/llms.txt").text
+    for text in (pricing, doc["description"], guide):
+        assert "price is unchanged" not in text
+        assert ("$0.001 a Web Read page if you use all 1,000" in text) is bool(above)
+        assert ("cheaper for more than 500 pages" in text) is bool(above)
+        assert ("The same $0.002 a Web Read page" in text) is not bool(above)
+    offers = sys.modules["web_read_bundle_offers"]
+    pages = 1000 if above else 500
+    assert offers.volume("1.00", pages, "0.002") == {
+        "usd_each_if_all_used": each, "cheaper_above": above}  # fmt: skip
+
+
+def test_an_uneven_price_is_rounded_and_an_empty_bundle_claims_nothing(build):
+    offers = sys.modules["web_read_bundle_offers"]
+    value = sys.modules["budget_gateway_service"].bundle_value
+    assert offers.volume("1.00", 600, "0.002")["usd_each_if_all_used"] == "0.00167"
+    assert value("1.00", 1200).startswith("$0.00167 a Web Read page if you use all 600,")
+    assert offers.volume("0.01", 0, "0.002") == {
+        "usd_each_if_all_used": None, "cheaper_above": None}  # fmt: skip
+    assert value("0.01", 1) == ""
+
+
+def test_the_hosted_tool_says_its_price_and_when_prepaying_is_cheaper(build):
+    svc = sys.modules["web_read_service"]
+    settings = SimpleNamespace(
+        price_usd="0.002", resource_url="https://h.test/read/v1/page", mount_prefix="/read"
+    )
+    task = SimpleNamespace(result_noun="page", prepaid_offer=True, path="/v1/page")
+    sale = SimpleNamespace(bundle=("1.00", 2000), top_up={"x402_bundle": "POST https://h.test/b"})
+    text = svc.mcp_price_note(settings, task, sale)
+    assert text.startswith(" $0.002 per delivered page. For more than 500 pages")
+    assert "$1 for 1,000 ($0.001 each if you use them all)" in text
+    assert "POST https://h.test/b" in text and "only if your operator allows" in text
+    plain = " $0.002 per delivered page."
+    sale.bundle = ("1.00", 1000)  # no bonus: no saving, so none is claimed
+    assert svc.mcp_price_note(settings, task, sale) == plain
+    assert svc.mcp_price_note(settings, task, None) == plain
+
+
+def test_the_skill_states_the_discount_the_catalog_states():
+    root = COHOST.parents[2]
+    catalog = json.loads((root / "docs/product-catalog.json").read_text())
+    bundle = next(p for p in catalog["products"] if p["id"] == "web-read")["prepaid_bundle"]
+    skill = " ".join((root / "skills/inferrail-web-read/SKILL.md").read_text().split())
+    assert f"${bundle['usd_per_result_if_all_used']} a page if you use them all" in skill
+    assert f"for more than {bundle['cheaper_above_results']} pages" in skill
+    assert f"up to {bundle['results']:,} supported public webpages" in skill
+    assert "however you pay" not in skill and "ame price per page" not in skill
 
 
 def test_the_credits_routes_name_the_bundle_as_a_way_to_fund_them(build):

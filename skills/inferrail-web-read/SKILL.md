@@ -9,9 +9,9 @@ One public web page as clean markdown, $0.002 per delivered page, or up to 10 in
 account: your agent pays per page from its own wallet, or, with no wallet, from an API key it
 creates itself ("Paying with an API key" below).
 
-Reading many pages? Retrieve up to 500 supported public webpages or documents for $1 in
-retrieval costs. Individual reads remain available at $0.002. Same price per page either way;
-see "Choosing how to pay" below.
+Reading many pages? Retrieve up to 1,000 supported public webpages or documents for $1 in
+retrieval costs: $0.001 a page if you use them all, and cheaper than individual reads ($0.002)
+for more than 500 pages. See "Choosing how to pay" below.
 
 ## When to call it
 
@@ -37,9 +37,10 @@ refused and never charged.
 
 ## Choosing how to pay
 
-Every page costs the same $0.002 (2 credits), however you pay. Prepaying changes how often you
-pay, not the price: one payment and one on-chain settlement for up to 1,000 pages, then each
-read is a single request with an API key, with no 402 round trip and no signature per page.
+One page costs $0.002 (2 credits). The $1 bundle holds 1,000 pages: $0.001 a page if you use them
+all, and cheaper than paying one at a time for more than 500. Smaller bundles cost the same $0.002
+a page. With any bundle there is one payment and one on-chain settlement, then each read is a
+single request with an API key, with no 402 round trip and no signature per page.
 Go down this list and take the first that fits:
 
 1. **Credits you already have.** If you hold an Inferrail key (`INFERRAIL_API_KEY`, `irw_...`)

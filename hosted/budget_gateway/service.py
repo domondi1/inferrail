@@ -236,6 +236,22 @@ def bundle_terms(settings: Any) -> tuple[int, int, int, str]:
     return paid, bonus, paid + bonus, said
 
 
+def bundle_value(price_usd: str, credits: int, page_credits: int = 2) -> str:
+    """What a bundle is worth next to paying per page, said only as far as its numbers bear it:
+    the page price when every page is used, and from how many pages it is cheaper."""
+    pages = credits // page_credits
+    each = Decimal(page_credits) / 1000  # one credit is sold at $0.001
+    price = Decimal(price_usd)
+    if not pages:
+        return ""
+    if price / pages >= each:
+        return f"The same ${each} a Web Read page as paying one at a time."
+    return (
+        f"${Decimal(f'{price / pages:.3g}'):f} a Web Read page if you use all {pages:,}, against "
+        f"${each} one at a time: cheaper for more than {int(price / each):,} pages."
+    )
+
+
 @dataclass(frozen=True)
 class BundleTier:
     """One prepaid bundle: its price, the credits paid for and the bonus credits with them."""
@@ -309,8 +325,8 @@ class Settings:
     x402_pack_price_usd: str = "1.00"
     x402_pack_runs: int = 1000
     # Optional prepaid bundle sold at its own route (BG_X402_BUNDLE_PRICE_USD; unset = off).
-    # Same credits, same unit price ($0.001 a credit): a larger authorized purchase, never a
-    # discount and never a change to any per-request price.
+    # The paid credits cost $0.001 each and no per-request price changes. With bonus credits the
+    # bundle is a volume discount (`bundle_value` says how much); without them it is none.
     x402_bundle_price_usd: str | None = None
     x402_bundle_credits: int = 2000
     # Promotional credits granted with each bundle at $0 (a separate grant line): the paid
@@ -624,9 +640,9 @@ def _agent_guide(p: dict[str, Any], settings: Settings) -> str:
         buy += (
             f"- Optional bundle: POST {bundle['url']} the same way, with no key needed: "
             f"${bundle['price_usd']} in one payment for {bundle['credits']:,} credits "
-            f"({bundle['credits'] // 2:,} Web Read pages at 2 credits each). Same $0.001 a "
-            "credit; every per-request price is unchanged; buy a bundle only if your spending "
-            f"policy allows a ${bundle['price_usd']} payment.\n"
+            f"({bundle['credits'] // 2:,} Web Read pages at 2 credits each). "
+            f"{bundle_value(bundle['price_usd'], bundle['credits'])} Buy a bundle only if your "
+            f"spending policy allows a ${bundle['price_usd']} payment.\n"
             "  - With no key, from a wallet that signs for itself: the answer carries api_key, "
             "a key for these credits, shown once: store it. Paying again from the same wallet "
             "adds to the same credits.\n"
@@ -641,9 +657,9 @@ def _agent_guide(p: dict[str, Any], settings: Settings) -> str:
         buy += (
             f"- Optional bundle: POST {bundle['url']} with your workspace key, the same way: "
             f"${bundle['price_usd']} in one payment for {bundle['credits']:,} credits "
-            f"({bundle['credits'] // 2:,} Web Read pages at 2 credits each). Same $0.001 a "
-            "credit, same outcomes and payment_ref as above. Every per-request price is "
-            "unchanged; buy a bundle only if your spending policy allows a "
+            f"({bundle['credits'] // 2:,} Web Read pages at 2 credits each). "
+            f"{bundle_value(bundle['price_usd'], bundle['credits'])} Same outcomes and "
+            "payment_ref as above. Buy a bundle only if your spending policy allows a "
             f"${bundle['price_usd']} payment.\n"
         )
     if card:
@@ -807,8 +823,9 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "bonus_credits": settings.x402_bundle_bonus_credits,
                     "credit_price_usd": "0.001",
                     "account_needed": False,
-                    "note": "Optional. Every per-request price is unchanged; a bundle only "
-                    "prepays the same credits in one payment. Buy it when your operator's "
+                    "note": "Optional. "
+                    + bundle_value(settings.x402_bundle_price_usd, bundle_terms(settings)[2])
+                    + " Buy it when your operator's "
                     "spending policy allows prepaid purchases, or (unless that policy forbids "
                     "them) when the pages you still have "
                     "to read in your task would cost more than the bundle at $0.002 each and the "

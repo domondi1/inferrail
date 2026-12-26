@@ -5,8 +5,9 @@
     INFERRAIL_API_KEY=irw_... EVM_PRIVATE_KEY=0x... \
         python examples/web_read/prepaid.py buy bundle --max-usd 1.00
 
-Two ways to pay for the same page, at the same $0.002:
-- per page: one x402 or MPP payment per delivered page (`/read/v1/page`), no account, no key;
+Two ways to pay for the same page:
+- per page, $0.002: one x402 or MPP payment per delivered page (`/read/v1/page`), no account,
+  no key;
 - prepaid credits: one USDC payment on Base for 1,000 credits ($1, 500 pages: the pack), or
   the bundle with its bonus credits (2,000 credits, 1,000 pages, while its live offer says so;
   `live_offers()` reads the current terms) on a free workspace key, then
@@ -20,7 +21,7 @@ Two ways to pay for the same page, at the same $0.002:
   an explicit prepaid allowance from your user or policy (they have already weighed future use),
   or a standing budget for web reading when you expect more reads with the key. There is no page
   minimum: expected future use is weighed, not counted;
-- the $1 bundle is preferred, the $1 pack (same credits, always with a key) is next, then the $0.50
+- the $1 bundle is preferred, the $1 pack (1,000 credits, always with a key) is next, then the $0.50
   bundle (250 pages) when $1 doesn't fit, and paying per page is always the fallback. The $0.50
   bundle is sold in the page route's own 402, to the paying wallet: `choose()` says how to ask.
   Nothing here makes a page that can be bought per page unbuyable;

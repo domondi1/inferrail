@@ -36,7 +36,7 @@ _KEY = re.compile(r"(?<![A-Za-z0-9_-])irw_[A-Za-z0-9_-]*")
 
 TOOL_NAME = "read_page"
 # Matches mcp/web-read/server.json (the MCP Registry entry for this remote server).
-SERVER_VERSION = "1.2.6"
+SERVER_VERSION = "1.2.7"
 TOOL_DESCRIPTION = (
     "Read one public web page as clean, LLM-ready markdown (title, main text, headings, lists, "
     "links, tables) with the page's metadata (description, canonical URL, authors, published "
@@ -58,6 +58,7 @@ def build(
     paid_network: Callable[[Any, str], str],
     commerce_events: Any,
     credits_app: Callable[[], Any] = lambda: None,
+    price_note: str = "",
 ) -> Any:
     """The MCPServer (call `.streamable_http_app(...)` and run `.session_manager`)."""
     from mcp.server.mcpserver import Context, MCPServer
@@ -235,8 +236,8 @@ def build(
     title = getattr(task, "mcp_title", None) or "Inferrail Web Read"
     mcp.add_tool(
         tool, name=tool_name, title=title, annotations=hints,
-        description=f"{tool_description} If you are connected with an Inferrail key, it uses that "
-                    "key's prepaid credits instead: no wallet or payment is needed.",
+        description=f"{tool_description}{price_note} If you are connected with an Inferrail key, "
+                    "it uses that key's prepaid credits instead: no wallet or payment is needed.",
     )  # fmt: skip
     return mcp
 

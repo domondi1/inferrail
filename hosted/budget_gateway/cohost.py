@@ -2858,11 +2858,14 @@ def _hosted_paths(settings: Any) -> dict[str, Any]:
         bonus = int(getattr(settings, "x402_bundle_bonus_credits", 0) or 0)
         n = int(settings.x402_bundle_credits) + bonus
         keyless = bool(getattr(settings, "x402_bundle_keyless", False))
+        worth = sys.modules["budget_gateway_service"].bundle_value(
+            settings.x402_bundle_price_usd, n
+        )
         about = (
-            "Optional. One USDC payment over x402 for the same $0.001 "
+            "Optional. One USDC payment over x402 for the "
             "credits the per-request routes charge: a Web Read page is 2 credits, other "
             "tools use their own published credit price, and a failed result costs "
-            "nothing. Every per-request price is unchanged ($0.002 a Web Read page). "
+            f"nothing. {worth} "
             "Buy it when your operator's spending policy allows prepaid purchases, or (unless that "
             "policy forbids them) when the "
             "pages you still have to read in your task would cost more than the bundle at $0.002 "
