@@ -10,6 +10,12 @@ Accounting is Web Read's own: the same x402 resource server (its after-settle ho
 ledger row settled), the same ledger and commerce events, and the same delivery code. The ledger
 key is the payment's (EVM `payer:nonce`, Solana `payer:svm:<message hash>`), and one payment is
 delivered at most once: presenting it again returns the stored result without fetching again.
+
+A client that connects with an Inferrail workspace key (`Authorization: Bearer irw_...` or
+`x-api-key`) and sends no payment uses that key's prepaid credits instead: the call is handed to
+the credits route (`credits_rail.py`), which holds, charges, refunds and recovers as it does over
+HTTP. Nothing is sold here: without credits the answer says so and nothing is charged. Such a call
+never falls back to a payment: a wrong or empty key gets an error, not an x402 offer.
 """
 
 from __future__ import annotations
@@ -17,11 +23,16 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 from collections.abc import Callable
 from typing import Annotated, Any
 
+import httpx
 from pydantic import Field
+
+log = logging.getLogger("inferrail.web_read.mcp")
+_KEY = re.compile(r"(?<![A-Za-z0-9_-])irw_[A-Za-z0-9_-]*")
 
 TOOL_NAME = "read_page"
 # Matches mcp/web-read/server.json (the MCP Registry entry for this remote server).
@@ -46,17 +57,18 @@ def build(
     payment_ref: Callable[[Any], tuple[str, str] | None],
     paid_network: Callable[[Any, str], str],
     commerce_events: Any,
+    credits_app: Callable[[], Any] = lambda: None,
 ) -> Any:
     """The MCPServer (call `.streamable_http_app(...)` and run `.session_manager`)."""
     from mcp.server.mcpserver import Context, MCPServer
-    from mcp.types import CallToolResult, TextContent
+    from mcp.types import CallToolResult, TextContent, ToolAnnotations
     from x402.extensions.bazaar import (
         DeclareMcpDiscoveryConfig,
         OutputConfig,
         declare_mcp_discovery_extension,
     )
     from x402.http.types import PaymentOption
-    from x402.mcp import MCPToolResult
+    from x402.mcp import MCP_PAYMENT_META_KEY, MCPToolResult
     from x402.mcp.server_async import PaymentWrapperConfig, create_payment_wrapper
     from x402.mcp.utils import extract_payment_from_meta
     from x402.schemas import ResourceInfo
@@ -174,6 +186,13 @@ def build(
             meta = meta_obj.model_dump(by_alias=True, exclude_none=True)
         else:  # MCP 2.x hands `_meta` over as a plain mapping
             meta = dict(meta_obj or {})
+        key = _workspace_key(getattr(ctx.request_context, "request", None))
+        if key and MCP_PAYMENT_META_KEY not in meta:
+            row, ok = await _from_credits(credits_app(), task.path, key, args)
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(row))],
+                isError=not ok, structuredContent=row,
+            )  # fmt: skip
         wrapped = await paid()
         result = await wrapped(args, {"_meta": meta, "toolName": tool_name})
         return CallToolResult(
@@ -211,8 +230,48 @@ def build(
         ]  # fmt: skip
         tool.__signature__ = inspect.Signature(params, return_annotation=CallToolResult)
         tool.__annotations__ = {p.name: p.annotation for p in params} | {"return": CallToolResult}
-    mcp.add_tool(tool, name=tool_name, description=tool_description)
+    # Not read-only: a delivered result can use a payment or credits, so clients may ask first.
+    hints = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
+    title = getattr(task, "mcp_title", None) or "Inferrail Web Read"
+    mcp.add_tool(
+        tool, name=tool_name, title=title, annotations=hints,
+        description=f"{tool_description} If you are connected with an Inferrail key, it uses that "
+                    "key's prepaid credits instead: no wallet or payment is needed.",
+    )  # fmt: skip
     return mcp
+
+
+def _workspace_key(request: Any) -> str | None:
+    """The Inferrail key a client connected with, if any, however the header was written: people
+    paste it without `Bearer`, with quotes, or with `Bearer` in x-api-key. Any other credential
+    is ignored."""
+    headers = getattr(request, "headers", None) or {}
+    for name in ("authorization", "x-api-key"):
+        found = _KEY.search(headers.get(name, ""))
+        if found:
+            return found.group()
+    return None
+
+
+async def _from_credits(
+    app: Any, path: str, key: str, args: dict[str, Any]
+) -> tuple[dict[str, Any], bool]:
+    """The credits route's own answer to the same request, asked for in-process."""
+    if app is None:
+        return {"error": "credits_unavailable", "charged": False,
+                "detail": "this server doesn't take credits; connect without the key to pay "
+                          "per result"}, False  # fmt: skip
+    headers = {"authorization": f"Bearer {key}", "x-inferrail-source": "mcp-hosted"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://credits") as client:
+        try:
+            r = await client.post(path, json=args, headers=headers, timeout=None)
+            if r.status_code == 422:
+                return {"error": "invalid_request", "charged": False}, False
+            return r.json(), r.status_code == 200
+        except Exception as error:  # the route releases held credits unless it billed them
+            log.error("credits call failed: %s", type(error).__name__)  # never the request
+            return {"error": "internal_error", "charged": False}, False
 
 
 _FACILITATOR_ERROR = re.compile(r"Facilitator (verify|settle) failed \((\d{3})\): (.*)", re.S)

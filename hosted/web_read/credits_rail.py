@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -25,6 +26,8 @@ from typing import Any, Protocol
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+
+log = logging.getLogger("inferrail.web_read.credits")
 
 
 class Credits(Protocol):
@@ -69,7 +72,9 @@ class ResultStore:
 
 # Integrations that label their requests (`x-inferrail-source`), counted per channel in the
 # funnel. A fixed set, so no caller-chosen text ever reaches the stats.
-SOURCES = frozenset({"dify", "mcp-local", "ai-sdk", "n8n", "langchain", "skill", "plugin"})
+SOURCES = frozenset(
+    {"dify", "mcp-local", "mcp-hosted", "ai-sdk", "n8n", "langchain", "skill", "plugin"}
+)
 
 
 def _source(request: Request) -> str | None:
@@ -187,16 +192,33 @@ def build(
                  **({"or_pay_per_result": per_result_elsewhere} if per_result_elsewhere else {})},
                 status_code=402,
             )  # fmt: skip
-        event("credits", "attempt")
-        delivered = False
+        # Order matters: the answer is stored before the credits are billed, so a customer never
+        # pays for a result a retry can't return. Anything that fails before then releases them.
+        billed = False
         try:
+            event("credits", "attempt")
             status, row = await task.deliver(body, event)
-            delivered = status == 200
+            if status == 200:
+                row = answer(row, units, balance, body, request)
+                results.put(ref, row, recovery)
+                credits.finish(ref, True)
+                billed = True
         finally:
-            credits.finish(ref, delivered)
-        if not delivered:
+            if not billed:
+                credits.finish(ref, False)
+        if not billed:
             event("credits", "refused_free")
             return JSONResponse({**row, "charged": False}, status_code=status)
+        try:  # counting never changes an answer that is already paid for
+            count(workspace, row, source, mark, request)
+        except Exception:
+            log.exception("credits bookkeeping failed after a delivery")
+        return JSONResponse(row)
+
+    def answer(
+        row: dict[str, Any], units: int, balance: int, body: Any, request: Request
+    ) -> dict[str, Any]:
+        """The delivered result with its receipt, as sent and as stored for a retry."""
         row = {**row, "receipt": {"rail": "credits", "product": noun, "credits_charged": units,
                                   "credits_remaining": balance, "price_usd": price_usd,
                                   "request_id": getattr(body, "request_id", None)}}  # fmt: skip
@@ -209,8 +231,13 @@ def build(
         row.pop("bytes", None)
         if balance < per_result:  # this key can't pay for another result
             row["credits_used_up"] = used_up
+        return row
+
+    def count(
+        workspace: str, row: dict[str, Any], source: str | None, mark: Any, request: Request
+    ) -> None:
+        if "credits_used_up" in row:
             event("credits", "used_up_shown")
-        results.put(ref, row, recovery)
         # A workspace that has only ever had free trial credits is not a paying customer yet:
         # its deliveries are counted apart, so trial use never reads as paid conversion.
         paid = getattr(credits, "paid", None)
@@ -228,7 +255,6 @@ def build(
                 day_mark(workspace, "prepaid_read")
             if request.headers.get("x-inferrail-prepaid", "").strip().lower() == "credits":
                 event("prepaid_client", "credits")
-        return JSONResponse(row)
 
     async def page_post(body: Any, request: Request) -> JSONResponse:
         return await deliver(body, request)

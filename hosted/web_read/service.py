@@ -533,6 +533,21 @@ def _is_hex(value: str) -> bool:
     return True
 
 
+_HOSTNAME = re.compile(
+    r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]"
+)
+
+
+def _extra_hosts(value: str) -> tuple[str, ...]:
+    """PUBLIC_EXTRA_HOSTS: other hostnames that reach this service (`api.example.com,...`). A
+    malformed one is logged and left out: a typo must never take the main address down."""
+    hosts = [h.strip().lower() for h in value.split(",") if h.strip()]
+    for host in hosts:
+        if not _HOSTNAME.fullmatch(host):
+            log.error("PUBLIC_EXTRA_HOSTS: %r ignored, not a plain hostname", host[:80])
+    return tuple(h for h in hosts if _HOSTNAME.fullmatch(h))
+
+
 def _icon_url(value: str, prefix: str) -> str | None:
     """An absolute https icon URL, or None when set empty (no icon in the offer)."""
     value = value.strip()
@@ -581,6 +596,9 @@ class Settings:
     icon_url: str | None = DEFAULT_ICON_URL
     # Also sell the page as a paid MCP tool (`read_page`) at <mount_prefix>/mcp. Off by default.
     mcp: bool = False
+    # Other hostnames the paid MCP tool answers on, next to resource_url's own (which stays the
+    # address in every offer). Empty: only resource_url's host, as before.
+    extra_hosts: tuple[str, ...] = ()
     # Other networks accepted next to `network`, as (network, pay_to) pairs. Empty by default.
     extra_networks: tuple[tuple[str, str], ...] = ()
     # Receiving address for x402 on `network`, when it must differ from `pay_to` (which then
@@ -656,6 +674,7 @@ class Settings:
             icon_url=_icon_url(e.get(f"{prefix}ICON_URL", DEFAULT_ICON_URL), prefix),
             extra_networks=_extra_networks(e, prefix, network) if x402 else (),
             mcp=e.get(f"{prefix}MCP") == "1" and x402,
+            extra_hosts=_extra_hosts(e.get("PUBLIC_EXTRA_HOSTS", "")),
             x402_pay_to=x402_pay_to,
             pdf=e.get(f"{prefix}PDF", "1") != "0",
             aws=_aws_settings(e, prefix, resource_url),
@@ -1839,6 +1858,7 @@ def create_app(
     app.state.commerce_events = events
     app.state.task = task  # what the route sells (the pre-deploy offer check asks for its 402)
     app.state.mcp = None
+    app.state.credits_app = None  # set below, once the credits route is mounted
     if settings.mcp and settings.x402:
         from mcp.server.transport_security import TransportSecuritySettings
 
@@ -1847,8 +1867,9 @@ def create_app(
             task=task, ledger=ledger, rec=rec,
             payment_ref=_payment_ref, paid_network=_paid_network,
             commerce_events=commerce_events,
+            credits_app=lambda: app.state.credits_app,
         )  # fmt: skip
-        host = urlsplit(settings.resource_url).netloc
+        hosts = [urlsplit(settings.resource_url).netloc, *settings.extra_hosts]
         app.mount(
             "/mcp",
             mcp_server.streamable_http_app(
@@ -1857,8 +1878,8 @@ def create_app(
                 json_response=True,
                 transport_security=TransportSecuritySettings(
                     enable_dns_rebinding_protection=True,
-                    allowed_hosts=[host],
-                    allowed_origins=[f"https://{host}", f"http://{host}"],
+                    allowed_hosts=hosts,
+                    allowed_origins=[f"{s}://{h}" for h in hosts for s in ("https", "http")],
                 ),
             ),  # fmt: skip
         )
@@ -2369,6 +2390,7 @@ def create_app(
                 per_result_elsewhere=per_result_elsewhere,
             )  # fmt: skip
             app.mount("/credits", credits_app)
+            app.state.credits_app = credits_app
         except Exception:
             log.exception("Credits rail not mounted")
     if offers is not None and credits_app is None:  # nothing could be read from what they buy
