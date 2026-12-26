@@ -55,8 +55,9 @@ need a page's text to finish a task: research, citation checks, docs lookups, ex
     `READ_BUNDLE_ORDER=0.01,0.10,1.00,0.50` (default largest first) puts the bundles in another
     order, with `READ_BUNDLE_OFFERS=first` only. It must name each one on sale once. A client that sends `x-inferrail-offers: bundle`
     still gets the largest first.
-    `READ_BUNDLE_PROBE=page` (default `listed`) answers a price check that names no page with the
-    page price alone, for catalogs that take the dearest offer as the price. With
+    `READ_BUNDLE_PROBE=page` (default `listed`) answers a price check (an empty or invalid
+    request, or the documented example address) with the page price alone, for catalogs that take
+    the dearest offer as the price; the JSON body still lists the bundles. With
     `READ_BUNDLE_OFFERS=first` only.
     Preflight checks the resulting offers (`bundle_offers.py`).
 - **You pay only for a delivered page.** The payment settles after the page has been fetched

@@ -1603,7 +1603,9 @@ def _bundle_offers(
         )
         lead = offers.ranked if settings.bundle_offers == "first" else ()  # the order in use
         state["order"] = [t.price_usd for t in lead or offers.tiers]
-        state["price_check"] = "page" if offers.probe_page_only else "listed"
+        state["price_check"] = (
+            "page" if offers.probe_page_only and settings.bundle_offers == "first" else "listed"
+        )
         return offers, state
     log.error("READ_BUNDLE_OFFERS=%s but bundle offers are off on %s: %s",
               settings.bundle_offers, settings.resource_url, state["reason"])  # fmt: skip

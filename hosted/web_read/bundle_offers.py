@@ -51,8 +51,9 @@ What holds in every mode but `off`:
   `READ_BUNDLE_PROBE=page` (default `listed`) its payment offers are the page's alone: a catalog
   that takes the dearest offer as the price would show a $0.002 page at the $1 bundle's price.
   The bundles, what each saves and how to get them stay in the 402's JSON body, the largest also
-  in the listing's description, and each bundle keeps its own price where it is sold. Every
-  request that names a page of its own is answered as before. For mode `first` only.
+  in the listing's description, and each bundle keeps its own price where it is sold. A price
+  check is an empty or invalid request, or the documented example address, whoever sends it;
+  every valid request for another page is answered as before. For mode `first` only.
 - Nothing is charged for a page that isn't delivered: the page is read first, then the bundle
   settles, then its credits are added and the page is taken from them.
 - One wallet's bundle payments are handled one at a time, so concurrent requests buy one bundle and
@@ -687,9 +688,9 @@ def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> 
             "'x-inferrail-offers: page'. A bundle is paid to "
             f"{offers.sales.pay_to}, not to the page's address."
             if kind in LED
-            else f"This request names no page to read, so its one offer is the page's own price, "
-            f"${price_usd}. Prepaid bundles are payment offers too when a request names its page, "
-            "or with 'x-inferrail-offers: bundle'."
+            else "This looks like a price check (no valid page request, or the documented "
+            f"example), so its one offer is the price of one page, ${price_usd}. A request for a "
+            "page of your own may list these prepaid bundles first, as will 'x-inferrail-offers: bundle'."
             if kind == ALONE
             else f"The ${price_usd} offer for this page is first; the prepaid bundles follow it."
         ),

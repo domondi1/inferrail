@@ -828,6 +828,8 @@ def test_a_catalogs_price_check_can_get_the_page_price_alone(tmp_path, monkeypat
                 assert [b["price_usd"] for b in told["bundles"]] == ["1.00", "0.50"]
                 assert told["bundles"][0]["pages"] == 600 and "prepaid" in r.json()
                 assert ("x-inferrail-offers: bundle" in told["order"]) is page_only
+        bad = await w.http.post(PAGE, json={"url": URL, "formats": ["html"]})
+        assert "names no page" not in bad.text  # it names one, in a request we'd refuse
         low = await w.http.get(PAGE, headers={"x-inferrail-max-usd": "0.60"})
         assert _amounts(low) == [2000]  # a client's own limit works the same either way
         asked = await w.http.get(PAGE, headers={"x-inferrail-offers": "bundle"})
@@ -1274,6 +1276,10 @@ def test_preflight_checks_the_offers_this_deploy_would_serve(tmp_path, monkeypat
     for extra in ({}, {"READ_BUNDLE_ORDER": "0.50,1.00"}):
         alone = {**env, "READ_BUNDLE_PROBE": "page", **extra}
         assert preflight.check_read_bundle_offers(cohost, settings, alone) == []
+    (problem,) = preflight.check_read_bundle_offers(
+        cohost, settings, {**env, "READ_BUNDLE_PROBE": "pages"}
+    )
+    assert "READ_BUNDLE_PROBE must be listed or page" in problem
     paused = dataclasses.replace(settings, creation_enabled=False)
     assert preflight.check_read_bundle_offers(cohost, paused, env) == []
     assert "sales are paused" in capsys.readouterr().out
