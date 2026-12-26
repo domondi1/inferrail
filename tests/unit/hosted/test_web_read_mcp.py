@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -405,7 +406,71 @@ def test_paying_clients_are_unchanged_by_the_credits_route(tmp_path):
         assert left["structuredContent"]["receipt"]["credits_remaining"] == 8
 
 
-def test_a_key_is_ignored_where_no_credits_are_sold(tmp_path):
-    with _server(tmp_path, FakeFacilitator()) as (c, _):
+def test_a_key_never_falls_back_to_a_payment_offer(tmp_path):
+    fac = FakeFacilitator()
+    with _server(tmp_path, fac) as (c, _):  # this host has no credits route
         c.headers["authorization"] = "Bearer irw_anything"
-        assert _payment_required(_call(c, {"url": "https://news.test/a"})).accepts
+        result = _call(c, {"url": "https://news.test/a"})
+        assert result["isError"] is True and "accepts" not in result["structuredContent"]
+        assert result["structuredContent"]["error"] == "credits_unavailable"
+    credits = _Credits(tmp_path / "b", 10)
+    with _server(tmp_path / "b", fac, credits=credits) as (c, _):
+        c.headers["authorization"] = "Bearer a-gateway-token"  # not ours; our key is next to it
+        c.headers["x-api-key"] = credits.key
+        paid = _call(c, {"url": "https://news.test/a"})
+        assert paid["structuredContent"]["receipt"]["rail"] == "credits"
+        credits.ledger.rotate_key(credits.workspace)  # the old key stops working at once
+        gone = _call(c, {"url": "https://news.test/a"})["structuredContent"]
+        assert (gone["error"], gone["charged"]) == ("workspace_key_required", False)
+        assert "accepts" not in gone
+    assert fac.calls == []
+
+
+def test_one_customer_never_sees_or_pays_for_anothers_result(tmp_path):
+    credits = _Credits(tmp_path, 10)
+    other, other_key = credits.ledger.create_workspace()
+    credits.ledger.grant("x402", "pay-2", other, 4, 1)
+    same = {"url": "https://news.test/a", "request_id": "same"}
+    with _server(tmp_path, FakeFacilitator(), credits=credits) as (c, _):
+        left = []
+        for key in (credits.key, other_key, credits.key):
+            c.headers["authorization"] = f"Bearer {key}"
+            receipt = _call(c, same)["structuredContent"]["receipt"]
+            left.append((receipt["credits_remaining"], receipt.get("recovered", False)))
+        assert left == [(8, False), (2, False), (8, True)]
+
+
+def test_simultaneous_retries_charge_once(tmp_path):
+    credits = _Credits(tmp_path, 10)
+    with _server(tmp_path, FakeFacilitator(), credits=credits) as (c, _):
+        c.headers["authorization"] = f"Bearer {credits.key}"
+        args = {"url": "https://news.test/a", "request_id": "r"}
+        with ThreadPoolExecutor(8) as pool:
+            rows = [r["structuredContent"] for r in pool.map(lambda _: _call(c, args), range(8))]
+        assert any("receipt" in r for r in rows)
+        assert {r.get("error") for r in rows} <= {None, "in_progress", "already_paid"}
+        after = _call(c, {"url": "https://news.test/a", "request_id": "r2"})
+        assert after["structuredContent"]["receipt"]["credits_remaining"] == 6  # 10 - 2 - 2
+
+
+def test_a_crash_while_reading_returns_the_credits_and_no_details(tmp_path, caplog):
+    credits = _Credits(tmp_path, 10)
+    caplog.set_level("DEBUG")
+    with _server(tmp_path, FakeFacilitator(), credits=credits) as (c, web):
+        c.headers["authorization"] = f"Bearer {credits.key}"
+        task, real = web.state.task, web.state.task.deliver
+
+        async def broken(*_a, **_k):
+            raise RuntimeError(f"secret {credits.key}")
+
+        object.__setattr__(task, "deliver", broken)
+        result = _call(c, {"url": "https://news.test/a"})
+        assert result["structuredContent"] == {"error": "internal_error", "charged": False}
+        object.__setattr__(task, "deliver", real)
+        ok = _call(c, {"url": "https://news.test/a"})
+        assert ok["structuredContent"]["receipt"]["credits_remaining"] == 8
+        stats = json.dumps(_stats(c))
+    # The key is in no log line, no answer, no statistic and no file the service writes.
+    assert credits.key not in caplog.text + json.dumps([result, ok]) + stats
+    for file in tmp_path.rglob("*"):
+        assert not file.is_file() or credits.key.encode() not in file.read_bytes(), file.name

@@ -14,7 +14,8 @@ delivered at most once: presenting it again returns the stored result without fe
 A client that connects with an Inferrail workspace key (`Authorization: Bearer irw_...` or
 `x-api-key`) and sends no payment uses that key's prepaid credits instead: the call is handed to
 the credits route (`credits_rail.py`), which holds, charges, refunds and recovers as it does over
-HTTP. Nothing is sold here: without credits the answer says so and nothing is charged.
+HTTP. Nothing is sold here: without credits the answer says so and nothing is charged. Such a call
+never falls back to a payment: a wrong or empty key gets an error, not an x402 offer.
 """
 
 from __future__ import annotations
@@ -22,12 +23,15 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 from collections.abc import Callable
 from typing import Annotated, Any
 
 import httpx
 from pydantic import Field
+
+log = logging.getLogger("inferrail.web_read.mcp")
 
 TOOL_NAME = "read_page"
 # Matches mcp/web-read/server.json (the MCP Registry entry for this remote server).
@@ -182,9 +186,8 @@ def build(
         else:  # MCP 2.x hands `_meta` over as a plain mapping
             meta = dict(meta_obj or {})
         key = _workspace_key(getattr(ctx.request_context, "request", None))
-        rail = credits_app() if key and MCP_PAYMENT_META_KEY not in meta else None
-        if rail is not None:
-            row, ok = await _from_credits(rail, task.path, key, args)
+        if key and MCP_PAYMENT_META_KEY not in meta:
+            row, ok = await _from_credits(credits_app(), task.path, key, args)
             return CallToolResult(
                 content=[TextContent(type="text", text=json.dumps(row))],
                 isError=not ok, structuredContent=row,
@@ -239,19 +242,28 @@ def _workspace_key(request: Any) -> str | None:
     """The Inferrail key a client connected with, if any. Any other credential is ignored."""
     headers = getattr(request, "headers", None) or {}
     auth = headers.get("authorization", "")
-    key = auth[7:] if auth.lower().startswith("bearer ") else headers.get("x-api-key", "")
-    return key.strip() if key.strip().startswith("irw_") else None
+    bearer = auth[7:] if auth.lower().startswith("bearer ") else ""
+    sent = (bearer.strip(), headers.get("x-api-key", "").strip())
+    return next((key for key in sent if key.startswith("irw_")), None)
 
 
 async def _from_credits(
     app: Any, path: str, key: str, args: dict[str, Any]
 ) -> tuple[dict[str, Any], bool]:
     """The credits route's own answer to the same request, asked for in-process."""
+    if app is None:
+        return {"error": "credits_unavailable", "charged": False,
+                "detail": "this server doesn't take credits; connect without the key to pay "
+                          "per result"}, False  # fmt: skip
     headers = {"authorization": f"Bearer {key}", "x-inferrail-source": "mcp-hosted"}
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://credits") as client:
-        r = await client.post(path, json=args, headers=headers, timeout=None)
-    return r.json(), r.status_code == 200
+        try:
+            r = await client.post(path, json=args, headers=headers, timeout=None)
+            return r.json(), r.status_code == 200
+        except Exception as error:  # the route has already released the credits it held
+            log.error("credits call failed: %s", type(error).__name__)  # never the request
+            return {"error": "internal_error", "charged": False}, False
 
 
 _FACILITATOR_ERROR = re.compile(r"Facilitator (verify|settle) failed \((\d{3})\): (.*)", re.S)
