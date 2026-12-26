@@ -170,6 +170,12 @@ def check(
             )
         else:
             w = web_read[1]
+            wanted = [h for h in env.get("PUBLIC_EXTRA_HOSTS", "").split(",") if h.strip()]
+            if len(w.extra_hosts) != len(wanted):
+                problems.append(
+                    "PUBLIC_EXTRA_HOSTS has an entry that isn't a plain hostname "
+                    "(api.example.com); it would be ignored"
+                )
             print(f"web read: builds; network {w.network}, payTo {w.pay_to}, price ${w.price_usd}")
             if expect_read_pay_to and w.pay_to.lower() != expect_read_pay_to.lower():
                 problems.append(f"READ_PAY_TO is {w.pay_to}, not the approved {expect_read_pay_to}")

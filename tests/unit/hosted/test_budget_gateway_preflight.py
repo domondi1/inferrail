@@ -226,6 +226,15 @@ def test_web_read_is_built_and_checked_against_its_approved_address(preflight, t
     assert any("READ_PAY_TO is" in p for p in wrong)
 
 
+@pytest.mark.parametrize("hosts,ok", [("api.example.com", True), ("", True),
+                                      ("https://api.example.com", False)])  # fmt: skip
+def test_a_malformed_extra_hostname_stops_the_deploy(preflight, tmp_path, hosts, ok):
+    pytest.importorskip("x402")
+    env = _env(tmp_path, BG_X402_PAY_TO=APPROVED, READ_PAY_TO=READ, PUBLIC_EXTRA_HOSTS=hosts)
+    found = preflight.check(env, APPROVED, build=lambda s: None, expect_read_pay_to=READ)
+    assert any("PUBLIC_EXTRA_HOSTS" in p for p in found) is not ok
+
+
 POLYGON = "eip155:137"
 POLYGON_READ = "0x" + "6" * 40
 

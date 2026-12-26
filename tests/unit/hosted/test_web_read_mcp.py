@@ -326,13 +326,15 @@ def test_a_configured_hostname_sells_the_same_offer_and_settles_once(tmp_path):
         assert len(fac.calls_to("settle")) == 1
 
 
-@pytest.mark.parametrize("bad", ["https://api.example.test", "api.example.test/x", "*", "*.a.test"])
-def test_a_malformed_extra_hostname_stops_the_start(tmp_path, bad):
-    with pytest.raises(RuntimeError, match="PUBLIC_EXTRA_HOSTS"):
-        svc.Settings.from_env(
-            {"READ_PAY_TO": PAY_TO, "READ_RESOURCE_URL": "http://t/v1/page",
-             "READ_DATA_DIR": str(tmp_path), "PUBLIC_EXTRA_HOSTS": bad}
-        )  # fmt: skip
+def test_a_malformed_extra_hostname_is_left_out_and_never_stops_the_service(tmp_path, caplog):
+    bad = ["https://api.a.test", "api.a.test/x", "*", "*.a.test", "api.a.test:443", "localhost",
+           "api a.test", "api.a.test;b.a.test", "a..test", "api.a.test.", "10.0.0.1",
+           "é.test"]  # fmt: skip
+    hosts = ",".join([*bad, "ok.a.test"])
+    with _server(tmp_path, FakeFacilitator(), PUBLIC_EXTRA_HOSTS=hosts) as (c, _):
+        assert _status_on(c, "testserver") == 200 and _status_on(c, "ok.a.test") == 200
+        assert _status_on(c, "api.a.test") == 421
+    assert caplog.text.count("ignored, not a plain hostname") == len(bad)
 
 
 class _Credits:
@@ -474,3 +476,28 @@ def test_a_crash_while_reading_returns_the_credits_and_no_details(tmp_path, capl
     assert credits.key not in caplog.text + json.dumps([result, ok]) + stats
     for file in tmp_path.rglob("*"):
         assert not file.is_file() or credits.key.encode() not in file.read_bytes(), file.name
+
+
+@pytest.mark.parametrize("name,form", [
+    ("authorization", "{}"), ("authorization", "bearer  {}"), ("authorization", "Bearer\t{}"),
+    ("authorization", "Token {}"), ("authorization", 'Bearer "{}"'), ("x-api-key", "Bearer {}"),
+    ("x-api-key", "'{}'"),
+])  # fmt: skip
+def test_a_key_pasted_the_wrong_way_still_uses_its_credits_never_a_wallet(tmp_path, name, form):
+    fac, credits = FakeFacilitator(), _Credits(tmp_path, 10)
+    with _server(tmp_path, fac, credits=credits) as (c, _):
+        c.headers[name] = form.format(credits.key)
+        row = _call(c, {"url": "https://news.test/a"})["structuredContent"]
+        assert row["receipt"]["credits_remaining"] == 8
+        c.headers[name] = form.format("irw_")  # cut off: refused, and still no offer
+        cut = _call(c, {"url": "https://news.test/a"})["structuredContent"]
+        assert cut["error"] == "workspace_key_required" and "accepts" not in cut
+    assert fac.calls == []
+
+
+def test_invalid_arguments_with_a_key_are_free_and_say_so(tmp_path):
+    credits = _Credits(tmp_path, 10)
+    with _server(tmp_path, FakeFacilitator(), credits=credits) as (c, _):
+        c.headers["authorization"] = f"Bearer {credits.key}"
+        result = _call(c, {"url": "https://news.test/a", "request_id": "x" * 500})
+        assert result["structuredContent"] == {"error": "invalid_request", "charged": False}

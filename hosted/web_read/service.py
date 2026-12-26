@@ -533,13 +533,19 @@ def _is_hex(value: str) -> bool:
     return True
 
 
+_HOSTNAME = re.compile(
+    r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]"
+)
+
+
 def _extra_hosts(value: str) -> tuple[str, ...]:
-    """PUBLIC_EXTRA_HOSTS: other hostnames that reach this service (`api.example.com,...`)."""
-    hosts = tuple(h.strip().lower() for h in value.split(",") if h.strip())
+    """PUBLIC_EXTRA_HOSTS: other hostnames that reach this service (`api.example.com,...`). A
+    malformed one is logged and left out: a typo must never take the main address down."""
+    hosts = [h.strip().lower() for h in value.split(",") if h.strip()]
     for host in hosts:
-        if urlsplit(f"https://{host}").hostname != host or "." not in host or "*" in host:
-            raise RuntimeError("PUBLIC_EXTRA_HOSTS must be plain hostnames, separated by commas")
-    return hosts
+        if not _HOSTNAME.fullmatch(host):
+            log.error("PUBLIC_EXTRA_HOSTS: %r ignored, not a plain hostname", host[:80])
+    return tuple(h for h in hosts if _HOSTNAME.fullmatch(h))
 
 
 def _icon_url(value: str, prefix: str) -> str | None:

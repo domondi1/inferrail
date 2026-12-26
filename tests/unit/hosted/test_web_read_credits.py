@@ -347,3 +347,34 @@ def test_trial_credits_never_pay_for_a_result_with_a_supplier_cost(tmp_path):
     ledger.grant("card", "cs_1", workspace, 10, 1000)
     r = c.post("/credits/v1/page", json={"url": "https://news.test/b"}, headers=auth)
     assert r.status_code == 200
+
+
+def test_a_result_that_cannot_be_stored_is_never_charged(setup, monkeypatch):
+    client, ledger, workspace, key = setup
+    ledger.grant("x402", "pay-1", workspace, 10, 1)
+    rail = sys.modules["web_read_credits_rail"]
+    real = rail.ResultStore.put
+
+    def full(*_a, **_k):
+        raise OSError("disk is full")
+
+    monkeypatch.setattr(rail.ResultStore, "put", full)
+    with pytest.raises(OSError):  # the server answers 500; the test client re-raises
+        _read(client, key, request_id="r")
+    monkeypatch.setattr(rail.ResultStore, "put", real)
+    again = _read(client, key, request_id="r")  # released: the retry reads and pays once
+    assert again.status_code == 200
+    assert again.json()["receipt"]["credits_remaining"] == 8
+
+
+def test_a_failing_counter_never_loses_a_paid_result(setup, monkeypatch):
+    client, ledger, workspace, key = setup
+    ledger.grant("x402", "pay-1", workspace, 10, 1)
+
+    def broken(*_a, **_k):
+        raise RuntimeError("counter down")
+
+    monkeypatch.setattr(Credits, "mark", broken, raising=False)
+    first = _read(client, key, request_id="r")
+    assert first.status_code == 200 and first.json()["receipt"]["credits_remaining"] == 8
+    assert _read(client, key, request_id="r").json()["receipt"]["recovered"] is True

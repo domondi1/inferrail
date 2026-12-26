@@ -32,6 +32,7 @@ import httpx
 from pydantic import Field
 
 log = logging.getLogger("inferrail.web_read.mcp")
+_KEY = re.compile(r"(?<![A-Za-z0-9_-])irw_[A-Za-z0-9_-]*")
 
 TOOL_NAME = "read_page"
 # Matches mcp/web-read/server.json (the MCP Registry entry for this remote server).
@@ -233,18 +234,23 @@ def build(
     hints = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
     title = getattr(task, "mcp_title", None) or "Inferrail Web Read"
     mcp.add_tool(
-        tool, name=tool_name, title=title, description=tool_description, annotations=hints
-    )
+        tool, name=tool_name, title=title, annotations=hints,
+        description=f"{tool_description} If you are connected with an Inferrail key, it uses that "
+                    "key's prepaid credits instead: no wallet or payment is needed.",
+    )  # fmt: skip
     return mcp
 
 
 def _workspace_key(request: Any) -> str | None:
-    """The Inferrail key a client connected with, if any. Any other credential is ignored."""
+    """The Inferrail key a client connected with, if any, however the header was written: people
+    paste it without `Bearer`, with quotes, or with `Bearer` in x-api-key. Any other credential
+    is ignored."""
     headers = getattr(request, "headers", None) or {}
-    auth = headers.get("authorization", "")
-    bearer = auth[7:] if auth.lower().startswith("bearer ") else ""
-    sent = (bearer.strip(), headers.get("x-api-key", "").strip())
-    return next((key for key in sent if key.startswith("irw_")), None)
+    for name in ("authorization", "x-api-key"):
+        found = _KEY.search(headers.get(name, ""))
+        if found:
+            return found.group()
+    return None
 
 
 async def _from_credits(
@@ -260,8 +266,10 @@ async def _from_credits(
     async with httpx.AsyncClient(transport=transport, base_url="http://credits") as client:
         try:
             r = await client.post(path, json=args, headers=headers, timeout=None)
+            if r.status_code == 422:
+                return {"error": "invalid_request", "charged": False}, False
             return r.json(), r.status_code == 200
-        except Exception as error:  # the route has already released the credits it held
+        except Exception as error:  # the route releases held credits unless it billed them
             log.error("credits call failed: %s", type(error).__name__)  # never the request
             return {"error": "internal_error", "charged": False}, False
 
