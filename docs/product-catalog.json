@@ -40,6 +40,33 @@
       "prepaid_bundle": {
         "endpoint": "/hosted/v1/credits/x402/bundle",
         "price_usd": "1.00",
+        "purchase_type": "prepaid_bundle",
+        "optional": true,
+        "currency": "USD",
+        "amount_atomic": "1000000",
+        "discount_percent": 50,
+        "offer": {
+          "@type": "Offer",
+          "name": "Prepaid bundle",
+          "price": "1.00",
+          "priceCurrency": "USD",
+          "includesObject": {
+            "@type": "TypeAndQuantityNode",
+            "amountOfThisGood": 1000,
+            "unitText": "page"
+          },
+          "priceSpecification": {
+            "@type": "UnitPriceSpecification",
+            "name": "Each page if all are used",
+            "price": "0.001",
+            "priceCurrency": "USD",
+            "referenceQuantity": {
+              "@type": "QuantitativeValue",
+              "value": 1,
+              "unitText": "page"
+            }
+          }
+        },
         "credits": 2000,
         "paid_credits": 1000,
         "bonus_credits": 1000,

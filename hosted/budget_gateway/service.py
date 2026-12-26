@@ -252,6 +252,33 @@ def bundle_value(price_usd: str, credits: int, page_credits: int = 2) -> str:
     )
 
 
+def bundle_offer(price_usd: str, credits: int, page_credits: int = 2) -> dict[str, Any]:
+    """The prepaid bundle as a schema.org Offer: what it costs, how many pages that buys, and the
+    price of one if all are used. A reader of this can't take the bundle's price for a page's."""
+    pages = credits // page_credits
+    one = {"@type": "QuantitativeValue", "value": 1, "unitText": "page"}
+    offer: dict[str, Any] = {
+        "@type": "Offer",
+        "name": "Prepaid bundle",
+        "price": price_usd,
+        "priceCurrency": "USD",
+        "includesObject": {
+            "@type": "TypeAndQuantityNode",
+            "amountOfThisGood": pages,
+            "unitText": "page",
+        },
+    }
+    if pages:
+        offer["priceSpecification"] = {
+            "@type": "UnitPriceSpecification",
+            "name": "Each page if all are used",
+            "price": f"{Decimal(f'{Decimal(price_usd) / pages:.3g}').normalize():f}",
+            "priceCurrency": "USD",
+            "referenceQuantity": one,
+        }
+    return offer
+
+
 @dataclass(frozen=True)
 class BundleTier:
     """One prepaid bundle: its price, the credits paid for and the bonus credits with them."""
@@ -822,6 +849,12 @@ def create_app(settings: Settings, *, facilitator: Any | None = None) -> FastAPI
                     "paid_credits": settings.x402_bundle_credits,
                     "bonus_credits": settings.x402_bundle_bonus_credits,
                     "credit_price_usd": "0.001",
+                    "amount_atomic": str(int(Decimal(settings.x402_bundle_price_usd) * 10**6)),
+                    "purchase_type": "prepaid_bundle",
+                    "optional": True,
+                    "offer": bundle_offer(
+                        settings.x402_bundle_price_usd, bundle_terms(settings)[2]
+                    ),
                     "account_needed": False,
                     "note": "Optional. "
                     + bundle_value(settings.x402_bundle_price_usd, bundle_terms(settings)[2])

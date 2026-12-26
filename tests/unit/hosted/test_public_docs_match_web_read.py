@@ -52,4 +52,6 @@ def test_product_surfaces_state_live_prices_allowances_and_structured_offers():
         re.search(r'<script type="application/ld\+json">(.*?)</script>', product, re.S)[1]
     )
     (web_read,) = [g for g in ld["@graph"] if g["name"] == "Inferrail Web Read"]
-    assert web_read["offers"]["price"] == price
+    one, bundle = web_read["offers"]
+    assert one["price"] == price and one["includesObject"]["amountOfThisGood"] == 1
+    assert (bundle["price"], bundle["includesObject"]["amountOfThisGood"]) == ("1.00", 1000)

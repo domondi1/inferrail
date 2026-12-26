@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
@@ -110,6 +111,7 @@ def check_local() -> list[str]:
                        or "$" + bundle["price_usd"].removesuffix(".00") not in pricing):
             errors.append(f"{product['id']}: prepaid bundle missing from discovery or pricing")
         if bundle:
+            errors += offer_errors(product)
             # The bundle's terms read the same everywhere an agent or buyer may meet them; --live
             # checks the catalog against the live offer.
             skill = (ROOT / "skills" / "inferrail-web-read" / "SKILL.md").read_text()
@@ -131,6 +133,38 @@ def check_local() -> list[str]:
         for required in ("10 minutes", "5 MB", "50", sdk_release, "get_spend", "get_health"):
             if required not in text:
                 errors.append(f"Public guide missing contract detail: {required}")
+    return errors
+
+
+def offer_errors(product: dict) -> list[str]:
+    """Any product sold ahead must say so to software too: what the price buys and the price of
+    one, in schema.org's words, agreeing with the catalog's own numbers and the product's page."""
+    bundle, name = product["prepaid_bundle"], product["id"]
+    offer = bundle.get("offer") or {}
+    price, single = Decimal(bundle["price_usd"]), Decimal(product["price_usd"])
+    each = price / bundle["results"]
+    said = (
+        offer.get("price"),
+        offer.get("includesObject", {}).get("amountOfThisGood"),
+        offer.get("priceSpecification", {}).get("price"),
+        bundle.get("amount_atomic"),
+        bundle.get("discount_percent"),
+        bundle.get("optional"),
+    )
+    want = (bundle["price_usd"], bundle["results"], bundle["usd_per_result_if_all_used"],
+            str(int(price * 10**6)), int(100 * (1 - each / single)), True)  # fmt: skip
+    errors = [] if said == want else [f"{name}: bundle offer says {said}, its numbers {want}"]
+    page = DOCS / name / "index.html"
+    if page.exists():
+        blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>',
+                            page.read_text(), re.DOTALL)  # fmt: skip
+        nodes = [n for b in blocks for n in json.loads(b).get("@graph", [])]
+        quoted = {
+            (o["price"], o.get("includesObject", {}).get("amountOfThisGood"))
+            for n in nodes if isinstance(n.get("offers"), list) for o in n["offers"]
+        }  # fmt: skip
+        if quoted != {(product["price_usd"], 1), (bundle["price_usd"], bundle["results"])}:
+            errors.append(f"{name}: its page's structured offers are {sorted(quoted)}")
     return errors
 
 
@@ -198,6 +232,8 @@ def check_live() -> list[str]:
         if (status != 402 or [int(x["amount"]) for x in offers] != [expected]
                 or live.get("credits") != bundle["credits"]):
             errors.append(f"{product['name']}: prepaid bundle unavailable or changed")
+        if live.get("offer") != bundle["offer"]:
+            errors.append(f"{product['name']}: live structured bundle offer differs")
         print(f"{product['name']} bundle: unsigned HTTP {status}")
     return errors
 

@@ -5,7 +5,9 @@ that a retry never pays twice, that the package list is never recorded, and the 
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -265,9 +267,12 @@ def test_misconfiguration_leaves_it_unmounted(tmp_path, change):
     assert cohost.package_check_from_env(_hosted(tmp_path)[2], env) is None
 
 
-def test_mounted_mpp_only_and_listed_on_the_origin(tmp_path):
+@pytest.mark.parametrize("chain", ["42431", "4217"])
+def test_mounted_mpp_only_and_listed_on_the_origin(tmp_path, chain):
     trial_mod, hosted_mod, settings = _hosted(tmp_path)
-    mounted = cohost.package_check_from_env(settings, {**ENV, "PKG_DATA_DIR": str(tmp_path / "p")})
+    env = {**ENV, "PKG_MPP_CHAIN_ID": chain, "PKG_MPP_MAINNET_APPROVED": "1",
+           "PKG_DATA_DIR": str(tmp_path / "p")}  # fmt: skip
+    mounted = cohost.package_check_from_env(settings, env)
     assert mounted is not None and mounted[1].x402 is False and mounted[1].price_usd == "0.002"
     app = cohost.create_combined_app(
         tmp_path / "trial", settings, facilitator=FakeFacilitator(),
@@ -281,6 +286,13 @@ def test_mounted_mpp_only_and_listed_on_the_origin(tmp_path):
     op = doc["paths"]["/pkg/v1/check"]["post"]
     assert op["operationId"] == "checkPackages"
     assert op["x-payment-info"]["price"]["amount"] == "0.002"
+    # The same price in MPP's own words, for exactly the currencies the 402 asks for.
+    asked = [json.loads(base64.urlsafe_b64decode(r + "=" * (-len(r) % 4)))
+             for r in re.findall(r'request="([^"]+)"', unpaid.headers["www-authenticate"])]
+    said = op["x-payment-info"]["offers"]
+    assert [(o["amount"], o["currency"].lower()) for o in said] == [
+        (a["amount"], a["currency"].lower()) for a in asked] and asked  # fmt: skip
+    assert {(o["method"], o["intent"]) for o in said} == {("tempo", "charge")}
     assert "Package Check" in doc["info"]["description"]
     assert "/pkg/v1/check" in doc["info"]["x-guidance"]
     assert "Inferrail Package Check" in c.get("/llms.txt").text
