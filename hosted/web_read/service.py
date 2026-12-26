@@ -603,6 +603,7 @@ class Settings:
     siwx_credits_env: str = ""  # READ_SIWX_CREDITS as received (first 32 characters), for stats
     # Prepaid bundles in this route's own 402 (bundle_offers.py): off, redeem, listed or first.
     bundle_offers: str = "off"
+    bundle_probe_page_only: bool = False  # a catalog's price check: the page price alone
     bundle_order: tuple[str, ...] = ()  # their prices in the order to offer; empty: largest first
     # Also sell over x402. Off means MPP only: an EIP-3009 transfer binds a merchant and amount,
     # not an endpoint, so a second x402 service needs its own receiving address.
@@ -689,6 +690,9 @@ class Settings:
                 e.get(f"{prefix}BUNDLE_OFFERS")
             ),
             bundle_order=_sibling("bundle_offers").order_from_env(e.get(f"{prefix}BUNDLE_ORDER")),
+            bundle_probe_page_only=_sibling("bundle_offers").probe_page_only(
+                e.get(f"{prefix}BUNDLE_PROBE")
+            ),
             x402=x402,
             unpaid_cap_usd=Decimal(e.get(f"{prefix}UNPAID_CAP_USD", "0.05")),
             commerce_events=e.get(f"{prefix}COMMERCE_EVENTS") == "1",
@@ -1594,10 +1598,14 @@ def _bundle_offers(
             return workspace is not None and credits.workspace_balance(workspace) >= per_page
 
         offers = bundle_offers.BundleOffers(
-            settings.bundle_offers, sales, event, has_credits, settings.bundle_order
+            settings.bundle_offers, sales, event, has_credits, settings.bundle_order,
+            settings.bundle_probe_page_only,
         )
         lead = offers.ranked if settings.bundle_offers == "first" else ()  # the order in use
         state["order"] = [t.price_usd for t in lead or offers.tiers]
+        state["price_check"] = (
+            "page" if offers.probe_page_only and settings.bundle_offers == "first" else "listed"
+        )
         return offers, state
     log.error("READ_BUNDLE_OFFERS=%s but bundle offers are off on %s: %s",
               settings.bundle_offers, settings.resource_url, state["reason"])  # fmt: skip

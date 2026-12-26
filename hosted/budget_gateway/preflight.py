@@ -470,18 +470,31 @@ def check_read_bundle_offers(cohost: Any, settings: Any, env: dict[str, str]) ->
                     return []
                 client = TestClient(app)
                 url = f"{s.mount_prefix}{app.state.task.path}"
-                # An ordinary ask, its repeat, and a catalog's (the documented example).
+                # An ordinary ask, its repeat, then a catalog's: the documented example or nothing.
                 asks = ({"url": "https://example.com/a"},) * 2 + (app.state.task.input_example,)
-                answers = [client.post(url, json=ask) for ask in asks]
+                answers = [client.post(url, json=ask) for ask in (*asks, {})]
+                if s.allow_get:
+                    answers.append(client.get(url))
             finally:
                 hosted.state.release_instance_lock()
     problems: list[str] = []
-    for r in answers:
+    alone = asked == "first" and offers.probe_page_only  # a catalog gets the page price only
+    if env.get("READ_BUNDLE_PROBE", "").strip().strip("\"'").strip().lower() not in (
+        "", "listed", "page",
+    ):  # fmt: skip
+        problems.append(f"{name}: READ_BUNDLE_PROBE must be listed or page")
+    for i, r in enumerate(answers):
         header = r.headers.get("payment-required")
         if r.status_code != 402 or not header:
             return [f"{name}: the unpaid request got HTTP {r.status_code}, not a 402 offer"]
         required = contract.decode_payment_required(header)
-        if len(required["accepts"]) < 2:
+        if alone and i > 1:
+            told = (r.json().get("offers") or {}).get("bundles") or []
+            if len(told) != len(offers.tiers):
+                problems.append(f"{name}: a price check's answer doesn't describe every bundle")
+            if len(required["accepts"]) != 1:
+                problems.append(f"{name}: READ_BUNDLE_PROBE=page but a price check gets bundles")
+        elif len(required["accepts"]) < 2:
             return [f"{name}: READ_BUNDLE_OFFERS={asked} but the 402 has no bundle in it; the "
                     "reason is logged above"]  # fmt: skip
         try:
@@ -493,7 +506,9 @@ def check_read_bundle_offers(cohost: Any, settings: Any, env: dict[str, str]) ->
              for r in answers]  # fmt: skip
     if s.bundle_order and not offers.ranked and offers.tiers:
         problems.append(f"{name}: READ_BUNDLE_ORDER must name each bundle on sale once")
-    if [o["payTo"].lower() == s.pay_to.lower() for o in leads] != [asked != "first", True, True]:
+    if [o["payTo"].lower() == s.pay_to.lower() for o in leads] != [
+        asked != "first", *[True] * (len(leads) - 1)
+    ]:  # fmt: skip
         problems.append(f"{name}: the offers are not in the order READ_BUNDLE_OFFERS={asked} means")
     if not problems:
         served = contract.decode_payment_required(answers[0].headers["payment-required"])
