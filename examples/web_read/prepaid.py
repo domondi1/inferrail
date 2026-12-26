@@ -21,7 +21,7 @@ Two ways to pay for the same page:
   an explicit prepaid allowance from your user or policy (they have already weighed future use),
   or a standing budget for web reading when you expect more reads with the key. There is no page
   minimum: expected future use is weighed, not counted;
-- the $1 bundle is preferred, the $1 pack (same credits, always with a key) is next, then the $0.50
+- the $1 bundle is preferred, the $1 pack (1,000 credits, always with a key) is next, then the $0.50
   bundle (250 pages) when $1 doesn't fit, and paying per page is always the fallback. The $0.50
   bundle is sold in the page route's own 402, to the paying wallet: `choose()` says how to ask.
   Nothing here makes a page that can be bought per page unbuyable;
