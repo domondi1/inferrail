@@ -476,12 +476,16 @@ def check_read_bundle_offers(cohost: Any, settings: Any, env: dict[str, str]) ->
             finally:
                 hosted.state.release_instance_lock()
     problems: list[str] = []
+    alone = asked == "first" and offers.probe_page_only  # a catalog gets the page price only
     for r in answers:
         header = r.headers.get("payment-required")
         if r.status_code != 402 or not header:
             return [f"{name}: the unpaid request got HTTP {r.status_code}, not a 402 offer"]
         required = contract.decode_payment_required(header)
-        if len(required["accepts"]) < 2:
+        if alone and r is answers[-1]:
+            if len(required["accepts"]) != 1:
+                problems.append(f"{name}: READ_BUNDLE_PROBE=page but a price check gets bundles")
+        elif len(required["accepts"]) < 2:
             return [f"{name}: READ_BUNDLE_OFFERS={asked} but the 402 has no bundle in it; the "
                     "reason is logged above"]  # fmt: skip
         try:

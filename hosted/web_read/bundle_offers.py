@@ -47,7 +47,12 @@ What holds in every mode but `off`:
   for a verified sign-in without credits (cached, bounded, and skipped when slow), after a refusal
   for funds, and in the background after a page payment. Never for a plain price check.
 - A price check that names no page, or the documented example, gets the page price first: catalogs
-  keep showing the page's price, and it doesn't use up the client's turn.
+  keep showing the page's price, and it doesn't use up the client's turn. With
+  `READ_BUNDLE_PROBE=page` (default `listed`) its payment offers are the page's alone: a catalog
+  that takes the dearest offer as the price would show a $0.002 page at the $1 bundle's price.
+  The bundles, what each saves and how to get them stay in the 402's JSON body, the largest also
+  in the listing's description, and each bundle keeps its own price where it is sold. Every
+  request that names a page of its own is answered as before. For mode `first` only.
 - Nothing is charged for a page that isn't delivered: the page is read first, then the bundle
   settles, then its credits are added and the page is taken from them.
 - One wallet's bundle payments are handled one at a time, so concurrent requests buy one bundle and
@@ -105,6 +110,7 @@ MAX_TIERS = 4  # the largest, the smaller one and up to two starters
 # `smaller2` and `capped2` at the one after it, and so on.
 LED = ("first", "smaller", "capped",
        *(f"{m}{i}" for m in ("smaller", "capped") for i in range(2, MAX_TIERS)))  # fmt: skip
+ALONE = "alone"  # a price check's menu: the page's offer only, the bundles in the body
 LARGEST = "largest-"  # before a menu in LED: its bundles largest first, whatever the usual order
 BACKOFF_S = (3600, 86_400)  # after the 1st, 2nd... lead in a row that wasn't taken
 TECHNICAL_BACKOFF_S = (3600, 86_400, 7 * 86_400)  # the wallet can't use a bundle at all
@@ -134,6 +140,13 @@ def mode_from_env(value: str | None) -> str:
                   (value or "")[:32], ", ".join(MODES))  # fmt: skip
         return "off"
     return v
+
+
+def probe_page_only(value: str | None) -> bool:
+    v = (value or "listed").strip().strip("\"'").strip().lower()
+    if v not in ("listed", "page"):
+        log.error("READ_BUNDLE_PROBE=%r is not listed or page: listed", (value or "")[:32])
+    return v == "page"
 
 
 def order_from_env(value: str | None) -> tuple[str, ...]:
@@ -285,8 +298,10 @@ class BundleOffers:
     def __init__(
         self, mode: str, sales: Any, event: Callable[[str, str], None],
         has_credits: Callable[[str], bool] = lambda _wallet: False, order: tuple[str, ...] = (),
+        probe_page_only: bool = False,
     ) -> None:  # fmt: skip
         self.mode = mode
+        self.probe_page_only = probe_page_only
         self.sales = sales
         # `redeem` needs no sales: it must keep working when they are switched off.
         self.tiers = tuple(sorted(sales.tiers, key=lambda t: -t.atomic)) if sales else ()
@@ -471,6 +486,8 @@ class BundleOffers:
             shown = self._within("listed", limit)
         elif probe:
             shown = self._within("listed:probe", limit)
+            if self.probe_page_only and shown.startswith("listed"):
+                shown = f"{ALONE}:probe"
             self.clients.client(headers, host).last = shown  # it may pay from this answer
         else:
             client = self.clients.client(headers, host)
@@ -510,6 +527,8 @@ class BundleOffers:
     def in_order(self, menu: str) -> tuple[list[Any], list[Any]]:
         """(bundles before the page offer, bundles after it) for a menu."""
         kind = menu.removeprefix(LARGEST)
+        if kind == ALONE:
+            return [], []
         if kind not in LED:
             return [], list(self.tiers)
         i = starts_at(kind)
@@ -522,7 +541,8 @@ class BundleOffers:
         """Every menu a 402 can carry with the bundles on sale."""
         later = range(1, len(self.tiers))
         led = ["first", *(menu_at(m, i) for m in ("smaller", "capped") for i in later)]
-        return ["listed", *led, *(LARGEST + m for m in led if self.ranked)]
+        alone = [ALONE] if self.probe_page_only else []
+        return ["listed", *alone, *led, *(LARGEST + m for m in led if self.ranked)]
 
     async def after_refusal(self, tier: Any, payer: str | None, reason: str) -> str:
         """`smaller` (or the menu that starts further down) when the payer was short of funds for
@@ -555,6 +575,7 @@ class BundleOffers:
         return {
             "": "no_offer_seen",  # it signed without asking first, or asked as another client
             "listed:probe": "price_check_named_no_page",
+            f"{ALONE}:probe": "price_check_named_no_page",
             "listed:own_limit": "client_limit_below_smallest_bundle",
             "listed:already_shown": "bundle_not_taken_earlier",
             "listed:already_refused": "bundle_payment_refused_earlier",
@@ -666,6 +687,10 @@ def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> 
             "'x-inferrail-offers: page'. A bundle is paid to "
             f"{offers.sales.pay_to}, not to the page's address."
             if kind in LED
+            else f"This request names no page to read, so its one offer is the page's own price, "
+            f"${price_usd}. Prepaid bundles are payment offers too when a request names its page, "
+            "or with 'x-inferrail-offers: bundle'."
+            if kind == ALONE
             else f"The ${price_usd} offer for this page is first; the prepaid bundles follow it."
         ),
         "bundles": [

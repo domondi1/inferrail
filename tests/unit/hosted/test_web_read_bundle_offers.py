@@ -809,6 +809,46 @@ def test_a_purchase_keeps_what_its_buyer_was_offered(tmp_path, first, headers, s
     run(go())
 
 
+@pytest.mark.parametrize("page_only", [False, True])
+def test_a_catalogs_price_check_can_get_the_page_price_alone(tmp_path, monkeypatch, page_only):
+    """Off: as before. On: only a price check changes; no buyer naming a page sees a difference."""
+    plain = svc.Settings
+    monkeypatch.setattr(svc, "Settings", lambda **k: plain(
+        **{**k, "allow_get": True, "bundle_probe_page_only": page_only}))  # fmt: skip
+
+    async def go():
+        w = _world(tmp_path)
+        listed = [2000] if page_only else [2000, 1_000_000, 500_000]
+        for i, ask in enumerate([{}, {"url": "https://example.com/"}]):
+            h = {"cf-connecting-ip": f"198.51.100.{50 + i}"}
+            for r in (await w.http.get(PAGE, params=ask, headers=h),
+                      await w.http.post(PAGE, json=ask, headers=h)):  # fmt: skip
+                assert r.status_code == 402 and _amounts(r) == listed
+                told = r.json()["offers"]  # nothing is withheld: every bundle, in the body
+                assert [b["price_usd"] for b in told["bundles"]] == ["1.00", "0.50"]
+                assert told["bundles"][0]["pages"] == 600 and "prepaid" in r.json()
+                assert ("x-inferrail-offers: bundle" in told["order"]) is page_only
+        low = await w.http.get(PAGE, headers={"x-inferrail-max-usd": "0.60"})
+        assert _amounts(low) == [2000]  # a client's own limit works the same either way
+        asked = await w.http.get(PAGE, headers={"x-inferrail-offers": "bundle"})
+        assert _amounts(asked)[0] == 1_000_000  # a client that asks for bundles still gets them
+        b = Buyer(w)
+        assert _amounts(await b.ask({})) == listed  # it looks first, as a catalog does
+        assert (await b.get()).status_code == 200  # then buys as before, bundles first
+        assert b.spent() == [1_000_000]
+
+    run(go())
+
+
+@pytest.mark.parametrize(("value", "on"), [(None, False), ("", False), ("listed", False),
+                                           ("1", False), ("page", True),
+                                           (" 'Page' ", True)])  # fmt: skip
+def test_only_the_word_page_switches_the_catalog_price_on(value, on):
+    env = {"READ_PAY_TO": READ, "READ_RESOURCE_URL": "http://testserver/read/v1/page",
+           **({"READ_BUNDLE_PROBE": value} if value is not None else {})}
+    assert svc.Settings.from_env(env).bundle_probe_page_only is on
+
+
 def test_bundles_are_sold_over_get_as_production_serves_it(tmp_path, monkeypatch):
     plain = svc.Settings
     monkeypatch.setattr(svc, "Settings", lambda **k: plain(**{**k, "allow_get": True}))
@@ -1230,6 +1270,10 @@ def test_preflight_checks_the_offers_this_deploy_would_serve(tmp_path, monkeypat
         cohost, settings, {**env, "READ_BUNDLE_ORDER": "0.50"}
     )
     assert "READ_BUNDLE_ORDER must name each bundle" in problem
+    # A price check that gets the page price alone is what was asked for, not a missing bundle.
+    for extra in ({}, {"READ_BUNDLE_ORDER": "0.50,1.00"}):
+        alone = {**env, "READ_BUNDLE_PROBE": "page", **extra}
+        assert preflight.check_read_bundle_offers(cohost, settings, alone) == []
     paused = dataclasses.replace(settings, creation_enabled=False)
     assert preflight.check_read_bundle_offers(cohost, paused, env) == []
     assert "sales are paused" in capsys.readouterr().out
