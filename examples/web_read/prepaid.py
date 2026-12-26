@@ -5,8 +5,9 @@
     INFERRAIL_API_KEY=irw_... EVM_PRIVATE_KEY=0x... \
         python examples/web_read/prepaid.py buy bundle --max-usd 1.00
 
-Two ways to pay for the same page, at the same $0.002:
-- per page: one x402 or MPP payment per delivered page (`/read/v1/page`), no account, no key;
+Two ways to pay for the same page:
+- per page, $0.002: one x402 or MPP payment per delivered page (`/read/v1/page`), no account,
+  no key;
 - prepaid credits: one USDC payment on Base for 1,000 credits ($1, 500 pages: the pack), or
   the bundle with its bonus credits (2,000 credits, 1,000 pages, while its live offer says so;
   `live_offers()` reads the current terms) on a free workspace key, then

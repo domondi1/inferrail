@@ -58,6 +58,7 @@ def build(
     paid_network: Callable[[Any, str], str],
     commerce_events: Any,
     credits_app: Callable[[], Any] = lambda: None,
+    price_note: str = "",
 ) -> Any:
     """The MCPServer (call `.streamable_http_app(...)` and run `.session_manager`)."""
     from mcp.server.mcpserver import Context, MCPServer
@@ -235,8 +236,8 @@ def build(
     title = getattr(task, "mcp_title", None) or "Inferrail Web Read"
     mcp.add_tool(
         tool, name=tool_name, title=title, annotations=hints,
-        description=f"{tool_description} If you are connected with an Inferrail key, it uses that "
-                    "key's prepaid credits instead: no wallet or payment is needed.",
+        description=f"{tool_description}{price_note} If you are connected with an Inferrail key, "
+                    "it uses that key's prepaid credits instead: no wallet or payment is needed.",
     )  # fmt: skip
     return mcp
 

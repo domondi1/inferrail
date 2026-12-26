@@ -32,7 +32,7 @@ The optional live mode sends no credentials and cannot authorize a purchase.
 - Released: npm `@inferrail/ai-sdk-tools` 0.6.1 (trusted publishing with provenance; a clean install
   from npm checked signatures, the integrity of the built tarball and the MCP server), MCP Registry
   entries 1.2.6 for Web Read (listing npm 0.6.1), Robust Read and Address Intelligence, and Desktop
-  extension 0.6.1, built from npm 0.6.1. The Claude Code plugin (1.4.14) starts npm 0.6.1. PyPI
+  extension 0.6.1, built from npm 0.6.1. The Claude Code plugin (1.4.15) starts npm 0.6.1. PyPI
   stays 0.4.18. 0.6.1 changes wording only: the $1 bundle's terms, 2,000 credits (1,000 pages).
 - Web Read's own 402 (`/read/v1/page`) offers prepaid bundles next to the page: $1 (2,000 credits,
   1,000 pages) and $0.50 (500 credits, 250 pages), then $0.002 for one page. `x-inferrail-offers: page`

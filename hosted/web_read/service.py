@@ -281,6 +281,27 @@ def listed_description(
     return text if len(text) <= OFFER_DESCRIPTION_MAX else base
 
 
+def mcp_price_note(settings: Any, task: Any, credits: Any) -> str:
+    """The price, and the prepaid bundle while it is on sale, for the hosted MCP tool's
+    description: its x402 offer is the single result's only, and nothing else there says more."""
+    noun = task.result_noun
+    text = f" ${settings.price_usd} per delivered {noun}."
+    if not prepaid_note(settings, task, credits):
+        return text
+    price, n = credits.bundle
+    count = n // credits_for(task, credits)
+    worth = _sibling("bundle_offers").volume(price, count, settings.price_usd)
+    if worth["cheaper_above"] is None:
+        return text
+    dollars = f"{Decimal(str(price)):f}".rstrip("0").rstrip(".")
+    return (
+        f"{text} For more than {worth['cheaper_above']:,} {noun}s, prepaying is cheaper: "
+        f"${dollars} for {count:,} (${worth['usd_each_if_all_used']} each if you use them "
+        f"all), bought with {credits.top_up['x402_bundle']}, only if your operator allows "
+        "prepaying."
+    )
+
+
 def prepaid_note(settings: Any, task: Any, credits: Any) -> dict[str, str] | None:
     """The prepaid credit bundle, said where an agent paying per page already reads: the unpaid
     402's JSON body and each paid result. Additive: the x402 offer (PAYMENT-REQUIRED header), the
@@ -1868,6 +1889,7 @@ def create_app(
             payment_ref=_payment_ref, paid_network=_paid_network,
             commerce_events=commerce_events,
             credits_app=lambda: app.state.credits_app,
+            price_note=mcp_price_note(settings, task, credits),
         )  # fmt: skip
         hosts = [urlsplit(settings.resource_url).netloc, *settings.extra_hosts]
         app.mount(
