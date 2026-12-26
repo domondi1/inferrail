@@ -156,6 +156,16 @@ def test_every_surface_says_what_the_bundle_saves_and_none_denies_it(build, bonu
         "usd_each_if_all_used": each, "cheaper_above": above}  # fmt: skip
 
 
+def test_an_uneven_price_is_rounded_and_an_empty_bundle_claims_nothing(build):
+    offers = sys.modules["web_read_bundle_offers"]
+    value = sys.modules["budget_gateway_service"].bundle_value
+    assert offers.volume("1.00", 600, "0.002")["usd_each_if_all_used"] == "0.00167"
+    assert value("1.00", 1200).startswith("$0.00167 a Web Read page if you use all 600,")
+    assert offers.volume("0.01", 0, "0.002") == {
+        "usd_each_if_all_used": None, "cheaper_above": None}  # fmt: skip
+    assert value("0.01", 1) == ""
+
+
 def test_the_hosted_tool_says_its_price_and_when_prepaying_is_cheaper(build):
     svc = sys.modules["web_read_service"]
     settings = SimpleNamespace(

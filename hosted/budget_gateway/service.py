@@ -242,10 +242,12 @@ def bundle_value(price_usd: str, credits: int, page_credits: int = 2) -> str:
     pages = credits // page_credits
     each = Decimal(page_credits) / 1000  # one credit is sold at $0.001
     price = Decimal(price_usd)
-    if not pages or price / pages >= each:
+    if not pages:
+        return ""
+    if price / pages >= each:
         return f"The same ${each} a Web Read page as paying one at a time."
     return (
-        f"${(price / pages).normalize():f} a Web Read page if you use all {pages:,}, against "
+        f"${Decimal(f'{price / pages:.3g}'):f} a Web Read page if you use all {pages:,}, against "
         f"${each} one at a time: cheaper for more than {int(price / each):,} pages."
     )
 

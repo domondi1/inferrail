@@ -644,9 +644,11 @@ def label(tier: Any, per_page: int) -> str:
 def volume(price_usd: Any, results: int, single_usd: Any) -> dict[str, Any]:
     """What a bundle is worth next to paying per result, as numbers an agent can compare: the
     price of each if all are used, and the count above which it is cheaper (None: never)."""
+    if results <= 0:  # too few credits for even one
+        return {"usd_each_if_all_used": None, "cheaper_above": None}
     price, single = Decimal(str(price_usd)), Decimal(str(single_usd))
     each = price / results
-    return {"usd_each_if_all_used": f"{each.normalize():f}",
+    return {"usd_each_if_all_used": f"{Decimal(f'{each:.3g}').normalize():f}",
             "cheaper_above": int(price / single) if each < single else None}  # fmt: skip
 
 
