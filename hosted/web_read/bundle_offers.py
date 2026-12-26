@@ -689,8 +689,9 @@ def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> 
             f"{offers.sales.pay_to}, not to the page's address."
             if kind in LED
             else "This looks like a price check (no valid page request, or the documented "
-            f"example), so its one offer is the price of one page, ${price_usd}. A request for a "
-            "page of your own may list these prepaid bundles first, as will 'x-inferrail-offers: bundle'."
+            f"example), so its one offer is the price of one page, ${price_usd}. A request for "
+            "a page of your own may list these prepaid bundles first, as will "
+            "'x-inferrail-offers: bundle'."
             if kind == ALONE
             else f"The ${price_usd} offer for this page is first; the prepaid bundles follow it."
         ),
