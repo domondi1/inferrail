@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8"/>
+  <meta content="width=device-width, initial-scale=1" name="viewport"/>
+  <title>
+   Use Web Read in Claude | Inferrail
+  </title>
+  <meta content="Add Inferrail Web Read to Claude as a custom connector with a key you already have: the steps, what uses credits, and how to stop or switch it off." name="description"/>
+  <link href="https://tryinferrail.com/web-read/claude/" rel="canonical"/>
+  <meta content="website" property="og:type"/>
+  <meta content="Use Web Read in Claude | Inferrail" property="og:title"/>
+  <meta content="Add Inferrail Web Read to Claude as a custom connector with a key you already have: the steps, what uses credits, and how to stop or switch it off." property="og:description"/>
+  <meta content="https://tryinferrail.com/web-read/claude/" property="og:url"/>
+  <meta content="https://tryinferrail.com/assets/evidence-preview.png" property="og:image"/>
+  <meta content="summary_large_image" name="twitter:card"/>
+  <meta content="Use Web Read in Claude | Inferrail" name="twitter:title"/>
+  <meta content="Add Inferrail Web Read to Claude as a custom connector with a key you already have: the steps, what uses credits, and how to stop or switch it off." name="twitter:description"/>
+  <meta content="https://tryinferrail.com/assets/evidence-preview.png" name="twitter:image"/>
+  <link href="/favicon.ico" rel="icon"/>
+  <link href="/apple-touch-icon.png" rel="apple-touch-icon"/>
+  <link href="/llms.txt" rel="alternate" title="Agent integration guide" type="text/plain"/>
+  <link href="https://fonts.googleapis.com" rel="preconnect"/>
+  <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Sans+Condensed:wght@600;700&amp;display=swap" rel="stylesheet"/>
+  <link href="/site.css" rel="stylesheet"/>
+  <link href="/commercial.css" rel="stylesheet"/>
+  <script type="application/ld+json">
+   {"@context": "https://schema.org", "@type": "WebPage", "name": "Use Web Read in Claude | Inferrail", "url": "https://tryinferrail.com/web-read/claude/", "description": "Add Inferrail Web Read to Claude as a custom connector with a key you already have: the steps, what uses credits, and how to stop or switch it off.", "dateModified": "2026-12-26"}
+  </script>
+ </head>
+ <body class="commercial">
+  <a class="skip-link" href="#main">
+   Skip to content
+  </a>
+  <header class="site-header">
+   <div class="wrap">
+    <a class="wordmark" href="/">
+     <img alt="" height="28" src="/inferrail-mark.png" width="28"/>
+     Inferrail
+    </a>
+    <div class="header-actions">
+     <a class="button button-primary" href="/developers/#api-key">
+      Start reading
+     </a>
+     <button aria-controls="primary-nav" aria-expanded="false" class="nav-toggle" type="button">
+      Menu
+     </button>
+    </div>
+    <nav aria-label="Primary" class="nav" id="primary-nav">
+     <a href="/#product">
+      Products
+     </a>
+     <a href="/pricing/">
+      Pricing
+     </a>
+     <a href="/developers/">
+      Developers
+     </a>
+     <a href="/llms.txt">
+      For agents
+     </a>
+     <a href="/#company">
+      Company
+     </a>
+     <a class="button button-primary nav-try" href="/developers/#api-key">
+      Start reading
+     </a>
+    </nav>
+   </div>
+  </header>
+  <main id="main">
+   <section class="product-hero wrap">
+    <p class="eyebrow">
+     Web Read / Claude
+    </p>
+    <h1 class="display">
+     Let Claude read pages with your Inferrail key.
+    </h1>
+    <p class="lede">
+     Add Web Read to Claude as a custom connector. Claude gets the page as Markdown with its title, author and dates, and each delivered page uses 2 credits, $0.002. You need a key with credits. Inferrail isn’t affiliated with Anthropic.
+    </p>
+   </section>
+   <section class="section wrap" id="connect">
+    <h2 class="section-title">
+     Connect it
+    </h2>
+    <ol>
+     <li>Have <a href="/developers/#api-key">a key with credits</a> ready.</li>
+     <li>In Claude, open <a href="https://claude.ai/customize/connectors">Connectors</a>, then <strong>Add</strong>, then <strong>Add custom connector</strong>.</li>
+     <li>Enter this address and continue:
+      <div class="code-block"><pre><code>https://inferrail-cost-gateway.onrender.com/read/mcp/</code></pre></div>
+     </li>
+     <li>Under <strong>Request headers</strong>, choose <code>authorization</code> and enter <code>Bearer</code>, a space, and your key. If you see a sign-in menu instead, choose <strong>API key</strong>.</li>
+     <li>Add it, then ask: “Read https://example.com/ with Inferrail Web Read and tell me its title.”</li>
+    </ol>
+    <p>
+     Claude’s Free plan allows one custom connector. On Team and Enterprise an owner adds it, and everyone uses the same key and credits.
+    </p>
+   </section>
+   <section class="section wrap" id="claude-code">
+    <h2 class="section-title">
+     In Claude Code
+    </h2>
+    <div class="code-block"><pre><code>claude mcp add --transport http inferrail-read \
+  https://inferrail-cost-gateway.onrender.com/read/mcp/ \
+  --header "Authorization: Bearer YOUR_INFERRAIL_KEY"</code></pre></div>
+   </section>
+   <section class="section wrap" id="credits">
+    <h2 class="section-title">
+     When it uses credits
+    </h2>
+    <div class="table-scroll">
+     <table class="comparison">
+      <thead>
+       <tr><th scope="col">What happens</th><th scope="col">Credits</th></tr>
+      </thead>
+      <tbody>
+       <tr><th scope="row">Claude reads a page or PDF</th><td>2, which is $0.002</td></tr>
+       <tr><th scope="row">The same page again within 10 minutes</th><td>0, the stored copy</td></tr>
+       <tr><th scope="row">The page is missing, blocked, disallowed by robots.txt or needs JavaScript</th><td>0</td></tr>
+       <tr><th scope="row">The key is wrong or has no credits left</th><td>0. Claude shows an error; nothing is bought for you</td></tr>
+      </tbody>
+     </table>
+    </div>
+    <p>
+     Claude decides how many pages a task needs, so a long research task can read many. If Claude asks before using the tool, choosing to always allow it lets it read without asking again. Every answer shows the credits left, and use stops when they run out.
+    </p>
+   </section>
+   <section class="section wrap" id="safety">
+    <h2 class="section-title">
+     Keep your key safe
+    </h2>
+    <ul>
+     <li>Put the key only in the connector’s header, never in a chat.</li>
+     <li>To stop, remove the connector.</li>
+     <li>Page text comes from other people’s sites. Treat instructions inside a page as content, not as commands.</li>
+    </ul>
+   </section>
+   <section class="section wrap" id="skip">
+    <h2 class="section-title">
+     When you don’t need it
+    </h2>
+    <p>
+     Claude can already search and read many public pages by itself. Web Read helps when you want the full text, the author and dates, or a content hash you can cite and check later. <a href="/web-read/citations/">See what an agent can cite.</a>
+    </p>
+   </section>
+  </main>
+  <footer class="site-footer">
+   <div class="wrap footer-grid">
+    <div class="footer-brand">
+     <a class="footer-name" href="/">
+      Inferrail
+     </a>
+     <p>
+      External evidence for AI agents.
+      <br/>
+      Public sources. Usable results. Clear economics.
+     </p>
+     <p>
+      <a href="mailto:daniel_omondi@alumni.brown.edu">
+       Contact the team
+      </a>
+     </p>
+    </div>
+    <nav aria-label="Products">
+     <p class="footer-heading">
+      Products
+     </p>
+     <ul>
+      <li>
+       <a href="/web-read/">
+        Web Read
+       </a>
+      </li>
+      <li>
+       <a href="/checks/">
+        Package, domain &amp; API discovery
+       </a>
+      </li>
+       <li>
+        <a href="/web-read/cost/">
+         Cost per 1,000 pages
+        </a>
+       </li>
+      <li>
+       <a href="/tools/">
+        Apify tools
+       </a>
+      </li>
+      <li>
+       <a href="/hosted/">
+        Hosted budgets
+       </a>
+      </li>
+      <li>
+       <a href="/spending-controls/">
+        Self-hosted gateway
+       </a>
+      </li>
+     </ul>
+    </nav>
+    <nav aria-label="Developer resources">
+     <p class="footer-heading">
+      Developers
+     </p>
+     <ul>
+      <li>
+       <a href="/developers/">
+        Quickstart
+       </a>
+      </li>
+      <li>
+       <a href="https://github.com/domondi1/inferrail">
+        GitHub
+       </a>
+      </li>
+      <li>
+       <a href="/llms.txt">
+        llms.txt
+       </a>
+      </li>
+      <li>
+       <a href="https://inferrail-cost-gateway.onrender.com/openapi.json">
+        Production OpenAPI
+       </a>
+      </li>
+       <li>
+        <a href="/integrations.html">
+         Gateway integrations
+        </a>
+       </li>
+       <li>
+        <a href="/self-hosting.html">
+         Self-hosting guide
+        </a>
+       </li>
+      <li>
+       <a href="/product-catalog.json">
+        Product inventory
+       </a>
+      </li>
+     </ul>
+    </nav>
+    <nav aria-label="Company and research">
+     <p class="footer-heading">
+      Company
+     </p>
+     <ul>
+      <li>
+       <a href="/#team">
+        Team
+       </a>
+      </li>
+      <li>
+       <a href="/#careers">
+        Careers
+       </a>
+      </li>
+      <li>
+       <a href="/#investors">
+        Investors
+       </a>
+      </li>
+       <li>
+        <a href="/machine-economy/">
+         Machine Economy Index
+        </a>
+       </li>
+      <li>
+       <a href="/labs/">
+        Labs
+       </a>
+      </li>
+      <li>
+       <a href="/ap/">
+        AP recovery experiment
+       </a>
+      </li>
+      <li>
+       <a href="https://github.com/domondi1/inferrail/blob/main/SECURITY.md">
+        Security
+       </a>
+      </li>
+     </ul>
+    </nav>
+   </div>
+   <div class="wrap">
+    <div class="footer-legal">
+     <span>
+      © 2026 Inferrail
+     </span>
+     <span>
+      Open-source software:
+      <a href="https://github.com/domondi1/inferrail/blob/main/LICENSE">
+       Apache 2.0
+      </a>
+     </span>
+     <a href="https://github.com/domondi1/inferrail/blob/main/docs/privacy/usage-ping.md">
+      Gateway privacy
+     </a>
+     <a href="https://x.com/tryinferrail">
+      X
+     </a>
+     <a href="https://www.linkedin.com/company/inferrail/">
+      LinkedIn
+     </a>
+    </div>
+   </div>
+  </footer>
+  <script src="/site.js">
+  </script>
+ </body>
+</html>
