@@ -535,7 +535,7 @@
     {
       "name": "MCP Web Read, Robust Read and Address Intelligence entries",
       "published": "1.2.6",
-      "source": "1.2.6",
+      "source": "1.2.7",
       "evidence": "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.domondi1"
     },
     {

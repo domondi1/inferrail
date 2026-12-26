@@ -36,7 +36,7 @@ _KEY = re.compile(r"(?<![A-Za-z0-9_-])irw_[A-Za-z0-9_-]*")
 
 TOOL_NAME = "read_page"
 # Matches mcp/web-read/server.json (the MCP Registry entry for this remote server).
-SERVER_VERSION = "1.2.6"
+SERVER_VERSION = "1.2.7"
 TOOL_DESCRIPTION = (
     "Read one public web page as clean, LLM-ready markdown (title, main text, headings, lists, "
     "links, tables) with the page's metadata (description, canonical URL, authors, published "
