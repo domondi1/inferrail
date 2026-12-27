@@ -137,34 +137,44 @@ def check_local() -> list[str]:
 
 
 def offer_errors(product: dict) -> list[str]:
-    """Any product sold ahead must say so to software too: what the price buys and the price of
-    one, in schema.org's words, agreeing with the catalog's own numbers and the product's page."""
+    """Any product sold ahead must say so to software too, in schema.org's words: what the price
+    buys, and the price of one with the quantity it takes to get it. The whole offer has to follow
+    from the catalog's own numbers, and the product's page has to repeat it."""
     bundle, name = product["prepaid_bundle"], product["id"]
     offer = bundle.get("offer") or {}
+    unit = offer.get("includesObject", {}).get("unitText")
+    if not unit or unit not in product["billing_unit"] or not bundle.get("results"):
+        return [f"{name}: the bundle offer counts in {unit!r}, not in what the product bills"]
     price, single = Decimal(bundle["price_usd"]), Decimal(product["price_usd"])
-    each = price / bundle["results"]
-    said = (
-        offer.get("price"),
-        offer.get("includesObject", {}).get("amountOfThisGood"),
-        offer.get("priceSpecification", {}).get("price"),
-        bundle.get("amount_atomic"),
-        bundle.get("discount_percent"),
-        bundle.get("optional"),
-    )
-    want = (bundle["price_usd"], bundle["results"], bundle["usd_per_result_if_all_used"],
-            str(int(price * 10**6)), int(100 * (1 - each / single)), True)  # fmt: skip
-    errors = [] if said == want else [f"{name}: bundle offer says {said}, its numbers {want}"]
+    usd = {"priceCurrency": "USD"}
+    want = {
+        "@type": "Offer", "name": "Prepaid bundle", "price": bundle["price_usd"], **usd,
+        "includesObject": {"@type": "TypeAndQuantityNode",
+                           "amountOfThisGood": bundle["results"], "unitText": unit},
+        "priceSpecification": {
+            "@type": "UnitPriceSpecification", "name": f"Each {unit} if all are used",
+            "price": bundle.get("usd_per_result_if_all_used"), **usd,
+            "referenceQuantity": {"@type": "QuantitativeValue", "value": 1, "unitText": unit},
+            "eligibleQuantity": {"@type": "QuantitativeValue", "minValue": bundle["results"],
+                                 "unitText": unit}},
+    }  # fmt: skip
+    errors = [] if offer == want else [f"{name}: the bundle offer doesn't follow its numbers"]
+    said = [bundle.get(k) for k in ("amount_atomic", "discount_percent", "optional")]
+    saved = max(0, int(100 * (1 - price / bundle["results"] / single)))
+    if said != [str(int(price * 10**6)), saved, True]:
+        errors.append(f"{name}: bundle amount, discount or optional flag is wrong: {said}")
     page = DOCS / name / "index.html"
-    if page.exists():
-        blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>',
-                            page.read_text(), re.DOTALL)  # fmt: skip
-        nodes = [n for b in blocks for n in json.loads(b).get("@graph", [])]
-        quoted = {
-            (o["price"], o.get("includesObject", {}).get("amountOfThisGood"))
-            for n in nodes if isinstance(n.get("offers"), list) for o in n["offers"]
-        }  # fmt: skip
-        if quoted != {(product["price_usd"], 1), (bundle["price_usd"], bundle["results"])}:
-            errors.append(f"{name}: its page's structured offers are {sorted(quoted)}")
+    if not page.exists():
+        return [*errors, f"{name}: no page at docs/{name}/ to state its offers"]
+    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>',
+                        page.read_text(), re.DOTALL)  # fmt: skip
+    offers = [o for b in blocks for n in json.loads(b).get("@graph", [])
+              if isinstance(n.get("offers"), list) for o in n["offers"]]  # fmt: skip
+    shown = [{k: v for k, v in o.items() if k != "description"} for o in offers]
+    one = {"@type": "TypeAndQuantityNode", "amountOfThisGood": 1, "unitText": unit}
+    if (len(shown) != 2 or shown[1] != want or shown[0].get("price") != product["price_usd"]
+            or shown[0].get("includesObject") != one):  # fmt: skip
+        errors.append(f"{name}: its page's structured offers differ from the catalog")
     return errors
 
 

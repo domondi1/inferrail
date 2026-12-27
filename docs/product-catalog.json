@@ -64,6 +64,11 @@
               "@type": "QuantitativeValue",
               "value": 1,
               "unitText": "page"
+            },
+            "eligibleQuantity": {
+              "@type": "QuantitativeValue",
+              "minValue": 1000,
+              "unitText": "page"
             }
           }
         },

@@ -1479,16 +1479,17 @@ def _add_mpp_offers(doc: dict[str, Any]) -> None:
         for op in ops.values():
             info = op.get("x-payment-info") if isinstance(op, dict) else None
             mpp = next((p["mpp"] for p in (info or {}).get("protocols", []) if "mpp" in p), None)
-            if not info or not mpp:
+            price = (info or {}).get("price") or {}
+            fixed = price.get("mode") == "fixed"
+            if not info or not mpp or not price.get("amount" if fixed else "min"):
                 continue
             from mpp.methods.tempo import OUSD  # the SDK offers it first, on both networks
 
-            price = info["price"]
-            fixed = price["mode"] == "fixed"
             said = (
                 f"${price['amount']} for one result"
                 if fixed
-                else f"${price['min']} for each result, up to ${price['max']} a request"
+                else f"${price['min']} for each result"
+                + (f", up to ${price['max']} a request" if price.get("max") else "")
             )
             info["offers"] = [
                 {

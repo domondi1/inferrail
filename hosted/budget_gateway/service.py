@@ -254,7 +254,8 @@ def bundle_value(price_usd: str, credits: int, page_credits: int = 2) -> str:
 
 def bundle_offer(price_usd: str, credits: int, page_credits: int = 2) -> dict[str, Any]:
     """The prepaid bundle as a schema.org Offer: what it costs, how many pages that buys, and the
-    price of one if all are used. A reader of this can't take the bundle's price for a page's."""
+    price of one if all are used, marked as needing the whole bundle, so that neither number
+    passes for the price of a single page."""
     pages = credits // page_credits
     one = {"@type": "QuantitativeValue", "value": 1, "unitText": "page"}
     offer: dict[str, Any] = {
@@ -275,6 +276,12 @@ def bundle_offer(price_usd: str, credits: int, page_credits: int = 2) -> dict[st
             "price": f"{Decimal(f'{Decimal(price_usd) / pages:.3g}').normalize():f}",
             "priceCurrency": "USD",
             "referenceQuantity": one,
+            # Only to a buyer of the whole bundle: nobody can pay this for one page.
+            "eligibleQuantity": {
+                "@type": "QuantitativeValue",
+                "minValue": pages,
+                "unitText": "page",
+            },
         }
     return offer
 
