@@ -114,7 +114,8 @@ from inferrail.telemetry.sinks import NullTelemetrySink  # noqa: E402
 # text reaches the ledger. Same set as hosted/web_read/credits_rail.py SOURCES (a test keeps them
 # equal; the two services don't import each other).
 INTEGRATION_SOURCES = frozenset(
-    {"dify", "mcp-local", "mcp-hosted", "ai-sdk", "n8n", "langchain", "skill", "plugin"}
+    {"dify", "mcp-local", "mcp-hosted", "ai-sdk", "n8n", "langchain", "llama-index", "skill",
+     "plugin"}
 )
 
 log = logging.getLogger("inferrail.hosted")

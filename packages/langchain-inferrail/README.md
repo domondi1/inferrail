@@ -1,14 +1,8 @@
 # langchain-inferrail
 
-LangChain tools for [Inferrail](https://tryinferrail.com/tools/)'s pay-per-result web data. They work in LangChain, LangGraph and any framework that accepts LangChain tools, CrewAI included.
+Load web pages and PDFs into LangChain as clean Markdown, with the author, dates and content hash a citation needs. You pay $0.002 per delivered page. Pages that fail are free, and there is no subscription.
 
-| Tool | What the model gets | Cost |
-|---|---|---|
-| `InferrailWebRead` (`inferrail_read_page`) | Any public web page or PDF as clean markdown, with title, URL and publish date | 2 credits ($0.002) per delivered page |
-| `InferrailPackageCheck` (`inferrail_check_packages`) | Known vulnerabilities (OSV.dev) for up to 20 package versions: advisory ids, CVEs, severity, fixed versions | 2 credits per check |
-| `InferrailDomainLookup` (`inferrail_lookup_domain`) | DNS records, SPF/DMARC policy and registration (registrar, dates, status) | 2 credits per lookup |
-
-You're charged only when a result is delivered. A page that can't be read (blocked, missing, bot check, JavaScript-only) or an upstream outage costs nothing, and the tool returns a short "Not served (nothing was charged)" message the model can act on instead of raising an exception.
+It ships a document loader for RAG and three tools for agents. They work in LangChain, LangGraph and any framework that accepts LangChain tools, CrewAI included.
 
 ## Install
 
@@ -18,13 +12,35 @@ pip install langchain-inferrail
 
 ## API key
 
-Create a key and fund it once by card at https://inferrail-cost-gateway.onrender.com/hosted/v1/start. $10 buys 10,000 credits, which is 5,000 pages. Then:
+Create one without an account. It comes with 40 free credits, enough for 20 pages:
 
 ```bash
+curl -X POST https://inferrail-cost-gateway.onrender.com/hosted/v1/workspaces
 export INFERRAIL_API_KEY=irw_...
 ```
 
-## Use
+Add credits by card at https://inferrail-cost-gateway.onrender.com/hosted/v1/start ($10 buys 10,000 credits, which is 5,000 pages), or pay in USDC.
+
+## Load pages for RAG
+
+```python
+from langchain_inferrail import InferrailLoader
+
+docs = InferrailLoader(["https://docs.python.org/3/library/os.html"]).load()
+print(docs[0].metadata["title"], docs[0].metadata["content_sha256"])
+```
+
+One `Document` per URL. The metadata holds `source`, `title`, `description`, `canonical_url`, `authors`, `published_at`, `modified_at`, `language`, `site_name`, `content_sha256` and `fetched_at`; a field the page doesn't state is left out. A page that can't be read raises `InferrailError`; pass `continue_on_failure=True` to log and skip it instead.
+
+## Give an agent the tools
+
+| Tool | What the model gets | Cost |
+|---|---|---|
+| `InferrailWebRead` (`inferrail_read_page`) | Any public web page or PDF as clean markdown, with title, URL and publish date when the page states one | 2 credits ($0.002) per delivered page |
+| `InferrailPackageCheck` (`inferrail_check_packages`) | Known vulnerabilities (OSV.dev) for up to 20 package versions: advisory ids, CVEs, severity, fixed versions | 2 credits per check |
+| `InferrailDomainLookup` (`inferrail_lookup_domain`) | DNS records, SPF/DMARC policy and registration (registrar, dates, status) | 2 credits per lookup |
+
+You're charged only when a result is delivered. A page that can't be read (blocked, missing, bot check, JavaScript-only) or an upstream outage costs nothing, and the tool returns a short "Not served (nothing was charged)" message the model can act on instead of raising an exception.
 
 ```python
 from langchain_inferrail import inferrail_tools
@@ -51,6 +67,12 @@ from langchain_inferrail import InferrailClient
 page = InferrailClient().read_page("https://example.com/")
 print(page["title"], page["word_count"])
 ```
+
+## What it doesn't do
+
+It reads public pages only and follows `robots.txt`. It doesn't run JavaScript, log in, get past paywalls or read scanned PDFs. If you need those, use a browser-based service.
+
+This is an Inferrail package, not an official LangChain one.
 
 ## License
 

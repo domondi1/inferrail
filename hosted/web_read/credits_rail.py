@@ -73,7 +73,8 @@ class ResultStore:
 # Integrations that label their requests (`x-inferrail-source`), counted per channel in the
 # funnel. A fixed set, so no caller-chosen text ever reaches the stats.
 SOURCES = frozenset(
-    {"dify", "mcp-local", "mcp-hosted", "ai-sdk", "n8n", "langchain", "skill", "plugin"}
+    {"dify", "mcp-local", "mcp-hosted", "ai-sdk", "n8n", "langchain", "llama-index", "skill",
+     "plugin"}
 )
 
 

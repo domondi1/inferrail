@@ -13,6 +13,7 @@ from langchain_inferrail import (
     InferrailClient,
     InferrailDomainLookup,
     InferrailError,
+    InferrailLoader,
     InferrailPackageCheck,
     InferrailWebRead,
     inferrail_tools,
@@ -20,8 +21,9 @@ from langchain_inferrail import (
 
 KEY = "irw_test_key"
 PAGE = {"url": "https://ex.com/a", "final_url": "https://ex.com/a", "title": "Hello",
-        "content_markdown": "word " * 50, "metadata": {"published": "2026-11-01"},
-        "receipt": {"rail": "credits", "credits_charged": 2}}  # fmt: skip
+        "content_markdown": "word " * 50,
+        "metadata": {"published_at": "2026-11-01", "authors": ["A"], "language": None},
+        "content_sha256": "ab", "receipt": {"rail": "credits", "credits_charged": 2}}  # fmt: skip
 
 
 def transport(calls, status=200, body=None):
@@ -116,3 +118,32 @@ def test_factory_shares_one_key_and_routes_match_the_origin():
     if cohost.exists():  # in the monorepo: the routes the client calls are the ones served
         src = cohost.read_text()
         assert "/credits/v1/page" in src and '"/v1/check"' in src and '"/v1/lookup"' in src
+
+
+def test_the_loader_gives_one_document_a_page_with_what_a_citation_needs():
+    calls = []
+    client = InferrailClient(api_key=KEY, transport=transport(calls))
+    (doc,) = InferrailLoader("https://ex.com/a", client=client).load()
+    assert doc.page_content.startswith("word ")
+    assert doc.metadata == {"source": "https://ex.com/a", "title": "Hello", "authors": ["A"],
+                            "published_at": "2026-11-01", "content_sha256": "ab"}  # fmt: skip
+
+    async def go():
+        loader = InferrailLoader(["https://ex.com/a"] * 2, client=client)
+        return [d async for d in loader.alazy_load()]
+
+    assert len(asyncio.run(go())) == 2 and len(calls) == 3
+
+
+@pytest.mark.parametrize(("status", "skips"), [(422, True), (402, False), (401, False)])
+def test_the_loader_skips_only_when_asked_and_never_without_credits(status, skips):
+    refused = transport([], status=status, body={"error": "x"})
+    client = InferrailClient(api_key=KEY, transport=refused)
+    with pytest.raises(InferrailError):
+        InferrailLoader("https://ex.com/a", client=client).load()
+    lenient = InferrailLoader("https://ex.com/a", client=client, continue_on_failure=True)
+    if skips:
+        assert lenient.load() == []
+    else:
+        with pytest.raises(InferrailError):
+            lenient.load()
