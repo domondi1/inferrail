@@ -1,0 +1,74 @@
+name: Publish a framework package to PyPI
+
+# Publishes packages/<name> when a tag `<name>-v<version>` is pushed, for example
+# `langchain-inferrail-v0.1.0`. The main `inferrail` package has its own workflow (publish.yml).
+# The full CI must pass on the tagged commit; the wheel is built once, tested as installed, and
+# that same file is published through PyPI trusted publishing (GitHub OIDC, no stored token).
+# A new package: add it to `tags` below and register a pending publisher for it on PyPI first.
+
+on:
+  push:
+    tags:
+      - "langchain-inferrail-v*.*.*"
+      - "llama-index-readers-inferrail-v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: The tagged commit is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Tag and package version agree
+        id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          dir="packages/${TAG%-v*}"
+          python -c "
+          import sys, tomllib
+          p = tomllib.load(open(sys.argv[1] + '/pyproject.toml', 'rb'))['project']
+          assert (p['name'], p['version']) == (sys.argv[2], sys.argv[3]), (p['name'], p['version'])
+          " "$dir" "${TAG%-v*}" "${TAG##*-v}"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+      - name: Build, check and test the wheel as installed
+        env:
+          DIR: ${{ steps.meta.outputs.dir }}
+        run: |
+          python -m pip install build twine
+          python -m build --outdir dist "$DIR"
+          python -m twine check --strict dist/*
+          python -m venv /tmp/clean
+          /tmp/clean/bin/pip install "$(ls dist/*.whl)[test]"
+          cd "$DIR/tests" && /tmp/clean/bin/python -m pytest -q -p no:cacheprovider .
+      - uses: actions/upload-artifact@v6
+        with:
+          name: distribution
+          path: dist/
+
+  publish:
+    needs: [ci, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: distribution
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

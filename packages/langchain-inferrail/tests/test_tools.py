@@ -13,6 +13,7 @@ from langchain_inferrail import (
     InferrailClient,
     InferrailDomainLookup,
     InferrailError,
+    InferrailLoader,
     InferrailPackageCheck,
     InferrailWebRead,
     inferrail_tools,
@@ -20,8 +21,9 @@ from langchain_inferrail import (
 
 KEY = "irw_test_key"
 PAGE = {"url": "https://ex.com/a", "final_url": "https://ex.com/a", "title": "Hello",
-        "content_markdown": "word " * 50, "metadata": {"published": "2026-11-01"},
-        "receipt": {"rail": "credits", "credits_charged": 2}}  # fmt: skip
+        "content_markdown": "word " * 50,
+        "metadata": {"published_at": "2026-11-01", "authors": ["A", "B"], "language": None},
+        "content_sha256": "ab", "receipt": {"rail": "credits", "credits_charged": 2}}  # fmt: skip
 
 
 def transport(calls, status=200, body=None):
@@ -84,7 +86,8 @@ def test_package_check_and_domain_lookup_routes():
 
 def test_refusals_are_text_not_exceptions_and_say_nothing_was_charged():
     calls: list[httpx.Request] = []
-    body = {"error": "insufficient_credits", "credits_needed": 2, "credits_remaining": 0}
+    body = {"error": "insufficient_credits", "charged": False, "credits_needed": 2,
+            "credits_remaining": 0}  # fmt: skip
     out = tool(InferrailWebRead, calls, status=402, body=body).invoke({"url": "https://ex.com"})
     assert out.startswith("Not served (nothing was charged): insufficient_credits")
     assert "/hosted/v1/start" in out
@@ -116,3 +119,67 @@ def test_factory_shares_one_key_and_routes_match_the_origin():
     if cohost.exists():  # in the monorepo: the routes the client calls are the ones served
         src = cohost.read_text()
         assert "/credits/v1/page" in src and '"/v1/check"' in src and '"/v1/lookup"' in src
+
+
+def test_the_loader_gives_one_document_a_page_with_what_a_citation_needs():
+    calls = []
+    client = InferrailClient(api_key=KEY, transport=transport(calls))
+    (doc,) = InferrailLoader("https://ex.com/a", client=client).load()
+    assert doc.page_content.startswith("word ")
+    assert doc.metadata == {"source": "https://ex.com/a", "title": "Hello", "authors": "A, B",
+                            "published_at": "2026-11-01", "content_sha256": "ab"}  # fmt: skip
+
+    async def go():
+        loader = InferrailLoader(["https://ex.com/a"] * 2, client=client)
+        return [d async for d in loader.alazy_load()]
+
+    assert len(asyncio.run(go())) == 2 and len(calls) == 3
+
+
+@pytest.mark.parametrize(("status", "skips"), [(422, True), (402, False), (401, False)])
+def test_the_loader_skips_only_when_asked_and_never_without_credits(status, skips):
+    refused = transport([], status=status, body={"error": "x"})
+    client = InferrailClient(api_key=KEY, transport=refused)
+    with pytest.raises(InferrailError):
+        InferrailLoader("https://ex.com/a", client=client).load()
+    lenient = InferrailLoader("https://ex.com/a", client=client, continue_on_failure=True)
+    if skips:
+        assert lenient.load() == []
+    else:
+        with pytest.raises(InferrailError):
+            lenient.load()
+
+
+def broken(kind):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["url"] == "good":
+            return httpx.Response(200, json=PAGE)
+        if kind == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        return {"html": httpx.Response(200, text="<html>"), "list": httpx.Response(200, json=[1]),
+                "empty": httpx.Response(200, json={}), "error list": httpx.Response(502, json=[1]),
+                "detail text": httpx.Response(422, json={"detail": ["x"]})}[kind]
+
+    return InferrailClient(KEY, transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize("kind", ["timeout", "html", "list", "empty", "error list", "detail text"])
+def test_a_broken_answer_is_our_error_and_keeps_the_other_pages(kind):
+    client = broken(kind)
+    with pytest.raises(InferrailError) as e:
+        client.read_page("bad")
+    with pytest.raises(InferrailError):
+        asyncio.run(client.aread_page("bad"))
+    # A timeout can come after the charge, so only the service may say nothing was charged.
+    assert e.value.charged is (False if kind == "detail text" else None)
+    assert ("nothing was charged" in e.value.cost_note) is (kind == "detail text")
+    loader = InferrailLoader(["good", "bad", "good"], client=client, continue_on_failure=True)
+    assert len(loader.load()) == 2
+
+
+@pytest.mark.parametrize("key", ["irw_SECRET\nx", "\u201cirw_SECRET\u201d", "irw_SECRET x"])
+def test_a_mangled_key_is_refused_without_showing_it(key):
+    with pytest.raises(InferrailError) as e:
+        InferrailClient(key)
+    assert "SECRET" not in repr(e.value) and "SECRET" not in str(e.value)
+    assert InferrailClient(" irw_k\n").api_key == "irw_k"

@@ -26,8 +26,8 @@ class _InferrailTool(BaseTool):
 
     @staticmethod
     def _refused(exc: InferrailError) -> tuple[str, dict[str, Any]]:
-        return (f"Not served (nothing was charged): {exc}",
-                {"error": exc.code, "detail": exc.detail, "charged": False})
+        return (f"Not served ({exc.cost_note}): {exc}",
+                {"error": exc.code, "detail": exc.detail, "charged": exc.charged})
 
 
 class _ReadInput(BaseModel):
@@ -49,8 +49,8 @@ class InferrailWebRead(_InferrailTool):
     def _format(self, row: dict[str, Any]) -> str:
         meta = row.get("metadata") or {}
         head = [f"# {row.get('title') or row.get('final_url')}", f"URL: {row.get('final_url')}"]
-        if meta.get("published"):
-            head.append(f"Published: {meta['published']}")
+        if meta.get("published_at"):
+            head.append(f"Published: {meta['published_at']}")
         body = str(row.get("content_markdown") or "")
         if len(body) > self.max_chars:
             body = body[: self.max_chars] + f"\n\n[truncated at {self.max_chars} characters]"
