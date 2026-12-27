@@ -1,0 +1,28 @@
+name: Tell search engines about changed pages
+
+# After GitHub Pages has published a merge, sends the addresses of the changed pages to IndexNow
+# (Bing and the engines that share its list). Free, no account and no secret: the key is the
+# public file docs/<key>.txt. An address is sent only when it already answers 200.
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexnow
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/indexnow.py "$BEFORE" "$GITHUB_SHA"
+        env:
+          BEFORE: ${{ github.event.before }}
