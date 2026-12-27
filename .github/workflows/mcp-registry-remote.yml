@@ -4,7 +4,7 @@ name: MCP Registry (remote paid tools)
 # official MCP Registry. Only what is merged to main is published, and only once the live server
 # runs the entry's version and states its prices: scripts/mcp_registry_sync.py decides. A merge
 # starts it; the daily run publishes what was waiting for a deployment or failed before. A version
-# already in the registry is never sent again.
+# already in the registry is never sent again. Retiring a listing stays a manual step.
 # Authenticates with GitHub OIDC (the registry's documented CI method for io.github.domondi1/*
 # names); no stored secret. Same pinned, checksum-verified mcp-publisher as publish.yml.
 
@@ -31,6 +31,8 @@ jobs:
       entries: ${{ steps.plan.outputs.entries }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - id: plan
         run: |
           set -o pipefail
@@ -81,5 +83,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - name: Every entry could be checked and matches what is published
         run: python3 scripts/mcp_registry_sync.py check

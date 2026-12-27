@@ -1,6 +1,6 @@
 name: Tell search engines about changed pages
 
-# Once GitHub Pages serves the merged copy, sends the addresses of pages changed since the last
+# Once GitHub Pages has published the merge, sends the addresses of pages changed since the last
 # successful run to IndexNow (Bing and the engines that share its list). An engine decides itself
 # whether and when it crawls or indexes them. Free, no account, no secret: the key is the public
 # file docs/<key>.txt. The daily run picks up what a failed or cancelled run left; with nothing

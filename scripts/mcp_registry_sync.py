@@ -7,13 +7,16 @@
 Any folder under mcp/ with a server.json that names a remote counts, so a new product needs no
 change here. An entry is published only when its version isn't in the registry yet and the live
 server already runs that version and states every price the entry states. One that isn't deployed
-yet is left for the next run. A published version is never sent again.
+yet waits for a later run, and fails `check` after 3 days. A version that was published, or
+deleted from the registry on purpose, is never sent again. Taking a listing out of the registry
+is not done here.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -24,7 +27,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "https://registry.modelcontextprotocol.io/v0/servers"
-PRICE = re.compile(r"\$\d[\d,]*(?:\.\d+)?")
+OFFICIAL = "io.modelcontextprotocol.registry/official"
+SAME = ("title", "description", "websiteUrl", "remotes")
+PRICE = re.compile(r"\$(?:\d[\d,]*(?:\.\d+)?|\.\d+)")
 Read = Callable[..., dict]
 
 
@@ -40,7 +45,10 @@ def read(url: str, message: dict | None = None) -> dict:
     for wait in (5, 20, None):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, body, head), timeout=60) as r:
-                return json.load(r)
+                text = r.read().decode()
+            if text.startswith(("event:", "data:", "id:", ":")):  # the same answer as a stream
+                text = [x[5:] for x in text.splitlines() if x.startswith("data:")][-1]
+            return json.loads(text)
         except urllib.error.HTTPError as e:
             if e.code < 500 and e.code != 429 or wait is None:
                 raise
@@ -57,13 +65,15 @@ def entries(root: Path = ROOT) -> dict[str, dict]:
 
 
 def published(entry: dict, get: Read = read) -> dict | None:
+    """The registry's record of this very version: the entry, and its status there."""
     name, version = (urllib.parse.quote(entry[k], safe="") for k in ("name", "version"))
     try:
-        return get(f"{REGISTRY}/{name}/versions/{version}")["server"]
+        d = get(f"{REGISTRY}/{name}/versions/{version}?include_deleted=true")
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
         raise
+    return d["server"] | {"registry": d.get("_meta", {}).get(OFFICIAL, {})}
 
 
 def prices(text: str) -> set[float]:
@@ -92,23 +102,44 @@ def not_live(entry: dict, get: Read = read) -> str:
     return ""
 
 
-def plan(all_entries: dict[str, dict], get: Read = read) -> tuple[list[str], list[str], list[str]]:
+def age(name: str) -> float:
+    """Days since the entry last changed on this branch."""
+    cmd = ["git", "log", "-1", "--format=%ct", "--", f"mcp/{name}/server.json"]
+    at = subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=ROOT).stdout.strip()
+    return (time.time() - int(at)) / 86400 if at else 0
+
+
+def plan(
+    all_entries: dict[str, dict], get: Read = read, days: Callable[[str], float] = age
+) -> tuple[list[str], list[str], list[str]]:
     """Entries to publish now, notes, and errors. One entry's error never stops the others."""
     ready, notes, errors = [], [], []
     for k, e in all_entries.items():
-        label = f"{k} {e['version']}"
         try:
+            label = f"{k} {e['version']}"
             there = published(e, get)
+            state = there["registry"] if there else {}
             if there is None:
                 why = not_live(e, get)
-                notes.append(f"{label}: " + (f"waits, {why}" if why else "to publish"))
-                ready += [] if why else [k]
-            elif any(there.get(f) != e.get(f) for f in ("description", "remotes")):
+                if not why:
+                    ready.append(k)
+                    notes.append(f"{label}: to publish")
+                elif days(k) > 3:
+                    errors.append(f"{label} has waited over 3 days: {why}")
+                else:
+                    notes.append(f"::warning::{label} waits: {why}")
+            elif state.get("status") == "deleted":
+                notes.append(f"{label}: deleted in the registry, so not published")
+            elif any(there.get(f) != e.get(f) for f in SAME):
                 errors.append(f"{label} is published with other content: raise its version")
+            elif state.get("isLatest") is False:
+                errors.append(f"{label} is older than the registry's latest: raise its version")
+            elif why := not_live(e, get):
+                errors.append(f"{label} is published, but {why}")
             else:
                 notes.append(f"{label}: already published")
         except Exception as err:  # noqa: BLE001 - reported below, tried again by the next run
-            errors.append(f"{label} couldn't be checked: {type(err).__name__}: {err}")
+            errors.append(f"{k} couldn't be checked: {type(err).__name__}: {err}")
     return ready, notes, errors
 
 
@@ -124,7 +155,8 @@ def main(args: list[str]) -> int:
         return int(bool(errors))
     if len(args) == 2 and args[0] == "verify":
         for _ in range(6):
-            if published(entries()[args[1]]):
+            there = published(entries()[args[1]])
+            if there and there["registry"].get("status") != "deleted":
                 print("the registry serves it")
                 return 0
             time.sleep(10)
