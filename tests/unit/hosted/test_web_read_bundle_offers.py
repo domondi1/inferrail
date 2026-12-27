@@ -842,6 +842,26 @@ def test_a_catalogs_price_check_can_get_the_page_price_alone(tmp_path, monkeypat
     run(go())
 
 
+def test_software_can_tell_a_bundle_from_a_page(tmp_path):
+    """The 402's body says how many pages each bundle buys, in fields; the signed offers stay as
+    they were."""
+
+    async def go():
+        w = _world(tmp_path)
+        for ask in ({}, {"url": URL}):
+            r = await w.http.post(PAGE, json=ask)
+            accepts = decode_payment_required(r).accepts
+            assert all(set(a.extra) <= {"name", "version", "offer"} for a in accepts)
+            bundles = {b["amount_atomic"]: b for b in r.json()["offers"]["bundles"]}
+            assert set(bundles) == {a.amount for a in accepts if "offer" in a.extra}
+            assert {k: (b["includesObject"], b["discount_percent"], b["optional"])
+                    for k, b in bundles.items()} == {
+                "1000000": ({"amountOfThisGood": 600, "unitText": "page"}, 16, True),
+                "500000": ({"amountOfThisGood": 250, "unitText": "page"}, 0, True)}  # fmt: skip
+
+    run(go())
+
+
 @pytest.mark.parametrize(("value", "on"), [(None, False), ("", False), ("listed", False),
                                            ("1", False), ("page", True),
                                            (" 'Page' ", True)])  # fmt: skip

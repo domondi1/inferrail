@@ -663,15 +663,22 @@ def label(tier: Any, per_page: int) -> str:
     return f"Prepaid bundle: {tier.total // per_page:,} pages, not one page"
 
 
+def buys(tier: Any, per_page: int) -> dict[str, Any]:
+    """The same for software, in schema.org's words (Offer.includesObject): the bundle's price
+    divided by this is the price of one."""
+    return {"amountOfThisGood": tier.total // per_page, "unitText": "page"}
+
+
 def volume(price_usd: Any, results: int, single_usd: Any) -> dict[str, Any]:
     """What a bundle is worth next to paying per result, as numbers an agent can compare: the
     price of each if all are used, and the count above which it is cheaper (None: never)."""
     if results <= 0:  # too few credits for even one
-        return {"usd_each_if_all_used": None, "cheaper_above": None}
+        return {"usd_each_if_all_used": None, "cheaper_above": None, "discount_percent": 0}
     price, single = Decimal(str(price_usd)), Decimal(str(single_usd))
     each = price / results
     return {"usd_each_if_all_used": f"{Decimal(f'{each:.3g}').normalize():f}",
-            "cheaper_above": int(price / single) if each < single else None}  # fmt: skip
+            "cheaper_above": int(price / single) if each < single else None,
+            "discount_percent": max(0, int(100 * (1 - each / single)))}  # fmt: skip
 
 
 def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> dict[str, Any]:
@@ -697,7 +704,8 @@ def explain(offers: BundleOffers, shown: str, per_page: int, price_usd: str) -> 
         ),
         "bundles": [
             {"price_usd": t.price_usd, "credits": t.total, "pages": t.total // per_page,
-             "bonus_credits": t.bonus,
+             "bonus_credits": t.bonus, "amount_atomic": str(t.atomic), "optional": True,
+             "includesObject": buys(t, per_page),
              **volume(t.price_usd, t.total // per_page, price_usd)}
             for t in tiers
         ],

@@ -153,7 +153,8 @@ def test_every_surface_says_what_the_bundle_saves_and_none_denies_it(build, bonu
     offers = sys.modules["web_read_bundle_offers"]
     pages = 1000 if above else 500
     assert offers.volume("1.00", pages, "0.002") == {
-        "usd_each_if_all_used": each, "cheaper_above": above}  # fmt: skip
+        "usd_each_if_all_used": each, "cheaper_above": above,
+        "discount_percent": 50 if above else 0}  # fmt: skip
 
 
 def test_an_uneven_price_is_rounded_and_an_empty_bundle_claims_nothing(build):
@@ -162,7 +163,7 @@ def test_an_uneven_price_is_rounded_and_an_empty_bundle_claims_nothing(build):
     assert offers.volume("1.00", 600, "0.002")["usd_each_if_all_used"] == "0.00167"
     assert value("1.00", 1200).startswith("$0.00167 a Web Read page if you use all 600,")
     assert offers.volume("0.01", 0, "0.002") == {
-        "usd_each_if_all_used": None, "cheaper_above": None}  # fmt: skip
+        "usd_each_if_all_used": None, "cheaper_above": None, "discount_percent": 0}  # fmt: skip
     assert value("0.01", 1) == ""
 
 

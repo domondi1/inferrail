@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
@@ -110,6 +111,7 @@ def check_local() -> list[str]:
                        or "$" + bundle["price_usd"].removesuffix(".00") not in pricing):
             errors.append(f"{product['id']}: prepaid bundle missing from discovery or pricing")
         if bundle:
+            errors += offer_errors(product)
             # The bundle's terms read the same everywhere an agent or buyer may meet them; --live
             # checks the catalog against the live offer.
             skill = (ROOT / "skills" / "inferrail-web-read" / "SKILL.md").read_text()
@@ -131,6 +133,48 @@ def check_local() -> list[str]:
         for required in ("10 minutes", "5 MB", "50", sdk_release, "get_spend", "get_health"):
             if required not in text:
                 errors.append(f"Public guide missing contract detail: {required}")
+    return errors
+
+
+def offer_errors(product: dict) -> list[str]:
+    """Any product sold ahead must say so to software too, in schema.org's words: what the price
+    buys, and the price of one with the quantity it takes to get it. The whole offer has to follow
+    from the catalog's own numbers, and the product's page has to repeat it."""
+    bundle, name = product["prepaid_bundle"], product["id"]
+    offer = bundle.get("offer") or {}
+    unit = offer.get("includesObject", {}).get("unitText")
+    if not unit or unit not in product["billing_unit"] or not bundle.get("results"):
+        return [f"{name}: the bundle offer counts in {unit!r}, not in what the product bills"]
+    price, single = Decimal(bundle["price_usd"]), Decimal(product["price_usd"])
+    usd = {"priceCurrency": "USD"}
+    want = {
+        "@type": "Offer", "name": "Prepaid bundle", "price": bundle["price_usd"], **usd,
+        "includesObject": {"@type": "TypeAndQuantityNode",
+                           "amountOfThisGood": bundle["results"], "unitText": unit},
+        "priceSpecification": {
+            "@type": "UnitPriceSpecification", "name": f"Each {unit} if all are used",
+            "price": bundle.get("usd_per_result_if_all_used"), **usd,
+            "referenceQuantity": {"@type": "QuantitativeValue", "value": 1, "unitText": unit},
+            "eligibleQuantity": {"@type": "QuantitativeValue", "minValue": bundle["results"],
+                                 "unitText": unit}},
+    }  # fmt: skip
+    errors = [] if offer == want else [f"{name}: the bundle offer doesn't follow its numbers"]
+    said = [bundle.get(k) for k in ("amount_atomic", "discount_percent", "optional")]
+    saved = max(0, int(100 * (1 - price / bundle["results"] / single)))
+    if said != [str(int(price * 10**6)), saved, True]:
+        errors.append(f"{name}: bundle amount, discount or optional flag is wrong: {said}")
+    page = DOCS / name / "index.html"
+    if not page.exists():
+        return [*errors, f"{name}: no page at docs/{name}/ to state its offers"]
+    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>',
+                        page.read_text(), re.DOTALL)  # fmt: skip
+    offers = [o for b in blocks for n in json.loads(b).get("@graph", [])
+              if isinstance(n.get("offers"), list) for o in n["offers"]]  # fmt: skip
+    shown = [{k: v for k, v in o.items() if k != "description"} for o in offers]
+    one = {"@type": "TypeAndQuantityNode", "amountOfThisGood": 1, "unitText": unit}
+    if (len(shown) != 2 or shown[1] != want or shown[0].get("price") != product["price_usd"]
+            or shown[0].get("includesObject") != one):  # fmt: skip
+        errors.append(f"{name}: its page's structured offers differ from the catalog")
     return errors
 
 
@@ -198,6 +242,8 @@ def check_live() -> list[str]:
         if (status != 402 or [int(x["amount"]) for x in offers] != [expected]
                 or live.get("credits") != bundle["credits"]):
             errors.append(f"{product['name']}: prepaid bundle unavailable or changed")
+        if live.get("offer") != bundle["offer"]:
+            errors.append(f"{product['name']}: live structured bundle offer differs")
         print(f"{product['name']} bundle: unsigned HTTP {status}")
     return errors
 

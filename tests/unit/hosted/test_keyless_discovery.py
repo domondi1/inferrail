@@ -92,6 +92,7 @@ def test_keyless_on_the_bundle_declares_no_key_and_the_sign_in_is_listed(build):
     assert op["x-payment-info"] == {
         "price": {"mode": "fixed", "currency": "USD", "amount": "2.00"},
         "protocols": [{"x402": {}}],
+        "includesObject": {"amountOfThisGood": 1000, "unitText": "page"},
     }
     assert "No key needed" in op["description"]
     assert "smart-contract wallet sends a workspace key" in op["description"]
