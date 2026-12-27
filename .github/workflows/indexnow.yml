@@ -1,28 +1,38 @@
 name: Tell search engines about changed pages
 
-# After GitHub Pages has published a merge, sends the addresses of the changed pages to IndexNow
-# (Bing and the engines that share its list). Free, no account and no secret: the key is the
-# public file docs/<key>.txt. An address is sent only when it already answers 200.
+# Once GitHub Pages serves the merged copy, sends the addresses of pages changed since the last
+# successful run to IndexNow (Bing and the engines that share its list). An engine decides itself
+# whether and when it crawls or indexes them. Free, no account, no secret: the key is the public
+# file docs/<key>.txt. The daily run picks up what a failed or cancelled run left; with nothing
+# new it sends nothing.
 
 on:
   push:
     branches: [main]
     paths: ["docs/**"]
+  schedule:
+    - cron: "41 7 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: indexnow
 
 jobs:
   submit:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - run: python3 scripts/indexnow.py "$BEFORE" "$GITHUB_SHA"
+      - name: Send what changed since the last successful run
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/indexnow.yml/runs?status=success&branch=main&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+          python3 scripts/indexnow.py "${last:-$GITHUB_SHA^}" "$GITHUB_SHA"
