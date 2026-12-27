@@ -26,8 +26,8 @@ class _InferrailTool(BaseTool):
 
     @staticmethod
     def _refused(exc: InferrailError) -> tuple[str, dict[str, Any]]:
-        return (f"Not served (nothing was charged): {exc}",
-                {"error": exc.code, "detail": exc.detail, "charged": False})
+        return (f"Not served ({exc.cost_note}): {exc}",
+                {"error": exc.code, "detail": exc.detail, "charged": exc.charged})
 
 
 class _ReadInput(BaseModel):

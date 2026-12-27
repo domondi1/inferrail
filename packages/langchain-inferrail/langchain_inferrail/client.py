@@ -18,11 +18,19 @@ SOURCE = "langchain"
 
 
 class InferrailError(Exception):
-    """A request that wasn't served. Nothing was charged for it."""
+    """A request that wasn't served. `charged` is False when the service said nothing was charged,
+    and None when that isn't known, for example after a timeout; the same request sent again
+    within 10 minutes is never charged twice."""
 
-    def __init__(self, status: int, code: str, detail: str = "") -> None:
+    def __init__(self, status: int, code: str, detail: str = "", charged: bool | None = None
+                 ) -> None:  # fmt: skip
         super().__init__(f"{code}: {detail}" if detail else code)
-        self.status, self.code, self.detail = status, code, detail
+        self.status, self.code, self.detail, self.charged = status, code, detail, charged
+
+    @property
+    def cost_note(self) -> str:
+        return ("nothing was charged" if self.charged is False else
+                "charge unknown; the same request within 10 minutes is not charged twice")
 
 
 def _error(r: httpx.Response) -> InferrailError:
@@ -30,17 +38,45 @@ def _error(r: httpx.Response) -> InferrailError:
         body = r.json()
     except ValueError:
         body = {}
-    if isinstance(body.get("detail"), list):  # FastAPI validation errors
-        detail = "; ".join(str(e.get("msg", e)) for e in body["detail"])
-        return InferrailError(r.status_code, "invalid_request", detail)
-    code = str(body.get("error") or f"http_{r.status_code}")
-    detail = str(body.get("detail") or "")
+    body = body if isinstance(body, dict) else {}
+    charged = False if body.get("charged") is False else None
+    detail = body.get("detail") or ""
+    if isinstance(detail, list):  # FastAPI validation errors: refused before any charge
+        detail = "; ".join(str(e.get("msg", e) if isinstance(e, dict) else e) for e in detail)
+        return InferrailError(r.status_code, "invalid_request", detail, charged=False)
+    code, detail = str(body.get("error") or f"http_{r.status_code}"), str(detail)
     if code == "insufficient_credits":
         detail = (f"{body.get('credits_remaining', 0)} credits left, "
                   f"{body.get('credits_needed', '?')} needed; add credits at {START_URL}")
     if code == "workspace_key_required":
         detail = f"{detail or 'API key missing or invalid'}; create a key at {START_URL}"
-    return InferrailError(r.status_code, code, detail)
+    return InferrailError(r.status_code, code, detail, charged)
+
+
+def _clean_key(key: str) -> str:
+    """The key without stray spaces. A key that can't go in a header is refused without showing it:
+    the HTTP library's own error would print it."""
+    key = key.strip()
+    if not key.isascii() or not key.isprintable() or " " in key:
+        raise InferrailError(401, "workspace_key_required", "the API key holds characters a key "
+                             "never has; copy it again", charged=False)  # fmt: skip
+    return key
+
+
+def _row(r: httpx.Response) -> dict[str, Any]:
+    if r.status_code != 200:
+        raise _error(r)
+    try:
+        row = r.json()
+    except ValueError:
+        row = None
+    if not isinstance(row, dict) or not row:
+        raise InferrailError(r.status_code, "bad_answer", "the answer was not a JSON result")
+    return row
+
+
+def _unreached(exc: httpx.HTTPError) -> InferrailError:
+    return InferrailError(0, "no_answer", f"{type(exc).__name__}: {exc}")
 
 
 class InferrailClient:
@@ -48,7 +84,7 @@ class InferrailClient:
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None,
                  timeout: float = 90.0, transport: Any = None) -> None:  # fmt: skip
-        self.api_key = api_key or os.environ.get("INFERRAIL_API_KEY", "")
+        self.api_key = _clean_key(api_key or os.environ.get("INFERRAIL_API_KEY", ""))
         self.base_url = (base_url or os.environ.get("INFERRAIL_BASE_URL") or DEFAULT_BASE_URL
                          ).rstrip("/")  # fmt: skip
         self.timeout = timeout
@@ -57,7 +93,8 @@ class InferrailClient:
     def _headers(self) -> dict[str, str]:
         if not self.api_key:
             raise InferrailError(401, "workspace_key_required",
-                                 f"set INFERRAIL_API_KEY (create a key at {START_URL})")
+                                 f"set INFERRAIL_API_KEY (create a key at {START_URL})",
+                                 charged=False)
         return {"authorization": f"Bearer {self.api_key}", "x-inferrail-source": SOURCE,
                 "user-agent": "langchain-inferrail/0.1.0"}  # fmt: skip
 
@@ -68,18 +105,20 @@ class InferrailClient:
         return httpx.AsyncClient(timeout=self.timeout, transport=self._transport)
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        with self._client() as c:
-            r = c.post(self.base_url + path, json=body, headers=self._headers())
-        if r.status_code != 200:
-            raise _error(r)
-        return r.json()
+        try:
+            with self._client() as c:
+                r = c.post(self.base_url + path, json=body, headers=self._headers())
+        except httpx.HTTPError as exc:
+            raise _unreached(exc) from exc
+        return _row(r)
 
     async def _apost(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        async with self._aclient() as c:
-            r = await c.post(self.base_url + path, json=body, headers=self._headers())
-        if r.status_code != 200:
-            raise _error(r)
-        return r.json()
+        try:
+            async with self._aclient() as c:
+                r = await c.post(self.base_url + path, json=body, headers=self._headers())
+        except httpx.HTTPError as exc:
+            raise _unreached(exc) from exc
+        return _row(r)
 
     # -- the tools ------------------------------------------------------------------------------
     @staticmethod
@@ -107,8 +146,9 @@ class InferrailClient:
                                  {"domain": domain, "registration": registration})
 
     def balance(self) -> int:
-        with self._client() as c:
-            r = c.get(self.base_url + "/hosted/v1/workspace", headers=self._headers())
-        if r.status_code != 200:
-            raise _error(r)
-        return int(r.json().get("credits_remaining", 0))
+        try:
+            with self._client() as c:
+                r = c.get(self.base_url + "/hosted/v1/workspace", headers=self._headers())
+        except httpx.HTTPError as exc:
+            raise _unreached(exc) from exc
+        return int(_row(r).get("credits_remaining", 0))

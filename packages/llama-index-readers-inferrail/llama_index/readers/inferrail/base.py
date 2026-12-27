@@ -18,16 +18,25 @@ from pydantic import Field, PrivateAttr
 log = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://inferrail-cost-gateway.onrender.com"
-KEPT = ("description", "canonical_url", "authors", "published_at", "modified_at", "language",
+START_URL = DEFAULT_BASE_URL + "/hosted/v1/start"
+KEPT = ("description", "canonical_url", "published_at", "modified_at", "language",
         "site_name")  # fmt: skip
 
 
 class InferrailError(Exception):
-    """A page that wasn't served. Nothing was charged for it."""
+    """A request that wasn't served. `charged` is False when the service said nothing was charged,
+    and None when that isn't known, for example after a timeout; the same request sent again
+    within 10 minutes is never charged twice."""
 
-    def __init__(self, status: int, code: str, detail: str = "") -> None:
+    def __init__(self, status: int, code: str, detail: str = "", charged: bool | None = None
+                 ) -> None:  # fmt: skip
         super().__init__(f"{code}: {detail}" if detail else code)
-        self.status, self.code, self.detail = status, code, detail
+        self.status, self.code, self.detail, self.charged = status, code, detail, charged
+
+    @property
+    def cost_note(self) -> str:
+        return ("nothing was charged" if self.charged is False else
+                "charge unknown; the same request within 10 minutes is not charged twice")
 
 
 class InferrailWebReader(BasePydanticReader):
@@ -48,25 +57,32 @@ class InferrailWebReader(BasePydanticReader):
         return "InferrailWebReader"
 
     def lazy_load_data(self, urls: str | Iterable[str]) -> Iterable[Document]:
-        key = self.api_key or os.environ.get("INFERRAIL_API_KEY", "")
+        key = _clean_key(self.api_key or os.environ.get("INFERRAIL_API_KEY", ""))
         if not key:
             raise InferrailError(401, "workspace_key_required", "set INFERRAIL_API_KEY (POST "
-                                 f"{DEFAULT_BASE_URL}/hosted/v1/workspaces creates one)")
+                                 f"{DEFAULT_BASE_URL}/hosted/v1/workspaces creates one)",
+                                 charged=False)
         headers = {"authorization": f"Bearer {key}", "x-inferrail-source": "llama-index",
                    "user-agent": "llama-index-readers-inferrail/0.1.0"}  # fmt: skip
         with httpx.Client(timeout=self.timeout, transport=self._transport,
                           headers=headers) as client:  # fmt: skip
             for url in [urls] if isinstance(urls, str) else urls:
-                r = client.post(self.base_url.rstrip("/") + "/read/credits/v1/page",
-                                json={"url": url})  # fmt: skip
-                if r.status_code == 200:
-                    yield self._document(r.json())
+                try:
+                    row = self._read(client, url)
+                except InferrailError as exc:
+                    # Without a key or credits every other page would fail too: always raise.
+                    if not self.continue_on_failure or exc.status in (401, 402):
+                        raise
+                    log.warning("not loaded (%s): %s (%s)", exc.cost_note, url, exc)
                     continue
-                exc = _error(r)
-                # Without a key or credits every other page would fail too: always raise.
-                if not self.continue_on_failure or exc.status in (401, 402):
-                    raise exc
-                log.warning("not loaded, nothing charged: %s (%s)", url, exc)
+                yield self._document(row)
+
+    def _read(self, client: httpx.Client, url: str) -> dict[str, Any]:
+        try:
+            r = client.post(self.base_url.rstrip("/") + "/read/credits/v1/page", json={"url": url})
+        except httpx.HTTPError as exc:
+            raise _unreached(exc) from exc
+        return _row(r)
 
     def load_data(self, urls: str | Iterable[str]) -> list[Document]:
         return list(self.lazy_load_data(urls))
@@ -78,6 +94,7 @@ class InferrailWebReader(BasePydanticReader):
             "source": row.get("final_url") or row.get("url"),
             "title": row.get("title"),
             **{k: meta.get(k) for k in KEPT},
+            "authors": ", ".join(meta.get("authors") or []),  # vector stores refuse lists
             "content_sha256": row.get("content_sha256"),
             "fetched_at": row.get("fetched_at"),
         }
@@ -95,8 +112,39 @@ def _error(r: httpx.Response) -> InferrailError:
     except ValueError:
         body = {}
     body = body if isinstance(body, dict) else {}
+    charged = False if body.get("charged") is False else None
     detail = body.get("detail") or ""
-    if isinstance(detail, list):  # a request the service couldn't validate
-        detail = "; ".join(str(e.get("msg", e)) for e in detail)
-    return InferrailError(r.status_code, str(body.get("error") or f"http_{r.status_code}"),
-                          str(detail))  # fmt: skip
+    if isinstance(detail, list):  # a request the service couldn't validate, so nothing was charged
+        detail = "; ".join(str(e.get("msg", e) if isinstance(e, dict) else e) for e in detail)
+        charged = False
+    code = str(body.get("error") or f"http_{r.status_code}")
+    if code == "insufficient_credits":
+        detail = (f"{body.get('credits_remaining', 0)} credits left, "
+                  f"{body.get('credits_needed', '?')} needed; add credits at {START_URL}")
+    return InferrailError(r.status_code, code, str(detail), charged)
+
+
+def _clean_key(key: str) -> str:
+    """The key without stray spaces. A key that can't go in a header is refused without showing it:
+    the HTTP library's own error would print it."""
+    key = key.strip()
+    if not key.isascii() or not key.isprintable() or " " in key:
+        raise InferrailError(401, "workspace_key_required", "the API key holds characters a key "
+                             "never has; copy it again", charged=False)  # fmt: skip
+    return key
+
+
+def _row(r: httpx.Response) -> dict[str, Any]:
+    if r.status_code != 200:
+        raise _error(r)
+    try:
+        row = r.json()
+    except ValueError:
+        row = None
+    if not isinstance(row, dict) or not row:
+        raise InferrailError(r.status_code, "bad_answer", "the answer was not a JSON result")
+    return row
+
+
+def _unreached(exc: httpx.HTTPError) -> InferrailError:
+    return InferrailError(0, "no_answer", f"{type(exc).__name__}: {exc}")
