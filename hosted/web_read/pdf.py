@@ -2,16 +2,22 @@
 
 Text comes from the PDF's own text layer (pypdf), page by page; nothing is OCRed, so a scanned PDF
 with no text layer is refused for free (`no_readable_content`), like a JavaScript-only page.
-Bounded so one document can't take the service down: at most MAX_PAGES pages are read, every
-decompression filter is capped at DECOMPRESS_MAX bytes of output, and at most PARSE_SLOTS parses
-run at once (in threads, each with a time limit).
+Bounded so one document can't take the service down: each is read in its own process, which may use
+PARSE_MEMORY bytes and is stopped at a time limit, PARSE_SLOTS at a time. At most MAX_PAGES pages
+are read, and every decompression filter is capped at DECOMPRESS_MAX bytes of output.
+
+Run as a program, this file is that process: a PDF on stdin, JSON on stdout. It imports nothing
+from the service and is started with an empty environment.
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import json
 import re
+import subprocess
+import sys
 import threading
 import time
 from datetime import datetime
@@ -22,10 +28,11 @@ import pypdf
 MAX_PAGES = 50
 DECOMPRESS_MAX = 20_000_000  # bytes of output per stream (pypdf's default is 75 MB)
 PARSE_TIMEOUT_S = 20.0
-PARSE_SLOTS = 2
-# Decoded drawing instructions one page may make the parser walk, embedded drawings counted each
-# time they are drawn. Parse time grows faster than this size and cannot be interrupted inside a
-# page; real pages measured up to about 1 MB. A page over it is skipped, with a note.
+PARSE_SLOTS = 1
+PARSE_MEMORY = 90_000_000  # bytes of heap, the interpreter and parser included (about 30 MB)
+TEXT_MAX = 1_000_000  # characters one document may return
+# Bounds the work per page (real pages measured up to about 1 MB); a page over it is skipped, with
+# a note.
 PAGE_WORK_MAX = 2_000_000
 
 # pypdf 7 limits are set through its Configuration (the old module constants raise there).
@@ -41,6 +48,7 @@ pypdf.overwrite_configuration(type(_config)(**{
 }))  # fmt: skip
 
 _slots = threading.BoundedSemaphore(PARSE_SLOTS)
+_WORKER = [sys.executable, "-I", __file__]
 
 
 class Unreadable(Exception):
@@ -144,6 +152,8 @@ def parse(
     except Exception as exc:  # noqa: BLE001 - any parser failure is a free refusal
         raise Unreadable(type(exc).__name__) from exc
     content = "\n\n".join(texts)
+    if len(content) > TEXT_MAX:
+        raise Unreadable("too much text")
     if content and skipped:
         content += f"\n\n[{skipped} page(s) with too much drawing content were not read.]"
     if content and total > max_pages:
@@ -161,20 +171,70 @@ def parse(
     return title, content, fields
 
 
+def _run_worker(body: bytes, timeout: float) -> tuple[str, str, dict[str, Any]]:
+    """`parse` in a process of its own. Anything but an answer is a free refusal."""
+    try:
+        done = subprocess.run(
+            _WORKER,
+            input=body,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            env={},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise Unreadable("timeout") from exc
+    except OSError as exc:  # no room to start a process now
+        raise Unreadable("busy") from exc
+    try:
+        answer = json.loads(done.stdout)
+    except ValueError as exc:
+        raise Unreadable("over a limit") from exc
+    if "unreadable" in answer:
+        raise Unreadable(answer["unreadable"])
+    return answer["title"], answer["content"], answer["fields"]
+
+
 async def parse_async(body: bytes) -> tuple[str, str, dict[str, Any]]:
-    """`parse` in a worker thread, at most PARSE_SLOTS at once, within PARSE_TIMEOUT_S * 2. A
-    parse nobody waits for any more stops at its next page, instead of holding a slot and memory."""
+    """`parse` in its own process, at most PARSE_SLOTS at once, within PARSE_TIMEOUT_S * 2. The
+    process is killed at that limit, so an abandoned parse holds no slot or memory."""
     deadline = time.monotonic() + PARSE_TIMEOUT_S * 2
 
     def run() -> tuple[str, str, dict[str, Any]]:
-        if not _slots.acquire(timeout=PARSE_TIMEOUT_S):
+        if not _slots.acquire(timeout=max(0, min(PARSE_TIMEOUT_S, deadline - time.monotonic()))):
             raise Unreadable("busy")
         try:
-            return parse(body, deadline=deadline)
+            return _run_worker(body, max(deadline - time.monotonic(), 0))
         finally:
             _slots.release()
 
+    return await asyncio.to_thread(run)
+
+
+def _limit() -> None:
+    """Hold this process to its memory and CPU time."""
+    import resource
+
+    try:  # if the machine runs out of memory, stop this process and not the service
+        with open("/proc/self/oom_score_adj", "w") as file:
+            file.write("1000")
+    except OSError:
+        pass
+    cpu = int(PARSE_TIMEOUT_S * 2)
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+    resource.setrlimit(resource.RLIMIT_DATA, (PARSE_MEMORY, PARSE_MEMORY))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def _worker() -> None:
+    _limit()
     try:
-        return await asyncio.wait_for(asyncio.to_thread(run), PARSE_TIMEOUT_S * 2)
-    except TimeoutError as exc:
-        raise Unreadable("timeout") from exc
+        title, content, fields = parse(sys.stdin.buffer.read())
+        answer = json.dumps({"title": title, "content": content, "fields": fields})
+    except Unreadable as exc:
+        answer = json.dumps({"unreadable": str(exc)})
+    sys.stdout.write(answer)
+
+
+if __name__ == "__main__":
+    _worker()

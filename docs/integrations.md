@@ -391,7 +391,7 @@ Run the gateway and PR-Agent's CLI in the same job:
     GITHUB__USER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     OPENAI__KEY: unused
     OPENAI__API_BASE: http://127.0.0.1:8000/v1
-    CONFIG__MODEL: gpt-5
+    CONFIG__MODEL: gpt-4.1
     LITELLM__EXTRA_HEADERS: '{"X-Inferrail-Attribute-Work-Id": "pr-${{ github.event.pull_request.number }}", "X-Inferrail-Budget-Usd": "0.50"}'
   run: python -m pr_agent.cli --pr_url "${{ github.event.pull_request.html_url }}" review
 ```

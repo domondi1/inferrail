@@ -390,7 +390,9 @@ Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Endpoints:** `POST /v1/chat/completions` (OpenAI-compatible) and `POST /v1/messages`
   (Anthropic-compatible), with streaming and tool calls, plus `GET /v1/models`.
 - **Providers:** OpenAI, Anthropic, and endpoints compatible with either. Built-in prices cover
-  OpenAI and Anthropic models; others need a price in your config, or their cost stays unknown.
+  many OpenAI and Anthropic models, depending on the release you have installed. A model without one
+  has unknown cost, and a block-mode budget refuses it (`INFERRAIL_E012`) until you add a
+  `pricing:` entry for it in your config.
 - **Not supported:** the OpenAI Responses API, embeddings, image generation, audio and Realtime,
   batch, and native Gemini or Bedrock APIs. Fields the gateway can't account for are rejected
   with a clear error, never silently dropped.
