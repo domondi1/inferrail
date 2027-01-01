@@ -179,6 +179,7 @@ jobs:
           tests/unit/hosted/test_web_read_prepaid_offer.py tests/unit/hosted/test_web_read_bundle_offers.py
           tests/unit/hosted/test_web_read_prepaid_example.py
           tests/unit/hosted/test_web_read_batch.py
+          tests/unit/hosted/test_web_read_pdf.py
           tests/unit/hosted/test_web_read_credits.py
           tests/unit/hosted/test_web_read_prepaid_entitlement.py
           tests/unit/hosted/test_channel_funnel.py
@@ -247,6 +248,7 @@ jobs:
             tests/unit/hosted/test_web_read_prepaid_offer.py tests/unit/hosted/test_web_read_bundle_offers.py \
             tests/unit/hosted/test_web_read_prepaid_example.py \
             tests/unit/hosted/test_web_read_batch.py \
+            tests/unit/hosted/test_web_read_pdf.py \
             tests/unit/hosted/test_web_read_credits.py \
             tests/unit/hosted/test_web_read_prepaid_entitlement.py \
             tests/unit/hosted/test_channel_funnel.py \
