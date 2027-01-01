@@ -5,7 +5,7 @@
  * bun cli.ts watch <urls.txt> <state.json>  what changed in these docs/changelogs since last run?
  *
  * Needs EVM_PRIVATE_KEY (your wallet with a little USDC on Base), MAX_USD (default 0.01 for the
- * run), and a model: MODEL (default "openai/gpt-5-mini", through the Vercel AI Gateway with
+ * run), and a model: MODEL (default "openai/gpt-4o-mini", through the Vercel AI Gateway with
  * AI_GATEWAY_API_KEY, or any AI SDK provider you wire in). For watch, MODEL=none lists the
  * changed pages without a model.
  */
@@ -17,7 +17,7 @@ import { paidFetchFromEnv } from "./wallet";
 
 const [task, ...args] = process.argv.slice(2);
 const { fetch, spent, maxUsd } = paidFetchFromEnv();
-const run = { model: process.env.MODEL ?? "openai/gpt-5-mini", fetch };
+const run = { model: process.env.MODEL ?? "openai/gpt-4o-mini", fetch };
 
 let result;
 if (task === "deps" && args[0]) {

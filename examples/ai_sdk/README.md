@@ -20,7 +20,7 @@ Each one does a real job and gets only the tools that job needs.
   past it, the payment is refused before it's signed (`wallet.ts`, `capSpending`). The price
   guard also refuses any Inferrail offer above the listed $0.002 per result, or one that pays
   another address.
-- **A model.** `MODEL` defaults to `openai/gpt-5-mini` through the Vercel AI Gateway
+- **A model.** `MODEL` defaults to `openai/gpt-4o-mini` through the Vercel AI Gateway
   (`AI_GATEWAY_API_KEY`). Any AI SDK provider works: pass its model to the functions in
   `tasks.ts`.
 

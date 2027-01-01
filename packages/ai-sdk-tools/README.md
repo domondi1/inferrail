@@ -53,7 +53,7 @@ registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.EVM_PRI
 guardInferrailPrices(client); // never sign an Inferrail offer above its listed price or to another address
 
 const { text } = await generateText({
-  model: "openai/gpt-5-mini",
+  model: "openai/gpt-4o-mini",
   tools: inferrailTools({ fetch: wrapFetchWithPayment(fetch, client) }),
   stopWhen: stepCountIs(5),
   prompt: "Is lodash 4.17.15 safe to ship? Then summarise https://example.com/.",
@@ -103,7 +103,7 @@ import { generateText } from "ai";
 import { inferrailCreditTools } from "@inferrail/ai-sdk-tools";
 
 const { text } = await generateText({
-  model: "openai/gpt-5-mini",
+  model: "openai/gpt-4o-mini",
   tools: inferrailCreditTools({ apiKey: process.env.INFERRAIL_API_KEY! }),
   prompt: "Summarise https://example.com/ and cite it.",
 });
