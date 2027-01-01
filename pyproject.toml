@@ -96,7 +96,7 @@ hosted = [
     "mcp==2.1.1",
     "a2a-sdk[fastapi]==1.1.2",
     "pympp[tempo,server]==0.16.0",
-    "pypdf==7.0.1",
+    "pypdf==7.2.0",
     "fiat-extension-for-x402==1.0.2",
     "fido2==2.3.0",
 ]
