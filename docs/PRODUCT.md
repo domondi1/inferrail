@@ -303,25 +303,15 @@ purchased credits retain their terms.
   section in `inferrail.yaml` for operator-declared overrides or
   additions — all forms require an explicit `source` and
   `verified_date`, so a price's provenance is never lost. The exact,
-  authoritative lists are `BUILTIN_OPENAI_PRICING` in
-  `src/inferrail/pricing/builtin.py` (as of the last verification,
-  2026-10-05, including cached-input rates: `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini`,
-  `gpt-4.1-nano`, `gpt-5`, `gpt-5.1`, `gpt-5-mini`, `gpt-5-nano`, `o3`,
-  and `o4-mini`) and `BUILTIN_ANTHROPIC_PRICING` in
-  `src/inferrail/pricing/builtin_anthropic.py` (as of the last
-  verification, 2026-10-05: `claude-fable-5-1`, `claude-opus-5-5`,
-  `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`,
-  `claude-haiku-4-5`).
-- **Models with context-tiered pricing are deliberately absent**, even
-  when they're current flagships (`gpt-5.6-sol`, `gpt-5.6-terra`,
-  `gpt-5.6-luna`, and the `-pro` variants). Those bill at a higher rate
-  above a context-length threshold, which a single input/output
-  `PriceEntry` cannot express — publishing only the short-context rate
-  would silently under-report a long-context request. They resolve to
-  `null` until either the schema models context tiers or an operator
-  declares a `pricing:` override they've chosen themselves. Batch, flex,
-  fast, and cached-input tiers are excluded for the same reason. (No
-  current Claude model has context-tiered pricing.)
+  authoritative lists are the files of the release you have installed:
+  `BUILTIN_OPENAI_PRICING` in `src/inferrail/pricing/builtin.py`,
+  `BUILTIN_ANTHROPIC_PRICING` in `src/inferrail/pricing/builtin_anthropic.py`
+  and, in releases after 0.4.18, `src/inferrail/pricing/vendor_snapshot.json`,
+  read from the vendors' pricing pages and reviewed before it is merged.
+- **A model whose price can't be stated exactly is left out**, even when it's
+  a current flagship, and resolves to `null` until a release covers it or an
+  operator declares a `pricing:` override. Batch, flex and fast tiers are
+  excluded for the same reason.
 - Each built-in catalog only applies to a provider configured as
   `type: openai`/`type: anthropic` (respectively) with the default
   `base_url` (i.e. verifiably that vendor's own API) — never guessed onto
@@ -611,12 +601,11 @@ active-user numbers. Deploying a collector instance and configuring
 
 ### Diagnostics: `inferrail pricing update` and `inferrail doctor`
 
-- `inferrail pricing update` never fetches anything over the network —
-  there's no way to do that and still meet this project's own bar for a
-  verified price (checked by hand against the vendor's own pricing
-  page, `docs/adr/0005`). It reports each built-in catalog's age and
-  states the real fix: `pip install --upgrade inferrail`, or an
-  explicit `pricing:` override.
+- `inferrail pricing update` never fetches anything over the network. It
+  reports the age of the two hand-verified catalogs. A newer built-in price reaches
+  you only through a release that contains it: check the release notes,
+  then `pip install --upgrade inferrail`. If no release has a price for
+  your model, add an explicit `pricing:` override.
 - `inferrail doctor` checks port availability, pricing-catalog
   freshness, and provider reachability (a bare TCP connect — never an
   HTTP request, never using a real API key), each with a one-line fix.
