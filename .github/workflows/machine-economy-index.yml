@@ -1,8 +1,9 @@
 name: Machine economy index
 
-# Weekly: rebuild the Open Machine Economy Index from public chain data and open a pull request with
-# the new snapshot. Nothing is published until that pull request is reviewed and merged. Collected
-# days are cached, so a run usually fetches about 7 new ones. A snapshot that exists is not rebuilt.
+# Weekly: rebuild the Open Machine Economy Index from public chain data, push a branch with the new
+# snapshot and ask for its pull request in an issue. Nothing is published until it is merged.
+# Collected days are cached, so a run usually fetches about 7 new ones. A snapshot that exists is
+# not rebuilt.
 #
 # The last step uploads address profiles to the hosted service, and only when the operator has set
 # both secrets. Profiles are never stored as an artifact, cached or logged.
@@ -14,7 +15,7 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
+  issues: write
 
 concurrency:
   group: machine-economy-index
@@ -52,8 +53,8 @@ jobs:
           python scripts/build_machine_economy_pages.py
           python -m pip install --quiet -e . pytest pytest-asyncio jsonschema
           python -m pytest -q tests/unit/test_machine_economy_data.py
-      - name: Open a pull request
-        id: pr
+      - name: Push the snapshot and ask for its review
+        id: ask
         if: steps.build.outputs.snapshot != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,16 +71,10 @@ jobs:
             git commit -m "Machine economy index: snapshot $SNAPSHOT"
             git push origin "$branch"
           fi
-          # A branch with no pull request (an earlier run stopped here) still gets one.
-          existing="$(gh pr list --head "$branch" --state all --json number --jq length)"
-          if [ "$existing" = 0 ]; then
-            # A refused pull request must not stop the profile upload below: the hosted service refuses
-            # profiles older than 21 days, so a skipped upload takes the paid lookup offline.
-            if ! gh pr create --head "$branch" --title "Machine economy index: snapshot $SNAPSHOT" \
-              --body "Rebuilt from public chain data by the weekly refresh. Compare the totals with the previous snapshot before merging."; then
-              echo "::error::Could not open the pull request for $branch; open it by hand."
-              echo "failed=true" >> "$GITHUB_OUTPUT"
-            fi
+          # A failure here must not stop the profile upload below: the hosted service refuses
+          # profiles older than 21 days, so a skipped upload takes the paid lookup offline.
+          if ! scripts/ask_for_review.sh ask "Index snapshot waiting for review" "$branch"; then
+            echo "failed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Upload address profiles
         if: steps.build.outputs.snapshot != ''
@@ -97,6 +92,6 @@ jobs:
             hosted/machine_intel/data/facilitators_base.json "$RUNNER_TEMP/own.txt" "$RUNNER_TEMP/p.sqlite3"
           python -m hosted.machine_intel.upload "$RUNNER_TEMP/p.sqlite3" "$index" \
             https://inferrail-cost-gateway.onrender.com
-      - name: Report a pull request that could not be opened
-        if: steps.pr.outputs.failed == 'true'
+      - name: Report a request that failed or has waited too long
+        if: steps.ask.outputs.failed == 'true'
         run: exit 1
