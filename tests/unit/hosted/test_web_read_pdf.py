@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import os
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -196,38 +198,72 @@ def test_a_parse_past_its_deadline_stops_between_pages():
     assert "page 5" in content  # inside its deadline nothing changes
 
 
-def test_an_abandoned_parse_frees_its_slot(monkeypatch):
-    """The request gives up at the time limit; the worker must not go on reading pages."""
-    read: list[int] = []
-
-    class Page:
-        def extract_text(self):
-            read.append(1)
-            time.sleep(0.02)
-            return "x"
-
-    class Reader:
-        is_encrypted = False
-        pages = [Page()] * 50
-        metadata = None
-
-        def __init__(self, *_):
-            pass
-
-    monkeypatch.setattr(pdf.pypdf, "PdfReader", Reader)
-    monkeypatch.setattr(pdf, "PARSE_TIMEOUT_S", 0.1)
-
-    async def go():
-        with pytest.raises(pdf.Unreadable, match="timeout"):
-            await pdf.parse_async(b"")
-        await asyncio.sleep(0.2)
-        stopped_at = len(read)
-        await asyncio.sleep(0.2)
-        return stopped_at
-
-    assert asyncio.run(go()) == len(read) < 50
+def test_an_abandoned_parse_is_killed_and_frees_its_slot(monkeypatch, tmp_path):
+    """At the time limit the process reading the document is gone, and the next one can start."""
+    pid = tmp_path / "pid"
+    sleeper = f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    monkeypatch.setattr(pdf, "_WORKER", [sys.executable, "-c", sleeper])
+    monkeypatch.setattr(pdf, "PARSE_TIMEOUT_S", 0.5)
+    started = time.monotonic()
+    with pytest.raises(pdf.Unreadable, match="timeout"):
+        asyncio.run(pdf.parse_async(b""))
+    assert time.monotonic() - started < 10
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
     assert pdf._slots.acquire(timeout=1)
     pdf._slots.release()
+
+
+def test_a_document_reads_the_same_in_its_own_process():
+    doc = make_pdf(["First page", "Second page"])
+    assert asyncio.run(pdf.parse_async(doc)) == pdf.parse(doc)
+    with pytest.raises(pdf.Unreadable, match="PdfStreamError|EmptyFileError|PdfReadError"):
+        asyncio.run(pdf.parse_async(b"not a PDF"))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the memory limit is enforced on Linux")
+def test_the_process_cannot_use_more_memory_than_its_limit(monkeypatch):
+    """The same limit the real process sets on itself: under it there is an answer, over it none."""
+    script = ("import importlib.util as u, json; s = u.spec_from_file_location('p', {path!r});"
+              " m = u.module_from_spec(s); s.loader.exec_module(m); m._limit();"
+              " bytearray({size}); print(json.dumps({{'unreadable': 'had room'}}))")  # fmt: skip
+    for size, answer in ((5_000_000, "had room"), (pdf.PARSE_MEMORY, "over a limit")):
+        code = script.format(path=pdf.__file__, size=size)
+        monkeypatch.setattr(pdf, "_WORKER", [sys.executable, "-c", code])
+        with pytest.raises(pdf.Unreadable, match=answer):
+            asyncio.run(pdf.parse_async(b""))
+
+
+def test_what_the_process_logs_is_not_kept(monkeypatch):
+    noisy = "import sys; sys.stderr.write('x' * 50_000_000); print('{\"unreadable\": \"broken\"}')"
+    monkeypatch.setattr(pdf, "_WORKER", [sys.executable, "-c", noisy])
+    tracemalloc.start()
+    with pytest.raises(pdf.Unreadable, match="broken"):
+        asyncio.run(pdf.parse_async(b""))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 5_000_000
+
+
+def test_a_document_with_too_much_text_is_refused(monkeypatch):
+    monkeypatch.setattr(pdf, "TEXT_MAX", 20)
+    assert pdf.parse(make_pdf(["short"]))[1] == "short"
+    with pytest.raises(pdf.Unreadable, match="too much text"):
+        pdf.parse(make_pdf(["a page with more text than that"]))
+
+
+def test_a_process_that_cannot_start_is_a_free_refusal(monkeypatch):
+    monkeypatch.setattr(pdf, "_WORKER", ["/no/such/program"])
+    with pytest.raises(pdf.Unreadable, match="busy"):
+        asyncio.run(pdf.parse_async(b""))
+
+
+def test_the_process_gets_no_environment(monkeypatch):
+    monkeypatch.setenv("SOME_SECRET", "x")
+    show = "import json, os; print(json.dumps({'unreadable': str('SOME_SECRET' in os.environ)}))"
+    monkeypatch.setattr(pdf, "_WORKER", [sys.executable, "-c", show])
+    with pytest.raises(pdf.Unreadable, match="False"):
+        asyncio.run(pdf.parse_async(b""))
 
 
 def _drawing_pdf(page: bytes, form: bytes | None = None, self_drawing: bool = False) -> bytes:
